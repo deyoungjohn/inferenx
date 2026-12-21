@@ -121,7 +121,11 @@ async function* parseOpenAiSseStream(
 
         const choices = parsed.choices as
           | Array<{
-              delta?: { content?: string };
+              delta?: {
+                content?: string | null;
+                reasoning?: string | null;
+                reasoning_content?: string | null;
+              };
               finish_reason?: string | null;
             }>
           | undefined;
@@ -129,11 +133,14 @@ async function* parseOpenAiSseStream(
         if (first?.finish_reason) {
           finishReason = first.finish_reason;
         }
-        const content = first?.delta?.content;
-        if (typeof content === "string" && content.length > 0) {
-          const tokensDelta = estimateTextTokens(content);
+        const textChunk =
+          first?.delta?.content ??
+          first?.delta?.reasoning ??
+          first?.delta?.reasoning_content;
+        if (typeof textChunk === "string" && textChunk.length > 0) {
+          const tokensDelta = estimateTextTokens(textChunk);
           estimatedCompletionTokens += tokensDelta;
-          yield { type: "delta", content, tokensDelta };
+          yield { type: "delta", content: textChunk, tokensDelta };
         }
       }
     }

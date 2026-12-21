@@ -6,3 +6,4 @@ export * from "./stellar-channel.js";
 export * from "./upstream.js";
 export * from "./sse-meter.js";
 export * from "./app.js";
+export * from "./discovery.js";

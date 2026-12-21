@@ -1,0 +1,370 @@
+import { InferenxClient } from "@inferenx/sdk-client";
+import {
+  formatStroopsToDecimal,
+  parseDecimalToStroops,
+  type StellarNetwork,
+} from "@inferenx/shared";
+import { Keypair } from "@stellar/stellar-sdk";
+import { defaultSessionPath, loadSession, saveSession } from "./session.js";
+
+export interface CliIo {
+  stdout: (chunk: string) => void;
+  stderr: (chunk: string) => void;
+  client?: InferenxClient;
+}
+
+interface ParsedFlags {
+  command: string;
+  positionals: string[];
+  flags: Record<string, string | boolean>;
+}
+
+export function parseArgv(argv: string[]): ParsedFlags {
+  const [command = "help", ...rest] = argv;
+  const positionals: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+
+  for (let i = 0; i < rest.length; i += 1) {
+    const token = rest[i]!;
+    if (token.startsWith("--")) {
+      const eq = token.indexOf("=");
+      if (eq !== -1) {
+        flags[token.slice(2, eq)] = token.slice(eq + 1);
+      } else {
+        const key = token.slice(2);
+        const next = rest[i + 1];
+        if (next && !next.startsWith("--")) {
+          flags[key] = next;
+          i += 1;
+        } else {
+          flags[key] = true;
+        }
+      }
+    } else {
+      positionals.push(token);
+    }
+  }
+
+  return { command, positionals, flags };
+}
+
+function getStringFlag(
+  flags: Record<string, string | boolean>,
+  key: string,
+  fallback?: string,
+): string | undefined {
+  const val = flags[key];
+  if (typeof val === "string") return val;
+  return fallback;
+}
+
+function printHelp(io: CliIo): void {
+  io.stdout(
+    [
+      "Inferenx CLI — Pay-Per-Token AI Inference over Stellar MPP Channels",
+      "",
+      "Usage: inferenx <command> [options]",
+      "",
+      "Commands:",
+      "  models   [--limit 20]                                List gateway models & stroop pricing",
+      "  open     [--deposit 1.0] [--asset XLM] [--friendbot] Open & register a Stellar channel",
+      "  chat     \"<prompt>\" [--model openai/gpt-4o-mini]     Stream Mode A metered completion",
+      "  status   [--channel C...]                            Inspect on-chain + off-chain state",
+      "  topup    --amount <decimal> [--channel C...]         Top up open channel on-chain",
+      "  settle   [--channel C...]                            Trigger incremental on-chain settle()",
+      "  close    [--channel C...]                            Cooperative close() + refund remainder",
+      "  dispute  [--wait] [--channel C...]                   Unilateral close_start() [+ refund()]",
+      "",
+      "Global options:",
+      "  --gateway <url>      Gateway base URL (default: $INFERENX_GATEWAY_URL or http://localhost:8787)",
+      "  --network <net>      Stellar network: testnet | mainnet",
+      "  --session <path>     Session file path (default: ~/.inferenx/session.json)",
+      "",
+    ].join("\n"),
+  );
+}
+
+async function fundViaFriendbot(publicKey: string): Promise<void> {
+  const res = await fetch(`https://friendbot.stellar.org?addr=${encodeURIComponent(publicKey)}`);
+  if (!res.ok) {
+    throw new Error(`Friendbot funding failed (${res.status}): ${await res.text()}`);
+  }
+}
+
+export async function runCli(
+  argv: string[],
+  io: CliIo = {
+    stdout: (s) => process.stdout.write(s),
+    stderr: (s) => process.stderr.write(s),
+  },
+): Promise<number> {
+  const { command, positionals, flags } = parseArgv(argv);
+  if (command === "help" || flags.help || command === "--help" || command === "-h") {
+    printHelp(io);
+    return 0;
+  }
+
+  const sessionPath = getStringFlag(flags, "session") ?? defaultSessionPath();
+  const saved = loadSession(sessionPath);
+
+  const gatewayUrl =
+    getStringFlag(flags, "gateway") ??
+    process.env.INFERENX_GATEWAY_URL ??
+    saved?.gatewayUrl ??
+    "http://localhost:8787";
+
+  const networkRaw =
+    getStringFlag(flags, "network") ??
+    process.env.STELLAR_NETWORK ??
+    saved?.network ??
+    "testnet";
+  const network: StellarNetwork = networkRaw === "mainnet" ? "mainnet" : "testnet";
+
+  const client =
+    io.client ??
+    new InferenxClient({
+      gatewayUrl,
+      network,
+      rpcUrl: process.env.STELLAR_RPC_URL,
+      networkPassphrase: process.env.STELLAR_NETWORK_PASSPHRASE,
+    });
+
+  if (command === "models") {
+    const limit = Number(getStringFlag(flags, "limit", "20"));
+    const res = (await client.listModels()) as {
+      data?: Array<{
+        id: string;
+        inputPriceUsdPer1M: string;
+        outputPriceUsdPer1M: string;
+        contextWindow: number;
+      }>;
+    };
+    const items = (res.data ?? []).slice(0, limit);
+    for (const m of items) {
+      io.stdout(
+        `${m.id.padEnd(42)} in=$${m.inputPriceUsdPer1M}/1M  out=$${m.outputPriceUsdPer1M}/1M  ctx=${m.contextWindow}\n`,
+      );
+    }
+    return 0;
+  }
+
+  if (command === "open") {
+    const depositDecimal = getStringFlag(flags, "deposit", "1.0")!;
+    const depositStroops = parseDecimalToStroops(depositDecimal);
+    const useFriendbot = Boolean(flags.friendbot);
+    let funderSecret =
+      getStringFlag(flags, "funder-secret") ?? process.env.INFERENX_FUNDER_SECRET ?? "";
+
+    let funderKeypair: Keypair;
+    if (funderSecret) {
+      funderKeypair = Keypair.fromSecret(funderSecret);
+    } else if (useFriendbot && network === "testnet") {
+      funderKeypair = Keypair.random();
+      funderSecret = funderKeypair.secret();
+      io.stderr(`Funding fresh Testnet account ${funderKeypair.publicKey()} via Friendbot...\n`);
+      await fundViaFriendbot(funderKeypair.publicKey());
+    } else {
+      throw new Error(
+        "Provide --funder-secret S... (or INFERENX_FUNDER_SECRET), or pass --friendbot on testnet.",
+      );
+    }
+
+    const health = (await client.getHealth()) as {
+      channelFactoryContract?: string;
+      defaultAssetContract?: string;
+      gatewayRecipientPublicKey?: string;
+    };
+    const factoryContractId =
+      getStringFlag(flags, "factory") ??
+      health.channelFactoryContract ??
+      process.env.CHANNEL_FACTORY_CONTRACT ??
+      "";
+    const assetContractId =
+      getStringFlag(flags, "asset-contract") ??
+      health.defaultAssetContract ??
+      process.env.DEFAULT_ASSET_CONTRACT ??
+      "";
+    const recipientPublicKey =
+      getStringFlag(flags, "recipient") ??
+      health.gatewayRecipientPublicKey ??
+      process.env.GATEWAY_RECIPIENT_PUBLIC_KEY ??
+      "";
+    const assetCode = getStringFlag(flags, "asset", network === "mainnet" ? "USDC" : "XLM")!;
+    const waitLedgers = getStringFlag(flags, "wait-ledgers")
+      ? Number(getStringFlag(flags, "wait-ledgers"))
+      : undefined;
+
+    if (!factoryContractId || !assetContractId || !recipientPublicKey) {
+      throw new Error(
+        "Gateway /health did not provide factoryContract, defaultAssetContract, or gatewayRecipientPublicKey.",
+      );
+    }
+
+    const opened = await client.openChannel({
+      factoryContractId,
+      assetContractId,
+      assetCode,
+      funderKeypair,
+      recipientPublicKey,
+      initialDepositStroops: depositStroops,
+      refundWaitingPeriodLedgers: waitLedgers,
+    });
+
+    saveSession(
+      {
+        gatewayUrl,
+        network,
+        channelId: opened.channelId,
+        assetCode,
+        funderSecret,
+        commitmentSecret: opened.commitmentKeypair.secret(),
+        contractUrl: opened.contractUrl,
+        updatedAt: new Date().toISOString(),
+      },
+      sessionPath,
+    );
+
+    io.stdout(`Channel opened & registered!\n`);
+    io.stdout(`  Channel ID: ${opened.channelId}\n`);
+    io.stdout(`  Contract:   ${opened.contractUrl}\n`);
+    io.stdout(`  Open Tx:    ${opened.explorerUrl}\n`);
+    io.stdout(`  Session:    ${sessionPath}\n`);
+    return 0;
+  }
+
+  const channelId = getStringFlag(flags, "channel") ?? saved?.channelId ?? "";
+  if (!channelId) {
+    throw new Error("No active channel. Run `inferenx open` first or pass --channel C...");
+  }
+
+  if (command === "status") {
+    const status = await client.getChannelStatus(channelId);
+    io.stdout(JSON.stringify(status, null, 2) + "\n");
+    return 0;
+  }
+
+  if (command === "chat") {
+    const prompt = positionals.join(" ").trim();
+    if (!prompt) {
+      throw new Error('Provide a prompt: inferenx chat "Explain Stellar MPP channels"');
+    }
+    const commitmentSecret =
+      getStringFlag(flags, "commitment-secret") ??
+      process.env.INFERENX_COMMITMENT_SECRET ??
+      saved?.commitmentSecret ??
+      "";
+    if (!commitmentSecret) {
+      throw new Error("Missing commitment secret. Run `inferenx open` or pass --commitment-secret.");
+    }
+
+    const model =
+      getStringFlag(flags, "model") ?? process.env.DEMO_MODEL ?? "openai/gpt-4o-mini";
+    const maxTokens = getStringFlag(flags, "max-tokens")
+      ? Number(getStringFlag(flags, "max-tokens"))
+      : undefined;
+
+    const result = await client.chatCompletionsStream({
+      channelId,
+      commitmentKeypair: Keypair.fromSecret(commitmentSecret),
+      model,
+      messages: [{ role: "user", content: prompt }],
+      maxTokens,
+      onToken: (tok) => io.stdout(tok),
+      onCheckpoint: (cp) => {
+        io.stderr(
+          `\n[mpp_checkpoint] tokens=${cp.tokensEmitted} -> signed cumulative=${cp.requiredCumulativeStroops} stroops\n`,
+        );
+      },
+    });
+
+    io.stdout("\n");
+    if (result.receipt) {
+      const dec = formatStroopsToDecimal(BigInt(result.receipt.costStroops));
+      io.stderr(
+        `[mpp_receipt] model=${result.receipt.model} tokens=${result.receipt.promptTokens}+${result.receipt.completionTokens} cost=${result.receipt.costStroops} stroops (${dec}) verified=${result.receiptVerified}\n`,
+      );
+    }
+    return 0;
+  }
+
+  if (command === "topup") {
+    const amountStr = getStringFlag(flags, "amount") ?? positionals[0];
+    if (!amountStr) {
+      throw new Error("Provide --amount <decimal>, e.g. inferenx topup --amount 0.5");
+    }
+    const funderSecret =
+      getStringFlag(flags, "funder-secret") ??
+      process.env.INFERENX_FUNDER_SECRET ??
+      saved?.funderSecret ??
+      "";
+    if (!funderSecret) {
+      throw new Error("Missing funder secret. Pass --funder-secret S... or set INFERENX_FUNDER_SECRET.");
+    }
+    const amountStroops = parseDecimalToStroops(amountStr);
+    const res = await client.topUpChannel({
+      channelId,
+      funderKeypair: Keypair.fromSecret(funderSecret),
+      amountStroops,
+    });
+    io.stdout(`Top-up confirmed (+${amountStroops} stroops)\n`);
+    io.stdout(`  Tx: ${res.explorerUrl}\n`);
+    return 0;
+  }
+
+  if (command === "settle") {
+    const res = (await client.settleChannel(channelId)) as Record<string, unknown>;
+    io.stdout(`Incremental settle confirmed:\n`);
+    io.stdout(`  Tx: ${String(res.explorerUrl ?? res.txHash ?? "ok")}\n`);
+    return 0;
+  }
+
+  if (command === "close") {
+    const res = (await client.closeChannel(channelId)) as Record<string, unknown>;
+    io.stdout(`Cooperative close confirmed:\n`);
+    io.stdout(`  Tx: ${String(res.explorerUrl ?? res.txHash ?? "ok")}\n`);
+    return 0;
+  }
+
+  if (command === "dispute") {
+    const funderSecret =
+      getStringFlag(flags, "funder-secret") ??
+      process.env.INFERENX_FUNDER_SECRET ??
+      saved?.funderSecret ??
+      "";
+    if (!funderSecret) {
+      throw new Error("Missing funder secret for unilateral dispute resolution.");
+    }
+    const funderKeypair = Keypair.fromSecret(funderSecret);
+
+    io.stderr(`Initiating unilateral close_start() on channel ${channelId}...\n`);
+    const startRes = await client.closeStart({ channelId, funderKeypair });
+    io.stdout(`close_start() confirmed!\n`);
+    io.stdout(`  Close-Start Tx: ${startRes.explorerUrl}\n`);
+
+    if (flags.wait) {
+      const pollMs = Number(getStringFlag(flags, "poll-ms", "6000"));
+      const maxAttempts = Number(getStringFlag(flags, "max-attempts", "30"));
+      io.stderr(`Waiting for refund_waiting_period to elapse before calling refund()...\n`);
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        await new Promise((r) => setTimeout(r, pollMs));
+        try {
+          const refundRes = await client.refundChannel({ channelId, funderKeypair });
+          io.stdout(`refund() confirmed! Remaining deposit reclaimed.\n`);
+          io.stdout(`  Refund Tx: ${refundRes.explorerUrl}\n`);
+          return 0;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          io.stderr(`  [attempt ${attempt}/${maxAttempts}] waiting (${msg.slice(0, 80)})...\n`);
+        }
+      }
+      throw new Error("Timed out waiting for refund_waiting_period to elapse.");
+    }
+
+    io.stdout(`Run \`inferenx dispute --wait\` or call refund() once refund_waiting_period elapses.\n`);
+    return 0;
+  }
+
+  io.stderr(`Unknown command: ${command}\n`);
+  printHelp(io);
+  return 1;
+}

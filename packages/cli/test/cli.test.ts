@@ -1,0 +1,156 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  InMemoryChannelStore,
+  MockUpstreamProvider,
+  createGatewayApp,
+  loadGatewayConfig,
+  type StellarChannelService,
+} from "@inferenx/gateway";
+import { InferenxClient } from "@inferenx/sdk-client";
+import { Keypair } from "@stellar/stellar-sdk";
+import { describe, expect, it } from "vitest";
+import { parseArgv, runCli } from "../src/cli.js";
+import { saveSession } from "../src/session.js";
+
+const CHANNEL_ID = "CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL";
+const ASSET_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+
+function makeInProcessFetch(app: ReturnType<typeof createGatewayApp>): typeof fetch {
+  return async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
+    const urlStr =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const path = urlStr.replace(/^https?:\/\/[^/]+/, "") || "/";
+    return app.request(path, init);
+  };
+}
+
+describe("@inferenx/cli", () => {
+  it("parses positional args and flags cleanly", () => {
+    const parsed = parseArgv([
+      "chat",
+      "Hello",
+      "Stellar",
+      "--model",
+      "openai/gpt-4o-mini",
+      "--max-tokens=32",
+    ]);
+    expect(parsed.command).toBe("chat");
+    expect(parsed.positionals).toEqual(["Hello", "Stellar"]);
+    expect(parsed.flags.model).toBe("openai/gpt-4o-mini");
+    expect(parsed.flags["max-tokens"]).toBe("32");
+  });
+
+  it("runs models, status, chat (with live burn), and close against an in-process gateway", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "inferenx-cli-"));
+    const sessionPath = join(tmpDir, "session.json");
+
+    try {
+      const gatewayKp = Keypair.random();
+      const funderKp = Keypair.random();
+      const commitmentKp = Keypair.random();
+
+      const config = loadGatewayConfig({
+        NODE_ENV: "development",
+        STELLAR_NETWORK: "testnet",
+        GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
+        GATEWAY_SIGNER_SECRET_KEY: gatewayKp.secret(),
+        UPSTREAM_PROVIDER: "mock",
+      });
+
+      const stellar: StellarChannelService = {
+        async getOnChainState() {
+          return {
+            from: funderKp.publicKey(),
+            to: gatewayKp.publicKey(),
+            token: ASSET_ID,
+            depositedStroops: 10_000_000n,
+            withdrawnStroops: 0n,
+            balanceStroops: 10_000_000n,
+            refundWaitingPeriodLedgers: 10,
+            closeEffectiveAtLedger: null,
+          };
+        },
+        async verifyCommitment() {
+          return { valid: true, closeEffectiveAtLedger: null };
+        },
+        async settleChannel() {
+          return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/tx/a" };
+        },
+        async closeChannel() {
+          return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/tx/b" };
+        },
+      };
+
+      const app = createGatewayApp({
+        config,
+        store: new InMemoryChannelStore(),
+        stellar,
+        upstream: new MockUpstreamProvider({ chunkDelayMs: 1, promptTokens: 10 }),
+        receiptSigner: gatewayKp,
+        metering: { checkpointIntervalTokens: 4, checkpointDeadlineMs: 1500, graceTokens: 2 },
+      });
+
+      const client = new InferenxClient({
+        gatewayUrl: "http://inferenx.local",
+        network: "testnet",
+        fetchImpl: makeInProcessFetch(app),
+        commitmentSigner: async () => "cc".repeat(64),
+      });
+
+      await client.registerChannel({
+        channelId: CHANNEL_ID,
+        commitmentKey: commitmentKp.publicKey(),
+        assetCode: "XLM",
+      });
+
+      saveSession(
+        {
+          gatewayUrl: "http://inferenx.local",
+          network: "testnet",
+          channelId: CHANNEL_ID,
+          assetCode: "XLM",
+          funderSecret: funderKp.secret(),
+          commitmentSecret: commitmentKp.secret(),
+          updatedAt: new Date().toISOString(),
+        },
+        sessionPath,
+      );
+
+      let out = "";
+      let err = "";
+      const io = {
+        stdout: (s: string) => {
+          out += s;
+        },
+        stderr: (s: string) => {
+          err += s;
+        },
+        client,
+      };
+
+      expect(await runCli(["models", "--session", sessionPath], io)).toBe(0);
+      expect(out).toContain("openai/gpt-4o-mini");
+
+      out = "";
+      err = "";
+      expect(
+        await runCli(
+          ["chat", "Explain", "Stellar", "--model", "anthropic/claude-sonnet-4", "--session", sessionPath],
+          io,
+        ),
+      ).toBe(0);
+      expect(out).toContain("Inferenx meters every streamed token");
+      expect(err).toContain("[mpp_checkpoint]");
+      expect(err).toContain("[mpp_receipt]");
+      expect(err).toContain("verified=true");
+
+      out = "";
+      expect(await runCli(["close", "--session", sessionPath], io)).toBe(0);
+      expect(out).toContain("https://stellar.expert/tx/b");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

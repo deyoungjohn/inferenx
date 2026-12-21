@@ -1,0 +1,38 @@
+{
+  "name": "@inferenx/mcp-server",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "bin": {
+    "inferenx-mcp": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "clean": "rm -rf dist *.tsbuildinfo",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@inferenx/sdk-client": "workspace:*",
+    "@inferenx/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "@stellar/stellar-sdk": "^17.4.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@inferenx/gateway": "workspace:*",
+    "@types/node": "^22.14.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

@@ -9,6 +9,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { GatewayConfig } from "./config.js";
+import { buildAgentCard, renderLlmsTxt } from "./discovery.js";
 import { DEFAULT_MODELS, ModelCatalog, serializeModelPricing } from "./models.js";
 import { buildMppChallengeHeader } from "./mpp.js";
 import {
@@ -86,10 +87,25 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       network: config.network,
       channelFactoryContract: config.channelFactoryContract,
       defaultAssetContract: config.defaultAssetContract,
+      gatewayRecipientPublicKey: config.gatewayRecipientPublicKey,
       experimentalUnauditedContract: true,
       maxChannelDepositStroops: config.maxChannelDepositStroops.toString(),
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
     });
+  });
+
+  app.get("/llms.txt", async (c) => {
+    const models = await modelCatalog.listModels();
+    const origin = new URL(c.req.url).origin;
+    return c.text(renderLlmsTxt(config, models, origin), 200, {
+      "Content-Type": "text/plain; charset=utf-8",
+    });
+  });
+
+  app.get("/.well-known/agent.json", async (c) => {
+    const models = await modelCatalog.listModels();
+    const origin = new URL(c.req.url).origin;
+    return c.json(buildAgentCard(config, models, origin));
   });
 
   app.get("/v1/models", async (c) => {

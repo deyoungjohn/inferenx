@@ -19,7 +19,7 @@
     "typecheck": "pnpm -r --if-present run typecheck",
     "test": "pnpm -r --if-present run test",
     "dev:gateway": "pnpm --filter @inferenx/gateway run dev",
-    "demo:e2e": "pnpm --filter @inferenx/gateway run demo:e2e"
+    "demo:e2e": "pnpm run build && pnpm --filter @inferenx/gateway run demo:e2e"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

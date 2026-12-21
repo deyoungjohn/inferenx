@@ -19,6 +19,7 @@ export interface StoredChannelRecord {
   refundWaitingPeriodLedgers: number;
   closeEffectiveAtLedger: number | null;
   closeSends: number;
+  billedStroops?: string;
   tokensMetered: number;
   updatedAt: string;
 }
@@ -76,6 +77,12 @@ export interface ChannelStore {
     finalWithdrawnStroops: bigint,
     tx: RecentTxRecord,
   ): Promise<StoredChannelRecord | null>;
+  recordBilledUsage(
+    channelId: string,
+    costStroops: bigint,
+    promptTokens: number,
+    completionTokens: number,
+  ): Promise<StoredChannelRecord | null>;
   recordRequestMetrics(promptTokens: number, completionTokens: number): Promise<void>;
   getStats(network: StellarNetwork): Promise<GatewayStats>;
   getRecentTxs(limit?: number): Promise<RecentTxRecord[]>;
@@ -94,7 +101,7 @@ export class InMemoryChannelStore implements ChannelStore {
   private readonly settledByAsset = new Map<string, bigint>();
 
   async registerChannel(record: StoredChannelRecord): Promise<StoredChannelRecord> {
-    const copy = { ...record };
+    const copy = { ...record, billedStroops: record.billedStroops ?? "0" };
     this.channels.set(record.channelId, copy);
     return copy;
   }
@@ -240,6 +247,22 @@ export class InMemoryChannelStore implements ChannelStore {
       (this.settledByAsset.get(rec.assetCode) ?? 0n) + delta,
     );
     this.pushTx(tx);
+    return { ...rec };
+  }
+
+  async recordBilledUsage(
+    channelId: string,
+    costStroops: bigint,
+    promptTokens: number,
+    completionTokens: number,
+  ): Promise<StoredChannelRecord | null> {
+    await this.recordRequestMetrics(promptTokens, completionTokens);
+    const rec = this.channels.get(channelId);
+    if (!rec) return null;
+    const prevBilled = BigInt(rec.billedStroops ?? "0");
+    rec.billedStroops = (prevBilled + costStroops).toString();
+    rec.tokensMetered += promptTokens + completionTokens;
+    rec.updatedAt = new Date().toISOString();
     return { ...rec };
   }
 
@@ -489,6 +512,29 @@ export class RedisChannelStore implements ChannelStore {
     return this.getChannel(channelId);
   }
 
+  async recordBilledUsage(
+    channelId: string,
+    costStroops: bigint,
+    promptTokens: number,
+    completionTokens: number,
+  ): Promise<StoredChannelRecord | null> {
+    await this.recordRequestMetrics(promptTokens, completionTokens);
+    const existing = await this.getChannel(channelId);
+    if (!existing) return null;
+    const nextBilled = (BigInt(existing.billedStroops ?? "0") + costStroops).toString();
+    const nextTokens = existing.tokensMetered + promptTokens + completionTokens;
+    await this.redis.hset(
+      this.channelKey(channelId),
+      "billedStroops",
+      nextBilled,
+      "tokensMetered",
+      String(nextTokens),
+      "updatedAt",
+      new Date().toISOString(),
+    );
+    return this.getChannel(channelId);
+  }
+
   async recordRequestMetrics(promptTokens: number, completionTokens: number): Promise<void> {
     await this.redis
       .multi()
@@ -565,6 +611,7 @@ export class RedisChannelStore implements ChannelStore {
       closeEffectiveAtLedger:
         r.closeEffectiveAtLedger === null ? "" : String(r.closeEffectiveAtLedger),
       closeSends: String(r.closeSends),
+      billedStroops: r.billedStroops ?? "0",
       tokensMetered: String(r.tokensMetered),
       updatedAt: r.updatedAt,
     };
@@ -590,6 +637,7 @@ export class RedisChannelStore implements ChannelStore {
           ? Number(raw.closeEffectiveAtLedger)
           : null,
       closeSends: Number(raw.closeSends ?? "0"),
+      billedStroops: raw.billedStroops ?? "0",
       tokensMetered: Number(raw.tokensMetered ?? "0"),
       updatedAt: raw.updatedAt ?? new Date().toISOString(),
     };

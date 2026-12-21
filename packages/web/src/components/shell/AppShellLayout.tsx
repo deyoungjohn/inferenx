@@ -5,6 +5,7 @@ import {
   type BrowserSession,
   type GatewayHealth,
   VERIFIED_TESTNET_FACTORY,
+  fetchChannelStatus,
   fetchGatewayHealth,
   getGatewayUrl,
   loadBrowserSession,
@@ -35,6 +36,7 @@ export function AppShellLayout() {
   const [walletOpen, setWalletOpen] = useState(false);
   const [health, setHealth] = useState<GatewayHealth | null>(null);
   const [gatewayUrl, setGatewayUrlState] = useState(() => getGatewayUrl());
+  const [prepaidBalanceStroops, setPrepaidBalanceStroops] = useState<string | null>(null);
 
   async function refreshHealth() {
     const url = getGatewayUrl();
@@ -50,6 +52,16 @@ export function AppShellLayout() {
   useEffect(() => {
     void refreshHealth();
   }, []);
+
+  useEffect(() => {
+    if (!session?.channelId) {
+      setPrepaidBalanceStroops(null);
+      return;
+    }
+    fetchChannelStatus(session.channelId, gatewayUrl)
+      .then((ch) => setPrepaidBalanceStroops(ch.balanceStroops))
+      .catch(() => setPrepaidBalanceStroops(null));
+  }, [session?.channelId, gatewayUrl]);
 
   function setSession(next: BrowserSession | null) {
     setSessionState(next);
@@ -78,12 +90,14 @@ export function AppShellLayout() {
         <Sidebar
           session={session}
           network={network}
+          prepaidBalanceStroops={prepaidBalanceStroops}
           onOpenWalletSheet={() => setWalletOpen(true)}
         />
         <div className="flex min-w-0 flex-1 flex-col">
           <MobileNav
             session={session}
             network={network}
+            prepaidBalanceStroops={prepaidBalanceStroops}
             onOpenWalletSheet={() => setWalletOpen(true)}
           />
           <main className="mx-auto w-full min-w-0 max-w-[1280px] flex-1 px-4 py-5 sm:px-6 md:px-7 md:py-6">

@@ -1,10 +1,10 @@
 import {
   Activity,
-  BookOpen,
   Cpu,
   Layers,
   Settings,
   Terminal,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 
@@ -22,11 +22,14 @@ export const PRIMARY_NAV: NavItem[] = [
 ];
 
 export const FOOTER_NAV: NavItem[] = [
-  { label: "Docs", href: "/docs", icon: BookOpen },
+  { label: "Connect MCP", href: "/docs#agents", icon: Zap },
+  { label: "CLI & Docs", href: "/docs", icon: Terminal },
   { label: "Settings", href: "/app/settings", icon: Settings },
 ];
 
 export function isNavActive(pathname: string, href: string): boolean {
-  if (href === "/app") return pathname === "/app" || pathname === "/dashboard";
-  return pathname === href || pathname.startsWith(`${href}/`);
+  const cleanHref = href.split("#")[0];
+  if (cleanHref === "/app") return pathname === "/app" || pathname === "/dashboard";
+  if (cleanHref === "/docs") return pathname === "/docs" && !href.includes("#");
+  return pathname === cleanHref || pathname.startsWith(`${cleanHref}/`);
 }

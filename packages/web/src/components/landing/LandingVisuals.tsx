@@ -1,4 +1,15 @@
-import { CheckCircle2, Code2, Cpu, GitBranch, Layers, Radio, ShieldCheck, Terminal, Zap } from "lucide-react";
+import {
+  Check,
+  CheckCircle2,
+  Code2,
+  Cpu,
+  GitBranch,
+  Layers,
+  Radio,
+  ShieldCheck,
+  Terminal,
+  Zap,
+} from "lucide-react";
 
 /**
  * Radial starburst particle ring matching expo.dev's hero centerpiece.
@@ -82,125 +93,275 @@ export function HeroStarburst() {
 }
 
 /**
- * Isometric 3D blueprint illustration matching expo.dev's workflow switcher graphic.
+ * Floating vertical isometric layered glass-pane blueprint matching expo.dev's
+ * "Building blocks for agentic workflows" graphic (image_17660c.png).
  */
 export function IsometricWorkflowGraphic({ activeStage }: { activeStage: string }) {
-  const layers = [
-    { id: "open", label: "Soroban Channel Escrow", y: 68 },
-    { id: "stream", label: "Mode A SSE Token Meter", y: 120 },
-    { id: "settle", label: "Incremental Settlement", y: 172 },
-    { id: "dispute", label: "Unilateral Refund Exit", y: 224 },
-  ];
+  const stageIdx =
+    activeStage === "open" ? 0 : activeStage === "stream" ? 1 : activeStage === "settle" ? 2 : 3;
 
   return (
-    <div className="relative flex h-full min-h-[300px] w-full items-center justify-center overflow-hidden rounded-control bg-well/60 p-4">
-      <svg viewBox="0 0 460 320" className="h-auto w-full max-w-[440px]" aria-hidden="true">
+    <div className="relative flex w-full items-center justify-center py-2">
+      <svg
+        viewBox="0 0 460 440"
+        className="h-auto w-full max-w-[440px]"
+        fill="none"
+        aria-hidden="true"
+      >
         <defs>
-          <linearGradient id="isoBlueFill" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#0090ff" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="#205d9e" stopOpacity="0.18" />
+          <linearGradient id="paneBack" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#32353b" stopOpacity="0.58" />
+            <stop offset="100%" stopColor="#1b1d20" stopOpacity="0.4" />
           </linearGradient>
-          <linearGradient id="isoDarkFill" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#272a2d" stopOpacity="0.55" />
-            <stop offset="100%" stopColor="#18191b" stopOpacity="0.25" />
+          <linearGradient id="spotlightCard" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#0d2847" stopOpacity="0.45" />
+            <stop offset="72%" stopColor="#1c2c42" stopOpacity="0.72" />
+            <stop offset="92%" stopColor="#dbeafe" stopOpacity="0.95" />
+            <stop offset="100%" stopColor="#93c5fd" stopOpacity="0.55" />
+          </linearGradient>
+          <linearGradient id="cubeTop" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#26292e" />
+            <stop offset="100%" stopColor="#1c1e22" />
+          </linearGradient>
+          <linearGradient id="cubeRight" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#696e77" />
+            <stop offset="100%" stopColor="#43484e" />
           </linearGradient>
         </defs>
 
-        {/* Subtle isometric wireframe grid backdrop */}
-        <g stroke="#2e3135" strokeOpacity="0.45" strokeWidth="1">
-          <line x1="230" y1="22" x2="230" y2="296" strokeDasharray="3 4" />
-          <line x1="95" y1="90" x2="95" y2="250" strokeDasharray="3 4" />
-          <line x1="365" y1="90" x2="365" y2="250" strokeDasharray="3 4" />
+        {/* Plane 3 (Back solid dark rounded isometric glass slab) */}
+        <g transform="translate(228, 36) skewY(28)">
+          <rect
+            x="0"
+            y="0"
+            width="148"
+            height="252"
+            rx="28"
+            fill="url(#paneBack)"
+            stroke={stageIdx === 3 ? "#60a5fa" : "#5a6169"}
+            strokeWidth={stageIdx === 3 ? "1.6" : "1.1"}
+          />
         </g>
 
-        {/* Render bottom-to-top so upper layers overlap naturally */}
-        {[...layers].reverse().map((layer) => {
-          const isActive = layer.id === activeStage;
-          const cy = layer.y;
-          const pts = `230,${cy - 36} 352,${cy} 230,${cy + 36} 108,${cy}`;
-          const sideLeft = `108,${cy} 230,${cy + 36} 230,${cy + 46} 108,${cy + 10}`;
-          const sideRight = `352,${cy} 230,${cy + 36} 230,${cy + 46} 352,${cy + 10}`;
-          return (
-            <g key={layer.id} className="transition-all duration-300">
-              <polygon
-                points={sideLeft}
-                fill={isActive ? "#0d2847" : "#18191b"}
-                stroke={isActive ? "#3b9eff" : "#363a3f"}
-                strokeWidth={isActive ? "1.3" : "0.9"}
-              />
-              <polygon
-                points={sideRight}
-                fill={isActive ? "#103561" : "#212225"}
-                stroke={isActive ? "#3b9eff" : "#363a3f"}
-                strokeWidth={isActive ? "1.3" : "0.9"}
-              />
-              <polygon
-                points={pts}
-                fill={isActive ? "url(#isoBlueFill)" : "url(#isoDarkFill)"}
-                stroke={isActive ? "#70b8ff" : "#43484e"}
-                strokeWidth={isActive ? "1.5" : "1"}
-              />
-              {/* Internal isometric grid lines on active plane */}
-              {isActive && (
-                <g stroke="#70b8ff" strokeOpacity="0.45" strokeWidth="0.9">
-                  <line x1="169" y1={cy - 18} x2="291" y2={cy + 18} />
-                  <line x1="291" y1={cy - 18} x2="169" y2={cy + 18} />
-                  <circle cx="230" cy={cy} r="5" fill="#70b8ff" />
-                </g>
-              )}
-              <text
-                x="366"
-                y={cy + 4}
-                fill={isActive ? "#edeef0" : "#696e77"}
-                fontSize="11"
-                fontWeight={isActive ? "600" : "400"}
-                fontFamily="Inter Variable, Inter, sans-serif"
-              >
-                {layer.label}
-              </text>
-            </g>
-          );
-        })}
+        {/* Plane 2 (Middle solid glowing blue outline phone/channel pane + pill notch) */}
+        <g transform="translate(152, 62) skewY(28)">
+          <rect
+            x="0"
+            y="0"
+            width="148"
+            height="252"
+            rx="28"
+            fill="#141517"
+            fillOpacity="0.55"
+            stroke={stageIdx === 1 || stageIdx === 2 ? "#60a5fa" : "#3b9eff"}
+            strokeWidth={stageIdx === 1 || stageIdx === 2 ? "1.8" : "1.35"}
+          />
+          {/* Pill notch */}
+          <rect
+            x="44"
+            y="18"
+            width="60"
+            height="16"
+            rx="8"
+            fill="#141517"
+            stroke="#3b9eff"
+            strokeWidth="1.2"
+          />
+        </g>
+
+        {/* Plane 1 (Front dashed blue outline pane) */}
+        <g transform="translate(78, 96) skewY(28)">
+          <rect
+            x="0"
+            y="0"
+            width="148"
+            height="252"
+            rx="28"
+            fill="none"
+            stroke={stageIdx === 0 ? "#70b8ff" : "#3b9eff"}
+            strokeWidth={stageIdx === 0 ? "1.6" : "1.2"}
+            strokeDasharray="6 6"
+          />
+        </g>
+
+        {/* Floating 3D isometric shaded cube centered between middle and front planes */}
+        <g transform={`translate(182, ${166 + (stageIdx === 2 ? -10 : 0)})`}>
+          {/* Top face */}
+          <polygon
+            points="52,0 104,28 52,56 0,28"
+            fill="url(#cubeTop)"
+            stroke="#edeef0"
+            strokeWidth="1.2"
+          />
+          {/* Left face */}
+          <polygon
+            points="0,28 52,56 52,114 0,86"
+            fill="#191b1f"
+            stroke="#edeef0"
+            strokeWidth="1.2"
+          />
+          {/* Right lit face */}
+          <polygon
+            points="52,56 104,28 104,86 52,114"
+            fill="url(#cubeRight)"
+            stroke="#edeef0"
+            strokeWidth="1.2"
+          />
+        </g>
+
+        {/* Front glowing glass voucher card */}
+        <g transform="translate(86, 224) skewY(28)">
+          <rect
+            x="0"
+            y="0"
+            width="130"
+            height="72"
+            rx="16"
+            fill="url(#spotlightCard)"
+            stroke="#70b8ff"
+            strokeWidth="1.35"
+          />
+        </g>
+
+        {/* Blue orb checkpoint + dashed projection rays to crisp white agent head */}
+        <circle cx="182" cy="296" r="18" fill="#60a5fa" />
+        <line
+          x1="168"
+          y1="286"
+          x2="112"
+          y2="342"
+          stroke="#70b8ff"
+          strokeWidth="1.2"
+          strokeDasharray="4 4"
+        />
+        <line
+          x1="184"
+          y1="312"
+          x2="122"
+          y2="356"
+          stroke="#70b8ff"
+          strokeWidth="1.2"
+          strokeDasharray="4 4"
+        />
+
+        {/* Agent base diamond + crisp white minimalist agent sphere */}
+        <polygon points="104,358 144,378 104,398 64,378" fill="#232529" />
+        <circle cx="104" cy="348" r="22" fill="#f3f4f6" />
+        <rect x="103" y="343" width="6" height="2" rx="1" fill="#111113" />
+        <rect x="113" y="343" width="6" height="2" rx="1" fill="#111113" />
       </svg>
     </div>
   );
 }
 
 /**
- * Hub-and-spoke diagram matching expo.dev's "Get your app on every device" card.
+ * 1:1 replication of left card visual from image_17d365.png:
+ * Pure-black rounded-square hub tile, delicate thin curved connectors,
+ * and 3 dark charcoal rounded-square interface tiles.
  */
 export function HubSpokeGraphic() {
   return (
-    <div className="flex flex-col items-center py-4">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-surface-2 shadow-card">
-        <svg viewBox="0 0 32 32" className="h-8 w-8" fill="none" aria-hidden="true">
-          <path d="M8.5 8.5V23.5" stroke="#0090ff" strokeWidth="3.2" strokeLinecap="round" />
+    <div className="flex flex-col items-center pt-2 pb-4">
+      {/* Pure black hub tile */}
+      <div className="flex h-[92px] w-[92px] items-center justify-center rounded-[24px] bg-[#000000] shadow-[0_14px_34px_rgba(0,0,0,0.55)]">
+        <svg viewBox="0 0 32 32" className="h-11 w-11" fill="none" aria-hidden="true">
+          <path d="M8.5 8.5V23.5" stroke="#ffffff" strokeWidth="3.2" strokeLinecap="round" />
           <path
             d="M14.5 8.5L23.5 23.5M23.5 8.5L14.5 23.5"
-            stroke="#edeef0"
+            stroke="#ffffff"
             strokeWidth="3.2"
             strokeLinecap="round"
           />
         </svg>
       </div>
-      <svg viewBox="0 0 300 68" className="h-16 w-[280px]" fill="none" aria-hidden="true">
-        <path d="M150 0 V28 C150 44 50 32 50 68" stroke="#363a3f" strokeWidth="1.4" />
-        <path d="M150 0 V68" stroke="#363a3f" strokeWidth="1.4" />
-        <path d="M150 0 V28 C150 44 250 32 250 68" stroke="#363a3f" strokeWidth="1.4" />
+
+      {/* Delicate smooth curved connectors */}
+      <svg viewBox="0 0 340 84" className="h-[84px] w-full max-w-[340px]" fill="none" aria-hidden="true">
+        <path
+          d="M170 0 C170 42, 166 52, 62 66 C48 68, 44 74, 44 84"
+          stroke="#2c2f34"
+          strokeWidth="1.25"
+        />
+        <path d="M170 0 V84" stroke="#2c2f34" strokeWidth="1.25" />
+        <path
+          d="M170 0 C170 42, 174 52, 278 66 C292 68, 296 74, 296 84"
+          stroke="#2c2f34"
+          strokeWidth="1.25"
+        />
       </svg>
-      <div className="grid w-[280px] grid-cols-3 place-items-center gap-4">
+
+      {/* 3 rounded-square charcoal tiles (NOT circular) */}
+      <div className="grid w-full max-w-[340px] grid-cols-3 place-items-center gap-4">
         {[
-          { label: "CLI", icon: Terminal },
-          { label: "SDK", icon: Code2 },
-          { label: "MCP", icon: Cpu },
+          { label: "cli", icon: Terminal },
+          { label: "sdk", icon: Code2 },
+          { label: "mcp", icon: Cpu },
         ].map(({ label, icon: Icon }) => (
-          <div key={label} className="flex flex-col items-center gap-2">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full border border-line bg-surface-2 text-fg">
-              <Icon className="h-5 w-5" />
-            </div>
-            <span className="text-caption text-[11px] text-muted">{label}</span>
+          <div
+            key={label}
+            className="flex h-[76px] w-[76px] flex-col items-center justify-center gap-1.5 rounded-[20px] bg-[#1e2023]"
+          >
+            <Icon className="h-6 w-6 text-[#b0b4ba]" />
+            <span className="text-caption font-mono text-[10px] tracking-[0.04em] text-[#8b9098]">
+              {label}
+            </span>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 1:1 replication of right card stacked UI from image_17d365.png:
+ * Lighter charcoal narrower back card peeking behind a pure-black overlapping front card
+ * with horizontal dark-to-emerald-green gradient status row.
+ */
+export function StackedSettlementCard() {
+  return (
+    <div className="mx-auto flex w-full max-w-[380px] flex-col items-center pt-6 pb-8">
+      {/* Back narrower lighter-charcoal card peeking behind front card */}
+      <div className="z-0 -mb-3 flex w-[88%] items-center justify-between rounded-t-[16px] border border-b-0 border-white/[0.06] bg-[#1e2023] px-4 pt-3 pb-6">
+        <div className="flex items-center gap-2 text-[12.5px]">
+          <GitBranch className="h-3.5 w-3.5 text-[#777b84]" />
+          <span className="font-medium text-[#b0b4ba]">Channel settles</span>
+          <span className="text-caption font-mono text-[#696e77]">#124</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-caption text-[11px] text-[#696e77]">4s ago</span>
+          <span className="rounded-full bg-[#6b7078]/85 px-2.5 py-0.5 text-[10.5px] font-medium text-[#edeef0]">
+            Settles
+          </span>
+        </div>
+      </div>
+
+      {/* Front full-width pure-black overlapping card */}
+      <div className="z-10 w-full rounded-[20px] border border-white/[0.08] bg-[#050506] p-5 text-left shadow-[0_22px_48px_rgba(0,0,0,0.72)]">
+        <div className="flex items-center gap-2.5 text-[15px] font-semibold text-white">
+          <Layers className="h-4 w-4 text-white" />
+          <span>Incremental settle()</span>
+        </div>
+
+        <div className="text-caption mt-4 grid grid-cols-3 text-[11.5px] text-[#777b84]">
+          <span>Network</span>
+          <span>Finality</span>
+          <span className="text-right">Status</span>
+        </div>
+
+        {/* Inner rounded pill row with dark-to-emerald horizontal gradient */}
+        <div className="mt-2 grid grid-cols-3 items-center rounded-[10px] border border-white/[0.06] bg-gradient-to-r from-[#141517] via-[#101c17] to-[#0c291c] px-3.5 py-2.5 text-[13px]">
+          <div className="flex items-center gap-2 font-semibold text-white">
+            <Zap className="h-3.5 w-3.5 text-white" />
+            <span>Stellar</span>
+          </div>
+          <span className="font-medium text-[#c5c9d0]">4.2s</span>
+          <div className="flex items-center justify-end gap-1.5 font-semibold text-[#3dd68c]">
+            <span>100%</span>
+            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#3dd68c] text-[#050506]">
+              <Check className="h-2.5 w-2.5 stroke-[3]" />
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -309,8 +470,7 @@ export function LatencyAreaChart() {
  */
 export function ConsoleWorkflowMockup() {
   return (
-    <div className="overflow-hidden rounded-card border border-line-subtle bg-surface shadow-card">
-      {/* Window chrome */}
+    <div className="overflow-hidden rounded-[28px] border border-white/[0.05] bg-[#141517] shadow-card">
       <div className="flex items-center justify-between border-b border-line-subtle bg-well px-4 py-2.5">
         <div className="flex items-center gap-2">
           <span className="h-2.5 w-2.5 rounded-full bg-surface-3" />
@@ -327,7 +487,6 @@ export function ConsoleWorkflowMockup() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-12">
-        {/* Mini left console sidebar */}
         <div className="hidden border-r border-line-subtle bg-well/60 p-4 md:col-span-3 md:block">
           <p className="text-caption mb-2 font-mono text-[10px] uppercase tracking-[0.06em] text-muted">
             Console
@@ -343,9 +502,7 @@ export function ConsoleWorkflowMockup() {
               <div
                 key={name}
                 className={`flex items-center gap-2 rounded-control px-2.5 py-1.5 font-medium ${
-                  active
-                    ? "border border-line bg-surface-2 text-fg"
-                    : "text-fg-secondary"
+                  active ? "border border-line bg-surface-2 text-fg" : "text-fg-secondary"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 text-muted" />
@@ -355,7 +512,6 @@ export function ConsoleWorkflowMockup() {
           </div>
         </div>
 
-        {/* Right DAG Workflow Graph */}
         <div className="p-6 md:col-span-9">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-subtle pb-4">
             <div>
@@ -370,7 +526,6 @@ export function ConsoleWorkflowMockup() {
             </span>
           </div>
 
-          {/* Visual Node Graph */}
           <div className="mt-6 grid grid-cols-1 items-center gap-4 sm:grid-cols-4">
             {[
               { title: "Factory::open", sub: "1.0 XLM locked", time: "4.1s" },
@@ -380,12 +535,10 @@ export function ConsoleWorkflowMockup() {
             ].map((node, idx) => (
               <div key={node.title} className="relative">
                 <div className="rounded-control border border-line bg-well p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-fg">
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
-                      {node.title}
-                    </span>
-                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-fg">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
+                    {node.title}
+                  </span>
                   <p className="text-caption mt-1.5 font-mono text-[11px] text-muted">
                     {node.sub}
                   </p>

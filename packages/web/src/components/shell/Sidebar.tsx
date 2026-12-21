@@ -1,6 +1,6 @@
 import {
-  PanelLeft,
   Menu,
+  PanelLeft,
   Search,
   Wallet,
   X,
@@ -8,13 +8,14 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { cn } from "../../lib/cn";
-import { type BrowserSession, shortenStellarAddress } from "../../lib/gateway";
+import { type BrowserSession, formatStroops, shortenStellarAddress } from "../../lib/gateway";
 import { InferenxLogo } from "../brand/InferenxLogo";
 import { FOOTER_NAV, PRIMARY_NAV, type NavItem, isNavActive } from "./Nav";
 
 interface SidebarProps {
   session: BrowserSession | null;
   network: "testnet" | "mainnet";
+  prepaidBalanceStroops?: string | null;
   onOpenWalletSheet: () => void;
 }
 
@@ -69,6 +70,47 @@ function NavList({
   );
 }
 
+function PrepaidBalanceCard({
+  session,
+  prepaidBalanceStroops,
+  onOpenWalletSheet,
+}: {
+  session: BrowserSession | null;
+  prepaidBalanceStroops?: string | null;
+  onOpenWalletSheet: () => void;
+}) {
+  const hasFunds =
+    Boolean(prepaidBalanceStroops && BigInt(prepaidBalanceStroops) > 0n);
+  const formatted = hasFunds
+    ? `${formatStroops(prepaidBalanceStroops ?? "0")} XLM`
+    : "0.00 XLM";
+
+  return (
+    <button
+      type="button"
+      onClick={onOpenWalletSheet}
+      className="mt-4 w-full rounded-[12px] border border-line-subtle bg-well p-3 text-left transition-colors hover:border-line hover:bg-surface-2/60"
+    >
+      <p className="text-caption font-mono text-[10px] uppercase tracking-[0.06em] text-muted">
+        Prepaid Balance
+      </p>
+      <div className="mt-1.5 flex items-baseline justify-between gap-2">
+        <span className="font-mono text-[14px] font-semibold tabular-nums text-fg">
+          {formatted}
+        </span>
+        <span
+          className={cn(
+            "text-caption text-[11px]",
+            hasFunds ? "text-success" : "text-muted",
+          )}
+        >
+          {hasFunds ? "Active" : session?.channelId ? "Channel set" : "No funds"}
+        </span>
+      </div>
+    </button>
+  );
+}
+
 function WalletTrigger({
   session,
   network,
@@ -85,7 +127,11 @@ function WalletTrigger({
     ? shortenStellarAddress(session.channelId, 5, 4)
     : session?.funderPublicKey
       ? shortenStellarAddress(session.funderPublicKey, 5, 4)
-      : "Connect Channel";
+      : "Connect Wallet";
+
+  const sublabel = connected
+    ? `Stellar ${network.toUpperCase()}`
+    : "Freighter / xBull / Friendbot";
 
   return (
     <button
@@ -109,16 +155,19 @@ function WalletTrigger({
       {!collapsed && (
         <div className="min-w-0 flex-1">
           <p className="truncate font-mono text-[12px] font-medium text-fg">{label}</p>
-          <p className="truncate text-[10px] uppercase tracking-[0.06em] text-muted">
-            Stellar {network}
-          </p>
+          <p className="text-caption truncate text-[10px] text-muted">{sublabel}</p>
         </div>
       )}
     </button>
   );
 }
 
-export function Sidebar({ session, network, onOpenWalletSheet }: SidebarProps) {
+export function Sidebar({
+  session,
+  network,
+  prepaidBalanceStroops,
+  onOpenWalletSheet,
+}: SidebarProps) {
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [query, setQuery] = useState("");
@@ -174,7 +223,7 @@ export function Sidebar({ session, network, onOpenWalletSheet }: SidebarProps) {
                 <p className="text-[14px] font-semibold leading-none tracking-[-0.015em] text-fg">
                   Inferenx
                 </p>
-                <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.06em] text-muted">
+                <p className="text-caption mt-1 font-mono text-[10px] uppercase tracking-[0.06em] text-muted">
                   MPP Gateway
                 </p>
               </div>
@@ -190,7 +239,7 @@ export function Sidebar({ session, network, onOpenWalletSheet }: SidebarProps) {
           </button>
         </div>
 
-        {/* Search filter (ported from Temper) */}
+        {/* Search filter */}
         {!collapsed && (
           <div className="relative mb-3">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
@@ -204,12 +253,19 @@ export function Sidebar({ session, network, onOpenWalletSheet }: SidebarProps) {
           </div>
         )}
 
-        {/* Primary nav */}
+        {/* Primary nav + Prepaid Balance card */}
         <nav className="flex-1 overflow-y-auto">
           <NavList items={filteredPrimary} pathname={pathname} collapsed={collapsed} />
+          {!collapsed && (
+            <PrepaidBalanceCard
+              session={session}
+              prepaidBalanceStroops={prepaidBalanceStroops}
+              onOpenWalletSheet={onOpenWalletSheet}
+            />
+          )}
         </nav>
 
-        {/* Footer nav + wallet trigger */}
+        {/* Footer nav (Connect MCP, CLI & Docs, Settings) + wallet trigger */}
         <div className="mt-3 space-y-2.5 border-t border-line-subtle pt-3">
           <NavList items={FOOTER_NAV} pathname={pathname} collapsed={collapsed} />
           <WalletTrigger
@@ -224,7 +280,12 @@ export function Sidebar({ session, network, onOpenWalletSheet }: SidebarProps) {
   );
 }
 
-export function MobileNav({ session, network, onOpenWalletSheet }: SidebarProps) {
+export function MobileNav({
+  session,
+  network,
+  prepaidBalanceStroops,
+  onOpenWalletSheet,
+}: SidebarProps) {
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
 
@@ -277,13 +338,19 @@ export function MobileNav({ session, network, onOpenWalletSheet }: SidebarProps)
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex-1 space-y-4">
+            <div className="flex-1 overflow-y-auto">
               <NavList items={PRIMARY_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />
-              <div className="border-t border-line-subtle pt-3">
-                <NavList items={FOOTER_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />
-              </div>
+              <PrepaidBalanceCard
+                session={session}
+                prepaidBalanceStroops={prepaidBalanceStroops}
+                onOpenWalletSheet={() => {
+                  setOpen(false);
+                  onOpenWalletSheet();
+                }}
+              />
             </div>
-            <div className="border-t border-line-subtle pt-3">
+            <div className="mt-3 space-y-2.5 border-t border-line-subtle pt-3">
+              <NavList items={FOOTER_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />
               <WalletTrigger
                 session={session}
                 network={network}

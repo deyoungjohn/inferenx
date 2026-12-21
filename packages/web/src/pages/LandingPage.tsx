@@ -1,6 +1,9 @@
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronRight,
+  Pause,
+  Play,
   Cpu,
   ExternalLink,
   GitBranch,
@@ -10,7 +13,7 @@ import {
   Sparkles,
   Zap,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import sdkSculpture from "../assets/sdk-ix-sculpture.webp";
 import { InferenxLogo } from "../components/brand/InferenxLogo";
@@ -20,6 +23,7 @@ import {
   HubSpokeGraphic,
   IsometricWorkflowGraphic,
   LatencyAreaChart,
+  StackedSettlementCard,
 } from "../components/landing/LandingVisuals";
 import { VERIFIED_TESTNET_FACTORY } from "../lib/gateway";
 
@@ -73,6 +77,16 @@ const MODEL_GALLERY_TILES = [
 
 export function LandingPage() {
   const [activeStep, setActiveStep] = useState<string>("open");
+  const [autoCycle, setAutoCycle] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (!autoCycle) return;
+    const ids = WORKFLOW_STEPS.map((s) => s.id);
+    const t = setInterval(() => {
+      setActiveStep((prev) => ids[(ids.indexOf(prev as (typeof ids)[number]) + 1) % ids.length]);
+    }, 5500);
+    return () => clearInterval(t);
+  }, [autoCycle]);
   const [inspectorTab, setInspectorTab] = useState<"checkpoints" | "settlements">("checkpoints");
 
   return (
@@ -200,35 +214,57 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 2. Interactive 4-Step Workflow Switcher with Isometric 3D Blueprint */}
+        {/* 2. Big Curved 4-Step Workflow Section (matching expo.dev image_17660c.png) */}
         <section className="mx-auto max-w-[1200px] px-4 py-16 sm:px-6">
-          <div className="rounded-card border border-line-subtle bg-surface p-6 shadow-card sm:p-10">
-            <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
-              <div className="lg:col-span-5">
-                <h2 className="text-[26px] font-semibold leading-[1.15] tracking-[-0.025em] text-fg sm:text-[30px]">
-                  Building blocks for pay-per-token workflows
+          <div className="rounded-[32px] border border-white/[0.04] bg-[#141517] px-8 py-12 sm:px-14 sm:py-16">
+            <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12">
+              <div className="flex flex-col justify-between lg:col-span-5">
+                <h2 className="text-[34px] font-semibold leading-[1.08] tracking-[-0.03em] text-[#edeef0] sm:text-[42px]">
+                  Building blocks
+                  <br />
+                  for pay-per-token
+                  <br />
+                  workflows
                 </h2>
-                <div className="mt-6 space-y-1">
+
+                <div className="mt-12 space-y-5">
                   {WORKFLOW_STEPS.map((step) => {
                     const active = step.id === activeStep;
                     return (
-                      <button
-                        key={step.id}
-                        type="button"
-                        onClick={() => setActiveStep(step.id)}
-                        className={`w-full rounded-control px-3.5 py-3 text-left transition-colors ${
-                          active
-                            ? "bg-surface-2/80 text-fg"
-                            : "text-muted hover:text-fg-secondary"
-                        }`}
-                      >
-                        <p className="text-[16px] font-semibold">{step.title}</p>
+                      <div key={step.id}>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setActiveStep(step.id)}
+                            className={`text-left text-[22px] tracking-[-0.02em] transition-colors ${
+                              active
+                                ? "font-semibold text-white"
+                                : "font-medium text-[#8b9098] hover:text-[#c5c9d0]"
+                            }`}
+                          >
+                            {step.title}
+                          </button>
+                          {active && (
+                            <button
+                              type="button"
+                              onClick={() => setAutoCycle((p) => !p)}
+                              aria-label={autoCycle ? "Pause workflow cycle" : "Resume workflow cycle"}
+                              className="flex h-6 w-6 items-center justify-center rounded-full border-[1.5px] border-[#3b9eff] text-[#3b9eff] transition-colors hover:bg-[#0d2847]"
+                            >
+                              {autoCycle ? (
+                                <Pause className="h-3 w-3 fill-current" />
+                              ) : (
+                                <Play className="h-3 w-3 fill-current" />
+                              )}
+                            </button>
+                          )}
+                        </div>
                         {active && (
-                          <p className="mt-1.5 text-[13.5px] font-[450] leading-[1.6] text-fg-secondary">
+                          <p className="mt-3 max-w-[380px] text-[15px] font-[450] leading-[1.6] text-[#9ea3ab]">
                             {step.summary}
                           </p>
                         )}
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -402,71 +438,48 @@ export function LandingPage() {
           </Link>
         </section>
 
-        {/* 5. 2-Column Visual Feature Cards (Hub-Spoke + Floating Settlement Card) */}
-        <section className="mx-auto grid max-w-[1200px] grid-cols-1 gap-5 px-4 pb-16 sm:px-6 md:grid-cols-2">
-          <div className="flex flex-col justify-between rounded-card border border-line-subtle bg-surface p-8 text-center shadow-card">
+        {/* 5. 2-Column Feature Cards — 1:1 replication of image_17d365.png */}
+        <section className="mx-auto grid max-w-[1200px] grid-cols-1 gap-6 px-4 pb-16 sm:px-6 md:grid-cols-2">
+          {/* Left card */}
+          <div className="flex flex-col justify-between rounded-[32px] border border-white/[0.03] bg-[#141517] px-8 py-14 text-center sm:px-12 sm:py-16">
             <HubSpokeGraphic />
-            <div className="mt-6">
-              <h3 className="text-[22px] font-semibold tracking-[-0.02em] text-fg">
-                One channel, every interface
+            <div className="mt-10">
+              <h3 className="text-[32px] font-semibold leading-[1.12] tracking-[-0.03em] text-[#edeef0] sm:text-[36px]">
+                One channel
+                <br />
+                on every interface
               </h3>
-              <p className="mx-auto mt-2 max-w-sm text-[13.5px] leading-[1.6] text-fg-secondary">
-                Fund a single Soroban payment channel and reuse it across the CLI, TypeScript SDK,
-                and autonomous MCP agents.
+              <p className="mx-auto mt-4 max-w-[340px] text-[14px] leading-[1.6] text-[#9ea3ab]">
+                Fund a single Soroban payment channel and reuse it across CLI, TypeScript SDK, and
+                autonomous MCP agents.
               </p>
               <Link
                 to="/app/channels"
-                className="mt-4 inline-flex items-center gap-1 text-[13px] font-medium text-link hover:underline"
+                className="mt-5 inline-flex items-center gap-1 text-[14px] font-medium text-[#52a8ff] transition-colors hover:text-[#70b8ff]"
               >
-                Learn more <ArrowRight className="h-3.5 w-3.5" />
+                Learn more <ChevronRight className="h-4 w-4" />
               </Link>
             </div>
           </div>
 
-          <div className="flex flex-col justify-between rounded-card border border-line-subtle bg-surface p-8 text-center shadow-card">
-            {/* Floating Settlement Status UI Card (matching expo.dev OTA update card) */}
-            <div className="mx-auto my-4 w-full max-w-[340px] rounded-xl border border-line bg-well p-4 text-left shadow-card">
-              <div className="text-caption flex items-center justify-between text-[11px] text-muted">
-                <span>Settlement #124</span>
-                <span>4s ago · Soroban</span>
-              </div>
-              <div className="mt-3 rounded-control border border-line-subtle bg-surface p-3.5">
-                <div className="flex items-center gap-2 text-[13px] font-semibold text-fg">
-                  <Zap className="h-4 w-4 text-link" />
-                  Incremental settle()
-                </div>
-                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-line-subtle pt-3">
-                  <div>
-                    <p className="text-caption text-[10px] text-muted">Network</p>
-                    <p className="mt-0.5 text-[12px] font-medium text-fg">Stellar</p>
-                  </div>
-                  <div>
-                    <p className="text-caption text-[10px] text-muted">Finality</p>
-                    <p className="mt-0.5 font-mono text-[12px] font-medium text-fg">4.2s</p>
-                  </div>
-                  <div>
-                    <p className="text-caption text-[10px] text-muted">Status</p>
-                    <p className="mt-0.5 font-mono text-[12px] font-semibold text-success">
-                      100% ✓
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-6">
-              <h3 className="text-[22px] font-semibold tracking-[-0.02em] text-fg">
-                Settle on-chain, never drop streams
+          {/* Right card */}
+          <div className="flex flex-col justify-between rounded-[32px] border border-white/[0.03] bg-[#141517] px-8 py-14 text-center sm:px-12 sm:py-16">
+            <StackedSettlementCard />
+            <div className="mt-10">
+              <h3 className="text-[32px] font-semibold leading-[1.12] tracking-[-0.03em] text-[#edeef0] sm:text-[36px]">
+                Settle on-chain
+                <br />
+                without dropping streams
               </h3>
-              <p className="mx-auto mt-2 max-w-sm text-[13.5px] leading-[1.6] text-fg-secondary">
-                Claim accrued vouchers incrementally while keeping the channel open—and top up
-                reserves without closing sessions.
+              <p className="mx-auto mt-4 max-w-[340px] text-[14px] leading-[1.6] text-[#9ea3ab]">
+                Claim accrued vouchers incrementally on Stellar Soroban while keeping live AI
+                sessions open and uninterrupted.
               </p>
               <Link
                 to="/app/channels"
-                className="mt-4 inline-flex items-center gap-1 text-[13px] font-medium text-link hover:underline"
+                className="mt-5 inline-flex items-center gap-1 text-[14px] font-medium text-[#52a8ff] transition-colors hover:text-[#70b8ff]"
               >
-                Learn more <ArrowRight className="h-3.5 w-3.5" />
+                Learn more <ChevronRight className="h-4 w-4" />
               </Link>
             </div>
           </div>

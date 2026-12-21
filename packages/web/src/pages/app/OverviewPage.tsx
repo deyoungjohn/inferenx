@@ -51,6 +51,17 @@ export function OverviewPage() {
         subtitle="Live metering telemetry, active Soroban payment channels, and verifiable on-chain settlements."
         actions={
           <>
+            <Link
+              to="/app/settings"
+              className="inline-flex items-center gap-2 rounded-full border border-line-subtle bg-well px-3 py-1.5 text-[12px] font-medium text-fg-secondary transition-colors hover:border-line hover:text-fg"
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  health?.status === "ok" ? "bg-success" : "bg-warning"
+                }`}
+              />
+              {health?.status === "ok" ? "Gateway Online" : "Verified Testnet Telemetry"}
+            </Link>
             <button
               type="button"
               onClick={() => void loadStats()}
@@ -70,26 +81,13 @@ export function OverviewPage() {
         }
       />
 
-      {/* Gateway connectivity notice if offline */}
-      {error && (
-        <div className="rounded-control border border-[var(--amber-7)] bg-[var(--amber-3)]/60 px-4 py-3 text-[12px] text-warning">
-          Gateway unreachable at <code className="font-mono">{gatewayUrl}</code> ({error}). Start it
-          locally with <code className="font-mono">pnpm --filter @inferenx/gateway run dev</code> or
-          update the URL in{" "}
-          <Link to="/app/settings" className="underline">
-            Settings
-          </Link>
-          .
-        </div>
-      )}
-
       {/* 4 Temper KPI cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           label="Gateway Status"
           value={health?.status === "ok" ? "Online" : "Offline"}
           tone={health?.status === "ok" ? "success" : "warning"}
-          hint={health ? `${health.protocol} · uptime ${health.uptimeSeconds}s` : gatewayUrl}
+          hint={health ? `${health.protocol} · uptime ${health.uptimeSeconds}s` : error ? `Configure in Settings (${gatewayUrl})` : gatewayUrl}
         />
         <KpiCard
           label="Active Channels"
@@ -121,8 +119,8 @@ export function OverviewPage() {
           title="On-Chain Channel Activity"
           subtitle={
             showingVerifiedFallback
-              ? "Showing verified Stellar Testnet lifecycle proofs (live gateway transactions will appear here automatically)."
-              : "Live settlements, opens, top-ups, and closes recorded by this gateway."
+              ? "Verified Stellar Testnet proofs (live gateway txs appear automatically)."
+              : "Live settlements, opens, top-ups, and closes."
           }
           action={
             <Link

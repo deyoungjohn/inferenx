@@ -1,6 +1,5 @@
 import {
-  ChevronLeft,
-  ChevronRight,
+  PanelLeft,
   Menu,
   Search,
   Wallet,
@@ -187,11 +186,7 @@ export function Sidebar({ session, network, onOpenWalletSheet }: SidebarProps) {
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             className="flex h-7 w-7 items-center justify-center rounded-control border border-line-subtle bg-surface-2 text-muted transition-colors hover:border-line hover:text-fg"
           >
-            {collapsed ? (
-              <ChevronRight className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronLeft className="h-3.5 w-3.5" />
-            )}
+            <PanelLeft className="h-3.5 w-3.5" />
           </button>
         </div>
 
@@ -211,11 +206,6 @@ export function Sidebar({ session, network, onOpenWalletSheet }: SidebarProps) {
 
         {/* Primary nav */}
         <nav className="flex-1 overflow-y-auto">
-          {!collapsed && (
-            <p className="mb-1.5 px-2.5 text-[10px] font-medium uppercase tracking-[0.06em] text-muted">
-              Workspace
-            </p>
-          )}
           <NavList items={filteredPrimary} pathname={pathname} collapsed={collapsed} />
         </nav>
 

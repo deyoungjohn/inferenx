@@ -17,17 +17,17 @@ export function InferenxLogoMark({
         fill="none"
         aria-hidden="true"
       >
+        {/* Crisp geometric IX monogram */}
         <path
-          d="M7.5 23.5L15.2 8.5C15.55 7.82 16.45 7.82 16.8 8.5L24.5 23.5"
-          stroke="#111113"
+          d="M8.5 8.5V23.5"
+          stroke="#0090ff"
           strokeWidth="3.2"
           strokeLinecap="round"
-          strokeLinejoin="round"
         />
         <path
-          d="M11.6 18.2H20.4"
-          stroke="#0090ff"
-          strokeWidth="2.8"
+          d="M14.5 8.5L23.5 23.5M23.5 8.5L14.5 23.5"
+          stroke="#111113"
+          strokeWidth="3.2"
           strokeLinecap="round"
         />
       </svg>

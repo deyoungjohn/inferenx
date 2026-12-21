@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   Account,
   Contract,
@@ -42,7 +43,7 @@ async function submitSorobanOp(
 ) {
   const account = await server.getAccount(signer.publicKey());
   const rawTx = new TransactionBuilder(account, {
-    fee: "1000000",
+    fee: "100",
     networkPassphrase,
   })
     .addOperation(operation)
@@ -74,6 +75,8 @@ async function main() {
     process.env.CHANNEL_FACTORY_CONTRACT ?? TESTNET_DEFAULTS.channelFactoryContract;
   const assetContract =
     process.env.DEFAULT_ASSET_CONTRACT ?? TESTNET_DEFAULTS.defaultAssetContract;
+  const assetCode =
+    assetContract === TESTNET_DEFAULTS.defaultAssetContract ? "XLM" : "USDC";
 
   const funder = Keypair.random();
   const commitmentKp = Keypair.random();
@@ -81,7 +84,7 @@ async function main() {
 
   console.log("=== Inferenx Testnet E2E Lifecycle ===");
   console.log("Factory:   ", factoryId);
-  console.log("Asset SAC: ", assetContract);
+  console.log("Asset SAC: ", assetContract, `(${assetCode})`);
   console.log("Funder:    ", funder.publicKey());
   console.log("Gateway:   ", gateway.publicKey());
   console.log("Funding Testnet accounts via Friendbot...");
@@ -103,20 +106,23 @@ async function main() {
 
   const server = new rpc.Server(config.rpcUrl);
   const factory = new Contract(factoryId);
+  const salt = randomBytes(32);
   const initialDeposit = 10_000_000n; // 1.00 unit (7 decimals)
   const refundWaitingPeriod = 10; // 10 ledgers on testnet
 
   console.log("1. Opening one-way-channel via Factory...");
+  // FactoryContract::open(salt, token, from, commitment_key, to, amount, refund_waiting_period)
   const openRes = await submitSorobanOp(
     server,
     funder,
     config.networkPassphrase,
     factory.call(
       "open",
-      nativeToScVal(funder.publicKey(), { type: "address" }),
-      nativeToScVal(gateway.publicKey(), { type: "address" }),
+      nativeToScVal(salt, { type: "bytes" }),
       nativeToScVal(assetContract, { type: "address" }),
+      nativeToScVal(funder.publicKey(), { type: "address" }),
       nativeToScVal(commitmentKp.rawPublicKey(), { type: "bytes" }),
+      nativeToScVal(gateway.publicKey(), { type: "address" }),
       nativeToScVal(initialDeposit, { type: "i128" }),
       nativeToScVal(refundWaitingPeriod, { type: "u32" }),
     ),
@@ -138,7 +144,7 @@ async function main() {
     body: JSON.stringify({
       channelId,
       commitmentKey: commitmentKp.publicKey(),
-      assetCode: "USDC",
+      assetCode,
     }),
   });
   if (!regRes.ok) {

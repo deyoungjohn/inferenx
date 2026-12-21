@@ -215,7 +215,7 @@ export class SorobanChannelService implements StellarChannelService {
     const sigBytes = Buffer.from(signatureHex, "hex");
 
     const rawTx = new TransactionBuilder(account, {
-      fee: this.config.maxFeeBumpStroops.toString(),
+      fee: "100",
       networkPassphrase: this.config.networkPassphrase,
     })
       .addOperation(

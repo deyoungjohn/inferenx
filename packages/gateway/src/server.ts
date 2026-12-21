@@ -1,3 +1,11 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+
+const repoEnvPath = resolve(import.meta.dirname, "../../../.env");
+if (existsSync(repoEnvPath) && typeof process.loadEnvFile === "function") {
+  process.loadEnvFile(repoEnvPath);
+}
+
 import { serve } from "@hono/node-server";
 import { createGatewayApp } from "./app.js";
 import { loadGatewayConfig } from "./config.js";

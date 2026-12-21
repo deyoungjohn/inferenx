@@ -2,21 +2,53 @@ import {
   ChannelCommitRequestSchema,
   StellarContractIdSchema,
   StellarPublicKeySchema,
+  calculateTokenCostStroops,
   validateAssetForChannel,
 } from "@inferenx/shared";
+import { Keypair } from "@stellar/stellar-sdk";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { GatewayConfig } from "./config.js";
-import { DEFAULT_MODELS, serializeModelPricing } from "./models.js";
+import { DEFAULT_MODELS, findModelById, serializeModelPricing } from "./models.js";
 import { buildMppChallengeHeader } from "./mpp.js";
+import {
+  CommitNotifier,
+  DEFAULT_METERING_OPTIONS,
+  createMeteredSseStream,
+  runNonStreamingCompletion,
+  type MeteringOptions,
+} from "./sse-meter.js";
 import type { StellarChannelService } from "./stellar-channel.js";
 import type { ChannelStore } from "./store.js";
+import {
+  createUpstreamProvider,
+  estimateMessagesPromptTokens,
+  type UpstreamProvider,
+} from "./upstream.js";
 
 export interface GatewayDependencies {
   config: GatewayConfig;
   store: ChannelStore;
   stellar: StellarChannelService;
+  upstream?: UpstreamProvider;
+  metering?: Partial<MeteringOptions>;
+  receiptSigner?: Keypair;
 }
+
+const ChatCompletionsBodySchema = z.object({
+  model: z.string().min(1),
+  messages: z
+    .array(
+      z.object({
+        role: z.enum(["system", "user", "assistant", "tool"]),
+        content: z.string(),
+      }),
+    )
+    .min(1),
+  stream: z.boolean().optional().default(false),
+  max_tokens: z.number().int().positive().max(32_768).optional(),
+  temperature: z.number().min(0).max(2).optional(),
+});
 
 const RegisterChannelBodySchema = z.object({
   channelId: StellarContractIdSchema,
@@ -26,6 +58,17 @@ const RegisterChannelBodySchema = z.object({
 
 export function createGatewayApp(deps: GatewayDependencies): Hono {
   const { config, store, stellar } = deps;
+  const upstream = deps.upstream ?? createUpstreamProvider(config);
+  const metering: MeteringOptions = {
+    ...DEFAULT_METERING_OPTIONS,
+    ...deps.metering,
+  };
+  const receiptSigner =
+    deps.receiptSigner ??
+    (config.gatewaySignerSecretKey
+      ? Keypair.fromSecret(config.gatewaySignerSecretKey)
+      : Keypair.random());
+  const commitNotifier = new CommitNotifier();
   const app = new Hono();
   const startedAt = Date.now();
 
@@ -282,11 +325,27 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    const cas = await store.compareAndSwapCommitment(
+    let cas = await store.compareAndSwapCommitment(
       channelId,
       amount,
       parsedBody.data.signatureHex,
     );
+
+    // If deposit looks exceeded, refresh on-chain balance in case funder just called top_up()
+    if (!cas.ok && cas.reason === "EXCEEDS_DEPOSIT") {
+      const freshOnChain = await stellar.getOnChainState(channelId);
+      if (freshOnChain.depositedStroops > BigInt(stored.depositedStroops)) {
+        await store.updateOnChainSnapshot(channelId, {
+          depositedStroops: freshOnChain.depositedStroops.toString(),
+          withdrawnStroops: freshOnChain.withdrawnStroops.toString(),
+        });
+        cas = await store.compareAndSwapCommitment(
+          channelId,
+          amount,
+          parsedBody.data.signatureHex,
+        );
+      }
+    }
 
     if (!cas.ok) {
       const statusCode =
@@ -297,14 +356,15 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
             : 400;
 
       if (cas.reason === "EXCEEDS_DEPOSIT") {
+        const currentRec = (await store.getChannel(channelId)) ?? stored;
         const challenge = buildMppChallengeHeader(config, {
           intent: "channel",
-          amountStroops: amount - BigInt(stored.depositedStroops),
-          assetCode: stored.assetCode,
-          assetContract: stored.token,
+          amountStroops: amount - BigInt(currentRec.depositedStroops),
+          assetCode: currentRec.assetCode,
+          assetContract: currentRec.token,
           description: "Top up Stellar MPP payment channel to continue",
           channelId,
-          cumulativeAmountStroops: BigInt(stored.latestCommittedStroops),
+          cumulativeAmountStroops: BigInt(currentRec.latestCommittedStroops),
         });
         c.header("WWW-Authenticate", challenge);
       }
@@ -317,6 +377,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         statusCode,
       );
     }
+
+    commitNotifier.notify(channelId);
 
     return c.json({
       ok: true,
@@ -427,6 +489,181 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       txHash: txRes.txHash,
       explorerUrl: txRes.explorerUrl,
     });
+  });
+
+  /**
+   * OpenAI-compatible chat completions metered per-token over Stellar MPP channels.
+   * Supports:
+   *  - Mode A (`X-MPP-Mode: stream-checkpoint` + `stream: true`): mid-stream `mpp_checkpoint` SSE
+   *    events with out-of-band `/v1/channels/:id/commit`, grace-window abort, and signed `mpp_receipt`.
+   *  - Mode B (default): turn-based HTTP 402 pre-authorization with automatic roll-forward credit.
+   */
+  app.post("/v1/chat/completions", async (c) => {
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = ChatCompletionsBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        { error: "INVALID_REQUEST", details: parsed.error.flatten() },
+        400,
+      );
+    }
+
+    const body = parsed.data;
+    const model = findModelById(body.model);
+    if (!model) {
+      return c.json(
+        {
+          error: "MODEL_NOT_FOUND",
+          model: body.model,
+          availableModels: DEFAULT_MODELS.map((m) => m.id),
+        },
+        404,
+      );
+    }
+
+    const modeHeader = c.req.header("x-mpp-mode")?.toLowerCase();
+    const mode: "stream-checkpoint" | "turn-based" =
+      modeHeader === "stream-checkpoint" ? "stream-checkpoint" : "turn-based";
+
+    const channelId =
+      c.req.header("x-inferenx-channel-id") ?? c.req.header("x-mpp-channel-id") ?? "";
+
+    const promptTokensEstimate = estimateMessagesPromptTokens(body.messages);
+    const initialWindowTokens =
+      mode === "stream-checkpoint" && body.stream
+        ? Math.min(body.max_tokens ?? metering.checkpointIntervalTokens, metering.checkpointIntervalTokens)
+        : (body.max_tokens ?? 512);
+
+    const initialTurnCostStroops = calculateTokenCostStroops(
+      promptTokensEstimate,
+      initialWindowTokens,
+      model.inputPriceStroopsPer1M,
+      model.outputPriceStroopsPer1M,
+    );
+
+    if (!channelId) {
+      const challenge = buildMppChallengeHeader(config, {
+        intent: "channel",
+        amountStroops: initialTurnCostStroops,
+        assetCode: "USDC",
+        assetContract: config.defaultAssetContract,
+        description: `Pay-per-token inference for ${model.id}`,
+      });
+      c.header("WWW-Authenticate", challenge);
+      return c.json(
+        {
+          error: "PAYMENT_REQUIRED",
+          mode,
+          message: "Provide X-Inferenx-Channel-Id with a funded Stellar MPP one-way channel",
+          requiredDeltaStroops: initialTurnCostStroops.toString(),
+          factoryContract: config.channelFactoryContract,
+          assetContract: config.defaultAssetContract,
+          recipient: config.gatewayRecipientPublicKey,
+          network: config.network,
+        },
+        402,
+      );
+    }
+
+    const stored = await store.getChannel(channelId);
+    if (!stored) {
+      return c.json(
+        {
+          error: "CHANNEL_NOT_FOUND",
+          message: `Channel ${channelId} is not registered with this gateway. Call POST /v1/channels/register first.`,
+        },
+        404,
+      );
+    }
+
+    if (stored.status !== "OPEN" || stored.closeEffectiveAtLedger !== null) {
+      return c.json(
+        {
+          error: "CHANNEL_CLOSING",
+          status: stored.status,
+          closeEffectiveAtLedger: stored.closeEffectiveAtLedger,
+        },
+        409,
+      );
+    }
+
+    const billedStroops = BigInt(stored.billedStroops ?? "0");
+    const committedStroops = BigInt(stored.latestCommittedStroops);
+    const requiredCumulativeStroops = billedStroops + initialTurnCostStroops;
+
+    if (committedStroops < requiredCumulativeStroops) {
+      const shortfall = requiredCumulativeStroops - committedStroops;
+      const challenge = buildMppChallengeHeader(config, {
+        intent: "channel",
+        amountStroops: shortfall,
+        assetCode: stored.assetCode,
+        assetContract: stored.token,
+        description: `Authorize ${model.id} inference on channel ${channelId}`,
+        channelId,
+        cumulativeAmountStroops: requiredCumulativeStroops,
+      });
+      c.header("WWW-Authenticate", challenge);
+      return c.json(
+        {
+          error: "PAYMENT_REQUIRED",
+          mode,
+          channelId,
+          currentCommittedStroops: committedStroops.toString(),
+          billedStroops: billedStroops.toString(),
+          requiredCumulativeStroops: requiredCumulativeStroops.toString(),
+          requiredDeltaStroops: shortfall.toString(),
+          depositedStroops: stored.depositedStroops,
+        },
+        402,
+      );
+    }
+
+    const upstreamReq = {
+      model: model.id,
+      messages: body.messages,
+      maxTokens: body.max_tokens,
+      temperature: body.temperature,
+    };
+
+    if (body.stream) {
+      const stream = createMeteredSseStream({
+        channelId,
+        model,
+        request: upstreamReq,
+        mode,
+        promptTokensEstimate,
+        store,
+        upstream,
+        commitNotifier,
+        receiptSigner,
+        metering,
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Inferenx-Channel-Id": channelId,
+          "X-MPP-Mode": mode,
+        },
+      });
+    }
+
+    const result = await runNonStreamingCompletion({
+      channelId,
+      model,
+      request: upstreamReq,
+      promptTokensEstimate,
+      store,
+      upstream,
+      receiptSigner,
+    });
+
+    c.header("X-Inferenx-Channel-Id", channelId);
+    c.header("X-Inferenx-Receipt", JSON.stringify(result.receipt));
+    return c.json(result.body, 200);
   });
 
   app.get("/v1/stats", async (c) => {

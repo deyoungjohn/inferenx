@@ -1,0 +1,374 @@
+import type { GatewayConfig } from "./config.js";
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+}
+
+export interface UpstreamChatRequest {
+  model: string;
+  messages: ChatMessage[];
+  maxTokens?: number;
+  temperature?: number;
+}
+
+export type UpstreamChunk =
+  | {
+      type: "delta";
+      content: string;
+      tokensDelta: number;
+    }
+  | {
+      type: "done";
+      finishReason: string;
+      promptTokens: number;
+      completionTokens: number;
+    };
+
+export interface UpstreamProvider {
+  readonly name: string;
+  streamChatCompletion(
+    req: UpstreamChatRequest,
+    signal?: AbortSignal,
+  ): AsyncIterable<UpstreamChunk>;
+}
+
+/**
+ * Rough token estimator (~4 chars per token) for prompt pre-authorization
+ * and intermediate SSE deltas before upstream returns final exact usage.
+ */
+export function estimateTextTokens(text: string): number {
+  if (!text) return 0;
+  return Math.max(1, Math.ceil(text.length / 4));
+}
+
+export function estimateMessagesPromptTokens(messages: ChatMessage[]): number {
+  let total = 0;
+  for (const m of messages) {
+    total += 4 + estimateTextTokens(m.content);
+  }
+  return Math.max(1, total);
+}
+
+/**
+ * Shared OpenAI-compatible SSE stream parser used by OpenRouter, Cloudflare Workers AI, and Ollama.
+ */
+async function* parseOpenAiSseStream(
+  response: Response,
+  fallbackPromptTokens: number,
+  signal?: AbortSignal,
+): AsyncIterable<UpstreamChunk> {
+  if (!response.body) {
+    throw new Error("Upstream response body is empty");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let estimatedCompletionTokens = 0;
+  let finalPromptTokens: number | null = null;
+  let finalCompletionTokens: number | null = null;
+  let finishReason = "stop";
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        return;
+      }
+
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith(":")) continue;
+        if (!line.startsWith("data:")) continue;
+
+        const payload = line.slice(5).trim();
+        if (payload === "[DONE]") {
+          yield {
+            type: "done",
+            finishReason,
+            promptTokens: finalPromptTokens ?? fallbackPromptTokens,
+            completionTokens: finalCompletionTokens ?? estimatedCompletionTokens,
+          };
+          return;
+        }
+
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(payload) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+
+        const usage = parsed.usage as
+          | { prompt_tokens?: number; completion_tokens?: number }
+          | undefined;
+        if (usage) {
+          if (typeof usage.prompt_tokens === "number") {
+            finalPromptTokens = usage.prompt_tokens;
+          }
+          if (typeof usage.completion_tokens === "number") {
+            finalCompletionTokens = usage.completion_tokens;
+          }
+        }
+
+        const choices = parsed.choices as
+          | Array<{
+              delta?: { content?: string };
+              finish_reason?: string | null;
+            }>
+          | undefined;
+        const first = choices?.[0];
+        if (first?.finish_reason) {
+          finishReason = first.finish_reason;
+        }
+        const content = first?.delta?.content;
+        if (typeof content === "string" && content.length > 0) {
+          const tokensDelta = estimateTextTokens(content);
+          estimatedCompletionTokens += tokensDelta;
+          yield { type: "delta", content, tokensDelta };
+        }
+      }
+    }
+
+    yield {
+      type: "done",
+      finishReason,
+      promptTokens: finalPromptTokens ?? fallbackPromptTokens,
+      completionTokens: finalCompletionTokens ?? estimatedCompletionTokens,
+    };
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export class OpenRouterUpstreamProvider implements UpstreamProvider {
+  readonly name = "openrouter";
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly baseUrl: string = "https://openrouter.ai/api/v1",
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  async *streamChatCompletion(
+    req: UpstreamChatRequest,
+    signal?: AbortSignal,
+  ): AsyncIterable<UpstreamChunk> {
+    if (!this.apiKey) {
+      throw new Error("OPENROUTER_API_KEY is required when UPSTREAM_PROVIDER=openrouter");
+    }
+
+    const res = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://inferenx.dev",
+        "X-Title": "Inferenx Pay-Per-Token Gateway",
+      },
+      body: JSON.stringify({
+        model: req.model,
+        messages: req.messages,
+        max_tokens: req.maxTokens,
+        temperature: req.temperature,
+        stream: true,
+        stream_options: { include_usage: true },
+      }),
+      signal,
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`OpenRouter upstream error (${res.status}): ${errBody.slice(0, 300)}`);
+    }
+
+    yield* parseOpenAiSseStream(res, estimateMessagesPromptTokens(req.messages), signal);
+  }
+}
+
+export class WorkersAiUpstreamProvider implements UpstreamProvider {
+  readonly name = "workers_ai";
+
+  constructor(
+    private readonly accountId: string,
+    private readonly apiToken: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  async *streamChatCompletion(
+    req: UpstreamChatRequest,
+    signal?: AbortSignal,
+  ): AsyncIterable<UpstreamChunk> {
+    if (!this.accountId || !this.apiToken) {
+      throw new Error(
+        "CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required for UPSTREAM_PROVIDER=workers_ai",
+      );
+    }
+
+    const url = `https://api.cloudflare.com/client/v4/accounts/${this.accountId}/ai/v1/chat/completions`;
+    const res = await this.fetchImpl(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.apiToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: req.model,
+        messages: req.messages,
+        max_tokens: req.maxTokens,
+        temperature: req.temperature,
+        stream: true,
+      }),
+      signal,
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`Workers AI upstream error (${res.status}): ${errBody.slice(0, 300)}`);
+    }
+
+    yield* parseOpenAiSseStream(res, estimateMessagesPromptTokens(req.messages), signal);
+  }
+}
+
+export class OllamaUpstreamProvider implements UpstreamProvider {
+  readonly name = "ollama";
+
+  constructor(
+    private readonly baseUrl: string = "http://127.0.0.1:11434/v1",
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  async *streamChatCompletion(
+    req: UpstreamChatRequest,
+    signal?: AbortSignal,
+  ): AsyncIterable<UpstreamChunk> {
+    const res = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: req.model,
+        messages: req.messages,
+        max_tokens: req.maxTokens,
+        temperature: req.temperature,
+        stream: true,
+        stream_options: { include_usage: true },
+      }),
+      signal,
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`Ollama upstream error (${res.status}): ${errBody.slice(0, 300)}`);
+    }
+
+    yield* parseOpenAiSseStream(res, estimateMessagesPromptTokens(req.messages), signal);
+  }
+}
+
+export interface MockUpstreamOptions {
+  tokens?: string[];
+  chunkDelayMs?: number;
+  promptTokens?: number;
+}
+
+/**
+ * Deterministic mock streaming LLM provider for offline unit tests and keyless judge E2E runs.
+ */
+export class MockUpstreamProvider implements UpstreamProvider {
+  readonly name = "mock";
+  private readonly defaultTokens: string[];
+  private readonly chunkDelayMs: number;
+  private readonly fixedPromptTokens?: number;
+
+  constructor(options: MockUpstreamOptions = {}) {
+    this.defaultTokens =
+      options.tokens ??
+      [
+        "Inferenx ",
+        "meters ",
+        "every ",
+        "streamed ",
+        "token ",
+        "over ",
+        "Stellar ",
+        "MPP ",
+        "one-way ",
+        "payment ",
+        "channels ",
+        "with ",
+        "zero ",
+        "per-token ",
+        "on-chain ",
+        "fees.",
+      ];
+    this.chunkDelayMs = options.chunkDelayMs ?? 5;
+    this.fixedPromptTokens = options.promptTokens;
+  }
+
+  async *streamChatCompletion(
+    req: UpstreamChatRequest,
+    signal?: AbortSignal,
+  ): AsyncIterable<UpstreamChunk> {
+    const promptTokens = this.fixedPromptTokens ?? estimateMessagesPromptTokens(req.messages);
+    const maxTokens = req.maxTokens ?? this.defaultTokens.length;
+    const tokensToEmit = this.defaultTokens.slice(0, Math.max(1, maxTokens));
+
+    let emitted = 0;
+    for (const token of tokensToEmit) {
+      if (signal?.aborted) {
+        return;
+      }
+      if (this.chunkDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, this.chunkDelayMs));
+      }
+      if (signal?.aborted) {
+        return;
+      }
+      emitted += 1;
+      yield {
+        type: "delta",
+        content: token,
+        tokensDelta: 1,
+      };
+    }
+
+    yield {
+      type: "done",
+      finishReason: emitted < this.defaultTokens.length ? "length" : "stop",
+      promptTokens,
+      completionTokens: emitted,
+    };
+  }
+}
+
+export function createUpstreamProvider(
+  config: GatewayConfig,
+  env: Record<string, string | undefined> = process.env,
+): UpstreamProvider {
+  switch (config.upstreamProvider) {
+    case "openrouter":
+      return new OpenRouterUpstreamProvider(
+        config.openRouterApiKey,
+        env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
+      );
+    case "workers_ai":
+      return new WorkersAiUpstreamProvider(
+        env.CLOUDFLARE_ACCOUNT_ID ?? "",
+        env.CLOUDFLARE_API_TOKEN ?? "",
+      );
+    case "ollama":
+      return new OllamaUpstreamProvider(env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434/v1");
+    case "mock":
+    default:
+      return new MockUpstreamProvider();
+  }
+}

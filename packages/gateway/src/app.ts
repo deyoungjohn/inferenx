@@ -7,6 +7,7 @@ import {
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { z } from "zod";
 import type { GatewayConfig } from "./config.js";
 import { buildAgentCard, renderLlmsTxt } from "./discovery.js";
@@ -77,6 +78,14 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     });
   const commitNotifier = new CommitNotifier();
   const app = new Hono();
+  app.use(
+    "*",
+    cors({
+      origin: "*",
+      allowHeaders: ["Content-Type", "Authorization", "X-MPP-Channel"],
+      exposeHeaders: ["WWW-Authenticate", "X-MPP-Channel", "X-Inferenx-Receipt"],
+    }),
+  );
   const startedAt = Date.now();
 
   app.get("/health", (c) => {

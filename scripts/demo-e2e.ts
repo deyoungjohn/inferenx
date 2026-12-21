@@ -1,3 +1,11 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+
+const repoEnvPath = resolve(import.meta.dirname, "../.env");
+if (existsSync(repoEnvPath) && typeof process.loadEnvFile === "function") {
+  process.loadEnvFile(repoEnvPath);
+}
+
 import {
   InMemoryChannelStore,
   MockUpstreamProvider,
@@ -117,7 +125,8 @@ async function main() {
   console.log("   Open Tx:    ", opened.explorerUrl);
 
   console.log("2. Running Mode A streaming inference with live mid-stream mpp_checkpoint signing...");
-  const modelId = forceMock ? "anthropic/claude-sonnet-4" : "openai/gpt-4o-mini";
+  const modelId = process.env.DEMO_MODEL ?? (forceMock ? "anthropic/claude-sonnet-4" : "openai/gpt-4o-mini");
+  console.log("   Model:      ", modelId);
   const streamRes = await client.chatCompletionsStream({
     channelId: opened.channelId,
     commitmentKeypair: commitmentKp,

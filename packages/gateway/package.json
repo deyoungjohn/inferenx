@@ -1,0 +1,36 @@
+{
+  "name": "@inferenx/gateway",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "clean": "rm -rf dist *.tsbuildinfo",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "demo:e2e": "tsx ../../scripts/demo-e2e.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.14.1",
+    "@inferenx/shared": "workspace:*",
+    "@stellar/mpp": "^0.7.1",
+    "@stellar/stellar-sdk": "^17.4.0",
+    "hono": "^4.7.7",
+    "ioredis": "^5.6.1",
+    "mppx": "^0.23.5",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

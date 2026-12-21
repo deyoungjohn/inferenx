@@ -24,4 +24,4 @@ echo "Building Soroban WASM contracts..."
 stellar contract build
 
 echo "Built WASM artifacts:"
-find target -name "*.wasm" -maxdepth 4 -print
+find target/wasm32v1-none/release -maxdepth 1 -name "*.wasm" -print

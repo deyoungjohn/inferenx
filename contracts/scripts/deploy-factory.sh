@@ -8,6 +8,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CONTRACT_DIR="$ROOT_DIR/contracts/one-way-channel"
+RELEASE_DIR="$CONTRACT_DIR/target/wasm32v1-none/release"
 NETWORK="${STELLAR_NETWORK:-testnet}"
 SOURCE="${STELLAR_SOURCE:-}"
 
@@ -21,11 +22,11 @@ if ! command -v stellar >/dev/null 2>&1; then
   exit 1
 fi
 
-CHANNEL_WASM="$(find "$CONTRACT_DIR/target" -name "*one_way_channel*.wasm" ! -name "*factory*" | head -n 1 || true)"
-FACTORY_WASM="$(find "$CONTRACT_DIR/target" -name "*factory*.wasm" | head -n 1 || true)"
+CHANNEL_WASM="$RELEASE_DIR/channel.wasm"
+FACTORY_WASM="$RELEASE_DIR/channel_factory.wasm"
 
-if [ -z "$CHANNEL_WASM" ] || [ -z "$FACTORY_WASM" ]; then
-  echo "WASM artifacts missing. Run ./contracts/scripts/build-wasm.sh first." >&2
+if [ ! -f "$CHANNEL_WASM" ] || [ ! -f "$FACTORY_WASM" ]; then
+  echo "WASM artifacts missing in $RELEASE_DIR. Run ./contracts/scripts/build-wasm.sh first." >&2
   exit 1
 fi
 

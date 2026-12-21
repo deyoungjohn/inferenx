@@ -17,10 +17,13 @@
     "clean": "pnpm -r --if-present run clean",
     "build": "pnpm -r --if-present run build",
     "typecheck": "pnpm -r --if-present run typecheck",
-    "test": "pnpm -r --if-present run test"
+    "test": "pnpm -r --if-present run test",
+    "dev:gateway": "pnpm --filter @inferenx/gateway run dev",
+    "demo:e2e": "pnpm --filter @inferenx/gateway run demo:e2e"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
+    "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vitest": "^3.2.4"
   }

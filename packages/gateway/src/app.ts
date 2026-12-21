@@ -9,7 +9,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { GatewayConfig } from "./config.js";
-import { DEFAULT_MODELS, findModelById, serializeModelPricing } from "./models.js";
+import { DEFAULT_MODELS, ModelCatalog, serializeModelPricing } from "./models.js";
 import { buildMppChallengeHeader } from "./mpp.js";
 import {
   CommitNotifier,
@@ -33,6 +33,7 @@ export interface GatewayDependencies {
   upstream?: UpstreamProvider;
   metering?: Partial<MeteringOptions>;
   receiptSigner?: Keypair;
+  modelCatalog?: ModelCatalog;
 }
 
 const ChatCompletionsBodySchema = z.object({
@@ -68,6 +69,11 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     (config.gatewaySignerSecretKey
       ? Keypair.fromSecret(config.gatewaySignerSecretKey)
       : Keypair.random());
+  const modelCatalog =
+    deps.modelCatalog ??
+    new ModelCatalog({
+      enableLiveOpenRouter: config.upstreamProvider === "openrouter",
+    });
   const commitNotifier = new CommitNotifier();
   const app = new Hono();
   const startedAt = Date.now();
@@ -86,12 +92,13 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     });
   });
 
-  app.get("/v1/models", (c) => {
+  app.get("/v1/models", async (c) => {
+    const models = await modelCatalog.listModels();
     return c.json({
       object: "list",
       network: config.network,
       asset: "USDC",
-      data: DEFAULT_MODELS.map(serializeModelPricing),
+      data: models.map(serializeModelPricing),
     });
   });
 
@@ -509,13 +516,14 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const body = parsed.data;
-    const model = findModelById(body.model);
+    const model = await modelCatalog.resolveModel(body.model);
     if (!model) {
+      const available = await modelCatalog.listModels();
       return c.json(
         {
           error: "MODEL_NOT_FOUND",
           model: body.model,
-          availableModels: DEFAULT_MODELS.map((m) => m.id),
+          availableModels: available.slice(0, 25).map((m) => m.id),
         },
         404,
       );

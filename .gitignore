@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.local
+.env.*.local
+bundles/
+.cloud-mode-freeze
+.DS_Store
+contracts/one-way-channel/target/

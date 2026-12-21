@@ -147,23 +147,25 @@ export function LandingPage() {
               </div>
             </div>
 
-            {/* Center emblem over dot field */}
+            {/* Center emblem over soft radial dot field */}
             <div className="flex items-center justify-center lg:col-span-3">
-              <div className="expo-dot-field relative flex h-56 w-56 items-center justify-center rounded-full border border-line-subtle/60">
-                <div className="absolute inset-4 rounded-full bg-radial from-white/[0.06] to-transparent" />
-                <div className="relative flex h-24 w-24 items-center justify-center rounded-[22px] bg-white shadow-[0_0_50px_rgba(255,255,255,0.14)]">
+              <div className="relative flex h-64 w-64 items-center justify-center">
+                <div
+                  aria-hidden
+                  className="expo-dot-field pointer-events-none absolute inset-0 rounded-full [mask-image:radial-gradient(circle,black_32%,transparent_72%)]"
+                />
+                <div className="relative flex h-24 w-24 items-center justify-center rounded-[22px] bg-white shadow-[0_0_60px_rgba(255,255,255,0.14)]">
                   <svg viewBox="0 0 32 32" className="h-14 w-14" fill="none" aria-hidden="true">
                     <path
-                      d="M7.5 23.5L15.2 8.5C15.55 7.82 16.45 7.82 16.8 8.5L24.5 23.5"
-                      stroke="#111113"
+                      d="M8.5 8.5V23.5"
+                      stroke="#0090ff"
                       strokeWidth="3.2"
                       strokeLinecap="round"
-                      strokeLinejoin="round"
                     />
                     <path
-                      d="M11.6 18.2H20.4"
-                      stroke="#0090ff"
-                      strokeWidth="2.8"
+                      d="M14.5 8.5L23.5 23.5M23.5 8.5L14.5 23.5"
+                      stroke="#111113"
+                      strokeWidth="3.2"
                       strokeLinecap="round"
                     />
                   </svg>
@@ -336,13 +338,13 @@ export function LandingPage() {
                 </p>
               </div>
               <div className="mt-6 space-y-4">
-                <pre className="overflow-x-auto rounded-control border border-line-subtle bg-well p-4 font-mono text-[12px] leading-relaxed text-fg-secondary">
+                <pre className="overflow-x-auto rounded-control border border-line-subtle bg-well p-4 font-mono text-[11.5px] leading-relaxed text-fg-secondary">
 {`const client = new InferenxClient({
   gatewayUrl, channelId, commitmentKeypair
 });
-const { receipt } = await client.chatCompletionsStream({
+const res = await client.chatCompletionsStream({
   model: "openai/gpt-4o-mini",
-  messages: [{ role: "user", content: "Hello" }]
+  messages: [{ role: "user", content: "Hi" }]
 });`}
                 </pre>
                 <Link

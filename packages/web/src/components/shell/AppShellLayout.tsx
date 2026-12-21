@@ -88,11 +88,11 @@ export function AppShellLayout() {
           />
           <main className="mx-auto w-full min-w-0 max-w-[1280px] flex-1 px-4 py-5 sm:px-6 md:px-7 md:py-6">
             {/* Unaudited Contract Safety Banner */}
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--amber-7)]/70 bg-[var(--amber-3)]/70 px-3.5 py-2 text-[12px] text-warning">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-control border border-line-subtle bg-well/90 px-3.5 py-2 text-[12px] text-fg-secondary">
               <div className="flex items-center gap-2">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />
                 <span>
-                  <strong className="font-semibold">Experimental Soroban Channel:</strong>{" "}
+                  <strong className="font-medium text-fg">Unaudited Soroban Channel:</strong>{" "}
                   <code className="font-mono text-[11px]">one-way-channel</code> is unaudited.
                   Deposits are capped per channel; use small balances.
                 </span>
@@ -101,7 +101,7 @@ export function AppShellLayout() {
                 href={`${explorerPrefix}/contract/${factoryId}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[11px] text-warning underline-offset-2 hover:underline"
+                className="inline-flex items-center gap-1 font-mono text-[11px] text-link underline-offset-2 hover:underline"
               >
                 Factory {factoryId.slice(0, 6)}…{factoryId.slice(-4)}
                 <ExternalLink className="h-3 w-3" />

@@ -1,2 +1,2 @@
-export * from "./soroban.js";
+export * from "./channel-rpc.js";
 export * from "./client.js";

@@ -16,15 +16,15 @@ import {
   type BrowserSession,
   fetchGatewayHealth,
   getGatewayUrl,
-  shortenStellarAddress,
+  shortenAddress,
 } from "../../lib/gateway";
 import {
   type WalletOption,
-  claimFriendbotTestnetXlm,
-  connectStellarWalletById,
+  claimTestnetFaucet,
+  connectChainWalletById,
   extractWalletErrorMessage,
-  getSupportedStellarWallets,
-  openStellarWalletsModal,
+  getSupportedChainWallets,
+  openChainWalletsModal,
 } from "../../lib/wallets";
 
 interface WalletSheetProps {
@@ -34,7 +34,7 @@ interface WalletSheetProps {
   onSessionChange: (session: BrowserSession | null) => void;
 }
 
-const FEATURED_WALLET_IDS = ["varial", "xbull", "albedo", "lobstr", "hana", "rabet"];
+const FEATURED_WALLET_IDS = ["extension", "webwallet", "signer", "mobile", "browser-signer", "desktop"];
 
 export function WalletSheet({ open, onClose, session, onSessionChange }: WalletSheetProps) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -44,10 +44,10 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
   const [commitSecretInput, setCommitSecretInput] = useState(session?.commitmentSecret ?? "");
   const [network, setNetwork] = useState<"testnet" | "mainnet">("testnet");
   const [wallets, setWallets] = useState<WalletOption[]>([
-    { id: "varial", name: "Varial", isAvailable: false },
-    { id: "xbull", name: "xBull", isAvailable: true },
-    { id: "albedo", name: "Albedo", isAvailable: true },
-    { id: "lobstr", name: "LOBSTR", isAvailable: false },
+    { id: "extension", name: "Extension Wallet", isAvailable: false },
+    { id: "webwallet", name: "Web Wallet", isAvailable: true },
+    { id: "signer", name: "Signer Wallet", isAvailable: true },
+    { id: "mobile", name: "Mobile Wallet", isAvailable: false },
   ]);
 
   useEffect(() => {
@@ -62,9 +62,9 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
       .then((h) => {
         if (!active) return;
         setNetwork(h.network);
-        return getSupportedStellarWallets(h.network);
+        return getSupportedChainWallets(h.network);
       })
-      .catch(() => getSupportedStellarWallets("testnet"))
+      .catch(() => getSupportedChainWallets("testnet"))
       .then((list) => {
         if (!active || !list || list.length === 0) return;
         const featured = FEATURED_WALLET_IDS.map((id) => list.find((w) => w.id === id)).filter(
@@ -90,7 +90,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
     try {
       const funder = Keypair.random();
       const commitment = Keypair.random();
-      await claimFriendbotTestnetXlm(funder.publicKey());
+      await claimTestnetFaucet(funder.publicKey());
       onSessionChange({
         mode: "ephemeral",
         walletName: "Testnet Ephemeral Keypair",
@@ -101,7 +101,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
         channelId: session?.channelId,
         network: "testnet",
       });
-      setNotice("Created & funded Testnet keypair with 10,000 XLM via Friendbot.");
+      setNotice("Created & funded Testnet keypair with 10,000 NATIVE via Testnet Faucet.");
     } catch (err) {
       setError(extractWalletErrorMessage(err));
     } finally {
@@ -114,7 +114,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
     setError(null);
     setNotice(null);
     try {
-      const result = await openStellarWalletsModal(network);
+      const result = await openChainWalletsModal(network);
       if (!result) {
         // User closed/canceled the modal — do not display an error
         return;
@@ -129,7 +129,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
         channelId: session?.channelId,
         network,
       });
-      setNotice(`Connected ${result.walletName} (${shortenStellarAddress(result.address, 5, 4)}).`);
+      setNotice(`Connected ${result.walletName} (${shortenAddress(result.address, 5, 4)}).`);
     } catch (err) {
       setError(extractWalletErrorMessage(err));
     } finally {
@@ -142,7 +142,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
     setError(null);
     setNotice(null);
     try {
-      const result = await connectStellarWalletById(walletId, walletName, network);
+      const result = await connectChainWalletById(walletId, walletName, network);
       if (!result) {
         // User canceled/declined the wallet prompt — reset quietly
         return;
@@ -157,7 +157,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
         channelId: session?.channelId,
         network,
       });
-      setNotice(`Connected ${result.walletName} (${shortenStellarAddress(result.address, 5, 4)}).`);
+      setNotice(`Connected ${result.walletName} (${shortenAddress(result.address, 5, 4)}).`);
     } catch (err) {
       setError(extractWalletErrorMessage(err));
     } finally {
@@ -167,16 +167,16 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
 
   async function handleClaimTestTokens() {
     if (!session?.funderPublicKey) {
-      setError("Connect a Stellar wallet or create an ephemeral keypair first to claim Testnet XLM.");
+      setError("Connect a L1 wallet or create an ephemeral keypair first to claim Testnet NATIVE.");
       return;
     }
     setBusy("faucet");
     setError(null);
     setNotice(null);
     try {
-      await claimFriendbotTestnetXlm(session.funderPublicKey);
+      await claimTestnetFaucet(session.funderPublicKey);
       setNotice(
-        `Testnet account ${shortenStellarAddress(session.funderPublicKey, 5, 4)} is funded with Testnet XLM via Friendbot.`,
+        `Testnet account ${shortenAddress(session.funderPublicKey, 5, 4)} is funded with Testnet NATIVE via Testnet Faucet.`,
       );
     } catch (err) {
       setError(extractWalletErrorMessage(err));
@@ -190,7 +190,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
     setNotice(null);
     const trimmedChannel = channelInput.trim();
     if (!trimmedChannel.startsWith("C") || trimmedChannel.length !== 56) {
-      setError("Channel ID must be a 56-character Stellar Soroban contract ID (starts with C).");
+      setError("Channel ID must be a 56-character L1 Settlement contract ID (starts with C).");
       return;
     }
     let commitmentPublicKey = session?.commitmentPublicKey;
@@ -199,7 +199,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
       try {
         commitmentPublicKey = Keypair.fromSecret(trimmedSecret).publicKey();
       } catch {
-        setError("Commitment secret key is invalid (must be a valid Stellar secret key).");
+        setError("Commitment secret key is invalid (must be a valid L1 secret key).");
         return;
       }
     }
@@ -229,7 +229,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted">
-              Stellar Channel Session · {network.toUpperCase()}
+              L1 Channel Session · {network.toUpperCase()}
             </p>
             <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.02em] text-fg">
               Connect Wallet or Attach Channel
@@ -255,9 +255,9 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
               </div>
               <p className="mt-0.5 truncate text-[11px] text-fg-secondary">
                 {session.channelId
-                  ? `Channel ${shortenStellarAddress(session.channelId, 8, 6)}`
+                  ? `Channel ${shortenAddress(session.channelId, 8, 6)}`
                   : session.funderPublicKey
-                    ? `Account ${shortenStellarAddress(session.funderPublicKey, 8, 6)}`
+                    ? `Account ${shortenAddress(session.funderPublicKey, 8, 6)}`
                     : "Session active"}
               </p>
             </div>
@@ -272,11 +272,11 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
           </div>
         )}
 
-        {/* Stellar Wallets Kit (Varial, xBull, Albedo, LOBSTR, Hana, Rabet, etc.) */}
+        {/* Web3 Wallet Kit (Extension Wallet, Web Wallet, Signer Wallet, Mobile Wallet, Browser Signer, Desktop Wallet, etc.) */}
         <div className="mt-5">
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
-              Stellar Wallets
+              Browser Wallets
             </p>
             <button
               type="button"
@@ -346,8 +346,8 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
                   1-Click Testnet Ephemeral Session
                 </p>
                 <p className="mt-0.5 text-[12px] text-muted">
-                  Generates a fresh browser funder and commitment keypair and funds it via Stellar
-                  Friendbot.
+                  Generates a fresh browser funder and commitment keypair and funds it via L1
+                  Testnet Faucet.
                 </p>
               </div>
               <button
@@ -374,7 +374,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
               <div>
                 <p className="text-[13px] font-semibold text-fg">Claim Testnet Tokens</p>
                 <p className="mt-0.5 text-[12px] text-muted">
-                  Fund your connected Stellar Testnet wallet with free XLM or Testnet USDC.
+                  Fund your connected Testnet wallet with free NATIVE or Testnet USDC.
                 </p>
               </div>
               <button
@@ -388,7 +388,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
                 ) : (
                   <Coins className="h-3.5 w-3.5" />
                 )}
-                Claim XLM
+                Claim NATIVE
               </button>
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px]">
@@ -403,12 +403,12 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
               </a>
               <span className="text-muted">·</span>
               <a
-                href="https://lab.stellar.org/account/fund"
+                href="https://faucet.circle.com/"
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-link hover:underline"
               >
-                Stellar Laboratory Friendbot
+                Testnet Faucet
                 <ExternalLink className="h-3 w-3" />
               </a>
             </div>

@@ -90,7 +90,7 @@ describe("SEP-41 asset registry and validation", () => {
     ];
 
     const mainnetRegistry = loadAssetRegistryFromEnv({
-      STELLAR_NETWORK: "mainnet",
+      CHAIN_NETWORK: "mainnet",
       DEFAULT_ASSET_CONTRACT: VALID_CONTRACT_ID,
       EXTRA_ASSETS_JSON: JSON.stringify(extra),
     });

@@ -306,7 +306,7 @@ export class MockUpstreamProvider implements UpstreamProvider {
         "streamed ",
         "token ",
         "over ",
-        "Stellar ",
+        "L1 ",
         "MPP ",
         "one-way ",
         "payment ",

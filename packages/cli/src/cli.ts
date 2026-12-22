@@ -1,8 +1,8 @@
 import { InferenxClient } from "@inferenx/sdk-client";
 import {
-  formatStroopsToDecimal,
-  parseDecimalToStroops,
-  type StellarNetwork,
+  formatBaseUnitsToDecimal,
+  parseDecimalToUnits,
+  type L1Network,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import { defaultSessionPath, loadSession, saveSession } from "./session.js";
@@ -61,13 +61,13 @@ function getStringFlag(
 function printHelp(io: CliIo): void {
   io.stdout(
     [
-      "Inferenx CLI — Pay-Per-Token AI Inference over Stellar MPP Channels",
+      "Inferenx CLI — Pay-Per-Token AI Inference over L1 MPP Channels",
       "",
       "Usage: inferenx <command> [options]",
       "",
       "Commands:",
-      "  models   [--limit 20]                                List gateway models & stroop pricing",
-      "  open     [--deposit 1.0] [--asset XLM] [--friendbot] Open & register a Stellar channel",
+      "  models   [--limit 20]                                List gateway models & unit pricing",
+      "  open     [--deposit 1.0] [--asset NATIVE] [--faucet] Open & register a L1 channel",
       "  chat     \"<prompt>\" [--model openai/gpt-4o-mini]     Stream Mode A metered completion",
       "  status   [--channel C...]                            Inspect on-chain + off-chain state",
       "  topup    --amount <decimal> [--channel C...]         Top up open channel on-chain",
@@ -77,17 +77,19 @@ function printHelp(io: CliIo): void {
       "",
       "Global options:",
       "  --gateway <url>      Gateway base URL (default: $INFERENX_GATEWAY_URL or http://localhost:8787)",
-      "  --network <net>      Stellar network: testnet | mainnet",
+      "  --network <net>      L1 network: testnet | mainnet",
       "  --session <path>     Session file path (default: ~/.inferenx/session.json)",
       "",
     ].join("\n"),
   );
 }
 
-async function fundViaFriendbot(publicKey: string): Promise<void> {
-  const res = await fetch(`https://friendbot.stellar.org?addr=${encodeURIComponent(publicKey)}`);
+async function fundViaTestnetFaucet(publicKey: string): Promise<void> {
+  const faucetUrl = process.env.FAUCET_URL;
+  if (!faucetUrl) throw new Error("Set FAUCET_URL in .env to fund testnet accounts.");
+  const res = await fetch(`${faucetUrl.replace(/\/+$/, "")}/?addr=${encodeURIComponent(publicKey)}`);
   if (!res.ok) {
-    throw new Error(`Friendbot funding failed (${res.status}): ${await res.text()}`);
+    throw new Error(`Testnet Faucet funding failed (${res.status}): ${await res.text()}`);
   }
 }
 
@@ -115,18 +117,18 @@ export async function runCli(
 
   const networkRaw =
     getStringFlag(flags, "network") ??
-    process.env.STELLAR_NETWORK ??
+    process.env.CHAIN_NETWORK ??
     saved?.network ??
     "testnet";
-  const network: StellarNetwork = networkRaw === "mainnet" ? "mainnet" : "testnet";
+  const network: L1Network = networkRaw === "mainnet" ? "mainnet" : "testnet";
 
   const client =
     io.client ??
     new InferenxClient({
       gatewayUrl,
       network,
-      rpcUrl: process.env.STELLAR_RPC_URL,
-      networkPassphrase: process.env.STELLAR_NETWORK_PASSPHRASE,
+      rpcUrl: process.env.CHAIN_RPC_URL,
+      networkPassphrase: process.env.CHAIN_NETWORK_PASSPHRASE,
     });
 
   if (command === "models") {
@@ -150,22 +152,22 @@ export async function runCli(
 
   if (command === "open") {
     const depositDecimal = getStringFlag(flags, "deposit", "1.0")!;
-    const depositStroops = parseDecimalToStroops(depositDecimal);
-    const useFriendbot = Boolean(flags.friendbot);
+    const depositUnits = parseDecimalToUnits(depositDecimal);
+    const useTestnetFaucet = Boolean(flags.faucet);
     let funderSecret =
       getStringFlag(flags, "funder-secret") ?? process.env.INFERENX_FUNDER_SECRET ?? "";
 
     let funderKeypair: Keypair;
     if (funderSecret) {
       funderKeypair = Keypair.fromSecret(funderSecret);
-    } else if (useFriendbot && network === "testnet") {
+    } else if (useTestnetFaucet && network === "testnet") {
       funderKeypair = Keypair.random();
       funderSecret = funderKeypair.secret();
-      io.stderr(`Funding fresh Testnet account ${funderKeypair.publicKey()} via Friendbot...\n`);
-      await fundViaFriendbot(funderKeypair.publicKey());
+      io.stderr(`Funding fresh Testnet account ${funderKeypair.publicKey()} via Testnet Faucet...\n`);
+      await fundViaTestnetFaucet(funderKeypair.publicKey());
     } else {
       throw new Error(
-        "Provide --funder-secret S... (or INFERENX_FUNDER_SECRET), or pass --friendbot on testnet.",
+        "Provide --funder-secret S... (or INFERENX_FUNDER_SECRET), or pass --faucet on testnet.",
       );
     }
 
@@ -189,7 +191,7 @@ export async function runCli(
       health.gatewayRecipientPublicKey ??
       process.env.GATEWAY_RECIPIENT_PUBLIC_KEY ??
       "";
-    const assetCode = getStringFlag(flags, "asset", network === "mainnet" ? "USDC" : "XLM")!;
+    const assetCode = getStringFlag(flags, "asset", network === "mainnet" ? "USDC" : "NATIVE")!;
     const waitLedgers = getStringFlag(flags, "wait-ledgers")
       ? Number(getStringFlag(flags, "wait-ledgers"))
       : undefined;
@@ -206,7 +208,7 @@ export async function runCli(
       assetCode,
       funderKeypair,
       recipientPublicKey,
-      initialDepositStroops: depositStroops,
+      initialDepositUnits: depositUnits,
       refundWaitingPeriodLedgers: waitLedgers,
     });
 
@@ -246,7 +248,7 @@ export async function runCli(
   if (command === "chat") {
     const prompt = positionals.join(" ").trim();
     if (!prompt) {
-      throw new Error('Provide a prompt: inferenx chat "Explain Stellar MPP channels"');
+      throw new Error('Provide a prompt: inferenx chat "Explain L1 MPP channels"');
     }
     const commitmentSecret =
       getStringFlag(flags, "commitment-secret") ??
@@ -272,16 +274,16 @@ export async function runCli(
       onToken: (tok) => io.stdout(tok),
       onCheckpoint: (cp) => {
         io.stderr(
-          `\n[mpp_checkpoint] tokens=${cp.tokensEmitted} -> signed cumulative=${cp.requiredCumulativeStroops} stroops\n`,
+          `\n[mpp_checkpoint] tokens=${cp.tokensEmitted} -> signed cumulative=${cp.requiredCumulativeUnits} units\n`,
         );
       },
     });
 
     io.stdout("\n");
     if (result.receipt) {
-      const dec = formatStroopsToDecimal(BigInt(result.receipt.costStroops));
+      const dec = formatBaseUnitsToDecimal(BigInt(result.receipt.costUnits));
       io.stderr(
-        `[mpp_receipt] model=${result.receipt.model} tokens=${result.receipt.promptTokens}+${result.receipt.completionTokens} cost=${result.receipt.costStroops} stroops (${dec}) verified=${result.receiptVerified}\n`,
+        `[mpp_receipt] model=${result.receipt.model} tokens=${result.receipt.promptTokens}+${result.receipt.completionTokens} cost=${result.receipt.costUnits} units (${dec}) verified=${result.receiptVerified}\n`,
       );
     }
     return 0;
@@ -300,13 +302,13 @@ export async function runCli(
     if (!funderSecret) {
       throw new Error("Missing funder secret. Pass --funder-secret S... or set INFERENX_FUNDER_SECRET.");
     }
-    const amountStroops = parseDecimalToStroops(amountStr);
+    const amountUnits = parseDecimalToUnits(amountStr);
     const res = await client.topUpChannel({
       channelId,
       funderKeypair: Keypair.fromSecret(funderSecret),
-      amountStroops,
+      amountUnits,
     });
-    io.stdout(`Top-up confirmed (+${amountStroops} stroops)\n`);
+    io.stdout(`Top-up confirmed (+${amountUnits} units)\n`);
     io.stdout(`  Tx: ${res.explorerUrl}\n`);
     return 0;
   }

@@ -1,8 +1,8 @@
 import {
   ChannelCommitRequestSchema,
-  StellarContractIdSchema,
-  StellarPublicKeySchema,
-  calculateTokenCostStroops,
+  ContractIdSchema,
+  AccountPublicKeySchema,
+  calculateTokenCostUnits,
   validateAssetForChannel,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -20,7 +20,7 @@ import {
   runNonStreamingCompletion,
   type MeteringOptions,
 } from "./sse-meter.js";
-import type { StellarChannelService } from "./stellar-channel.js";
+import type { ChainChannelService } from "./chain-channel.js";
 import type { ChannelStore } from "./store.js";
 import {
   createUpstreamProvider,
@@ -31,7 +31,7 @@ import {
 export interface GatewayDependencies {
   config: GatewayConfig;
   store: ChannelStore;
-  stellar: StellarChannelService;
+  chain: ChainChannelService;
   upstream?: UpstreamProvider;
   metering?: Partial<MeteringOptions>;
   receiptSigner?: Keypair;
@@ -54,13 +54,13 @@ const ChatCompletionsBodySchema = z.object({
 });
 
 const RegisterChannelBodySchema = z.object({
-  channelId: StellarContractIdSchema,
-  commitmentKey: StellarPublicKeySchema,
+  channelId: ContractIdSchema,
+  commitmentKey: AccountPublicKeySchema,
   assetCode: z.string().min(1).default("USDC"),
 });
 
 export function createGatewayApp(deps: GatewayDependencies): Hono {
-  const { config, store, stellar } = deps;
+  const { config, store, chain } = deps;
   const upstream = deps.upstream ?? createUpstreamProvider(config);
   const metering: MeteringOptions = {
     ...DEFAULT_METERING_OPTIONS,
@@ -82,8 +82,21 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     "*",
     cors({
       origin: "*",
-      allowHeaders: ["Content-Type", "Authorization", "X-MPP-Channel"],
-      exposeHeaders: ["WWW-Authenticate", "X-MPP-Channel", "X-Inferenx-Receipt"],
+      allowHeaders: [
+        "Content-Type",
+        "Authorization",
+        "X-MPP-Channel",
+        "X-MPP-Channel-Id",
+        "X-MPP-Mode",
+        "X-Inferenx-Channel-Id",
+      ],
+      exposeHeaders: [
+        "WWW-Authenticate",
+        "X-MPP-Channel",
+        "X-MPP-Mode",
+        "X-Inferenx-Channel-Id",
+        "X-Inferenx-Receipt",
+      ],
     }),
   );
   const startedAt = Date.now();
@@ -92,13 +105,13 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     return c.json({
       status: "ok",
       service: "inferenx-gateway",
-      protocol: "Stellar Protocol 30 (Bell)",
+      protocol: "One-Way Channel Protocol",
       network: config.network,
       channelFactoryContract: config.channelFactoryContract,
       defaultAssetContract: config.defaultAssetContract,
       gatewayRecipientPublicKey: config.gatewayRecipientPublicKey,
       experimentalUnauditedContract: true,
-      maxChannelDepositStroops: config.maxChannelDepositStroops.toString(),
+      maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
     });
   });
@@ -153,7 +166,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const { channelId, commitmentKey, assetCode } = parsed.data;
-    const onChain = await stellar.getOnChainState(channelId);
+    const onChain = await chain.getOnChainState(channelId);
 
     if (
       config.gatewayRecipientPublicKey &&
@@ -190,14 +203,14 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    if (onChain.depositedStroops > config.maxChannelDepositStroops) {
+    if (onChain.depositedUnits > config.maxChannelDepositUnits) {
       return c.json(
         {
           error: "DEPOSIT_EXCEEDS_CAP",
-          depositedStroops: onChain.depositedStroops.toString(),
-          maxChannelDepositStroops: config.maxChannelDepositStroops.toString(),
+          depositedUnits: onChain.depositedUnits.toString(),
+          maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
           notice:
-            "Stellar one-way-channel is unaudited; Mainnet/gateway deposit cap is enforced for user safety.",
+            "L1 one-way-channel is unaudited; Mainnet/gateway deposit cap is enforced for user safety.",
         },
         400,
       );
@@ -221,9 +234,9 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       funder: onChain.from,
       recipient: onChain.to,
       commitmentKey,
-      depositedStroops: onChain.depositedStroops.toString(),
-      withdrawnStroops: onChain.withdrawnStroops.toString(),
-      latestCommittedStroops: onChain.withdrawnStroops.toString(),
+      depositedUnits: onChain.depositedUnits.toString(),
+      withdrawnUnits: onChain.withdrawnUnits.toString(),
+      latestCommittedUnits: onChain.withdrawnUnits.toString(),
       latestSignatureHex: "",
       status: "OPEN",
       refundWaitingPeriodLedgers: onChain.refundWaitingPeriodLedgers,
@@ -238,7 +251,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
   app.get("/v1/channels/:id", async (c) => {
     const channelId = c.req.param("id");
-    const parsedId = StellarContractIdSchema.safeParse(channelId);
+    const parsedId = ContractIdSchema.safeParse(channelId);
     if (!parsedId.success) {
       return c.json({ error: "INVALID_CHANNEL_ID" }, 400);
     }
@@ -249,10 +262,10 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     try {
-      const onChain = await stellar.getOnChainState(channelId);
+      const onChain = await chain.getOnChainState(channelId);
       const refreshed = await store.updateOnChainSnapshot(channelId, {
-        depositedStroops: onChain.depositedStroops.toString(),
-        withdrawnStroops: onChain.withdrawnStroops.toString(),
+        depositedUnits: onChain.depositedUnits.toString(),
+        withdrawnUnits: onChain.withdrawnUnits.toString(),
         closeEffectiveAtLedger: onChain.closeEffectiveAtLedger,
       });
 
@@ -264,10 +277,10 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         to: onChain.to,
         token: onChain.token,
         commitmentKey: stored.commitmentKey,
-        depositedStroops: onChain.depositedStroops.toString(),
-        withdrawnStroops: onChain.withdrawnStroops.toString(),
-        balanceStroops: onChain.balanceStroops.toString(),
-        latestCommittedStroops: stored.latestCommittedStroops,
+        depositedUnits: onChain.depositedUnits.toString(),
+        withdrawnUnits: onChain.withdrawnUnits.toString(),
+        balanceUnits: onChain.balanceUnits.toString(),
+        latestCommittedUnits: stored.latestCommittedUnits,
         refundWaitingPeriodLedgers: onChain.refundWaitingPeriodLedgers,
         closeEffectiveAtLedger: onChain.closeEffectiveAtLedger,
         tokensMetered: stored.tokensMetered,
@@ -282,12 +295,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         to: stored.recipient,
         token: stored.token,
         commitmentKey: stored.commitmentKey,
-        depositedStroops: stored.depositedStroops,
-        withdrawnStroops: stored.withdrawnStroops,
-        balanceStroops: (
-          BigInt(stored.depositedStroops) - BigInt(stored.withdrawnStroops)
+        depositedUnits: stored.depositedUnits,
+        withdrawnUnits: stored.withdrawnUnits,
+        balanceUnits: (
+          BigInt(stored.depositedUnits) - BigInt(stored.withdrawnUnits)
         ).toString(),
-        latestCommittedStroops: stored.latestCommittedStroops,
+        latestCommittedUnits: stored.latestCommittedUnits,
         refundWaitingPeriodLedgers: stored.refundWaitingPeriodLedgers,
         closeEffectiveAtLedger: stored.closeEffectiveAtLedger,
         tokensMetered: stored.tokensMetered,
@@ -298,11 +311,11 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
   /**
    * Out-of-band cumulative commitment endpoint (used during Mode A SSE checkpoints & tests).
-   * Enforces Soroban prepare_commitment verification, Immediate Dispute Guard, and atomic CAS.
+   * Enforces Contract prepare_commitment verification, Immediate Dispute Guard, and atomic CAS.
    */
   app.post("/v1/channels/:id/commit", async (c) => {
     const channelId = c.req.param("id");
-    const parsedId = StellarContractIdSchema.safeParse(channelId);
+    const parsedId = ContractIdSchema.safeParse(channelId);
     if (!parsedId.success) {
       return c.json({ error: "INVALID_CHANNEL_ID" }, 400);
     }
@@ -324,8 +337,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       return c.json({ error: "CHANNEL_NOT_OPEN", status: stored.status }, 409);
     }
 
-    const amount = BigInt(parsedBody.data.cumulativeAmountStroops);
-    const verification = await stellar.verifyCommitment(
+    const amount = BigInt(parsedBody.data.cumulativeAmountUnits);
+    const verification = await chain.verifyCommitment(
       channelId,
       stored.commitmentKey,
       amount,
@@ -365,11 +378,11 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
     // If deposit looks exceeded, refresh on-chain balance in case funder just called top_up()
     if (!cas.ok && cas.reason === "EXCEEDS_DEPOSIT") {
-      const freshOnChain = await stellar.getOnChainState(channelId);
-      if (freshOnChain.depositedStroops > BigInt(stored.depositedStroops)) {
+      const freshOnChain = await chain.getOnChainState(channelId);
+      if (freshOnChain.depositedUnits > BigInt(stored.depositedUnits)) {
         await store.updateOnChainSnapshot(channelId, {
-          depositedStroops: freshOnChain.depositedStroops.toString(),
-          withdrawnStroops: freshOnChain.withdrawnStroops.toString(),
+          depositedUnits: freshOnChain.depositedUnits.toString(),
+          withdrawnUnits: freshOnChain.withdrawnUnits.toString(),
         });
         cas = await store.compareAndSwapCommitment(
           channelId,
@@ -391,12 +404,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         const currentRec = (await store.getChannel(channelId)) ?? stored;
         const challenge = buildMppChallengeHeader(config, {
           intent: "channel",
-          amountStroops: amount - BigInt(currentRec.depositedStroops),
+          amountUnits: amount - BigInt(currentRec.depositedUnits),
           assetCode: currentRec.assetCode,
           assetContract: currentRec.token,
-          description: "Top up Stellar MPP payment channel to continue",
+          description: "Top up L1 MPP payment channel to continue",
           channelId,
-          cumulativeAmountStroops: BigInt(currentRec.latestCommittedStroops),
+          cumulativeAmountUnits: BigInt(currentRec.latestCommittedUnits),
         });
         c.header("WWW-Authenticate", challenge);
       }
@@ -404,7 +417,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       return c.json(
         {
           error: cas.reason,
-          currentCommittedStroops: cas.currentCommittedStroops,
+          currentCommittedUnits: cas.currentCommittedUnits,
         },
         statusCode,
       );
@@ -415,7 +428,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     return c.json({
       ok: true,
       channelId,
-      latestCommittedStroops: cas.record.latestCommittedStroops,
+      latestCommittedUnits: cas.record.latestCommittedUnits,
       updatedAt: cas.record.updatedAt,
     });
   });
@@ -433,23 +446,23 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       return c.json({ error: "CHANNEL_NOT_OPEN", status: stored.status }, 409);
     }
 
-    const latest = BigInt(stored.latestCommittedStroops);
-    const withdrawn = BigInt(stored.withdrawnStroops);
+    const latest = BigInt(stored.latestCommittedUnits);
+    const withdrawn = BigInt(stored.withdrawnUnits);
     if (latest <= withdrawn || !stored.latestSignatureHex) {
       return c.json({
         ok: true,
         settled: false,
         message: "No unsettled commitment delta to sweep",
-        withdrawnStroops: stored.withdrawnStroops,
+        withdrawnUnits: stored.withdrawnUnits,
       });
     }
 
-    const txRes = await stellar.settleChannel(channelId, latest, stored.latestSignatureHex);
+    const txRes = await chain.settleChannel(channelId, latest, stored.latestSignatureHex);
     const updated = await store.recordSettle(channelId, latest, {
       type: "settle",
       channelId,
       assetCode: stored.assetCode,
-      amountStroops: (latest - withdrawn).toString(),
+      amountUnits: (latest - withdrawn).toString(),
       txHash: txRes.txHash,
       explorerUrl: txRes.explorerUrl,
       timestamp: new Date().toISOString(),
@@ -459,8 +472,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       ok: true,
       settled: true,
       channelId,
-      settledDeltaStroops: (latest - withdrawn).toString(),
-      withdrawnStroops: updated?.withdrawnStroops ?? latest.toString(),
+      settledDeltaUnits: (latest - withdrawn).toString(),
+      withdrawnUnits: updated?.withdrawnUnits ?? latest.toString(),
       txHash: txRes.txHash,
       explorerUrl: txRes.explorerUrl,
     });
@@ -481,7 +494,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         ok: true,
         alreadyClosed: true,
         channelId,
-        withdrawnStroops: snapshot.withdrawnStroops,
+        withdrawnUnits: snapshot.withdrawnUnits,
       });
     }
 
@@ -496,8 +509,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     await store.incrementCloseSends(channelId, config.maxCloseSends);
-    const finalAmount = BigInt(snapshot.latestCommittedStroops);
-    const txRes = await stellar.closeChannel(
+    const finalAmount = BigInt(snapshot.latestCommittedUnits);
+    const txRes = await chain.closeChannel(
       channelId,
       finalAmount,
       snapshot.latestSignatureHex,
@@ -507,7 +520,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       type: "close",
       channelId,
       assetCode: snapshot.assetCode,
-      amountStroops: finalAmount.toString(),
+      amountUnits: finalAmount.toString(),
       txHash: txRes.txHash,
       explorerUrl: txRes.explorerUrl,
       timestamp: new Date().toISOString(),
@@ -517,14 +530,14 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       ok: true,
       channelId,
       status: closed?.status ?? "CLOSED",
-      finalWithdrawnStroops: closed?.withdrawnStroops ?? finalAmount.toString(),
+      finalWithdrawnUnits: closed?.withdrawnUnits ?? finalAmount.toString(),
       txHash: txRes.txHash,
       explorerUrl: txRes.explorerUrl,
     });
   });
 
   /**
-   * OpenAI-compatible chat completions metered per-token over Stellar MPP channels.
+   * OpenAI-compatible chat completions metered per-token over L1 MPP channels.
    * Supports:
    *  - Mode A (`X-MPP-Mode: stream-checkpoint` + `stream: true`): mid-stream `mpp_checkpoint` SSE
    *    events with out-of-band `/v1/channels/:id/commit`, grace-window abort, and signed `mpp_receipt`.
@@ -556,14 +569,14 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
     const isFreeModel =
       model.id.endsWith(":free") ||
-      (model.inputPriceStroopsPer1M === 0n && model.outputPriceStroopsPer1M === 0n);
+      (model.inputPriceUnitsPer1M === 0n && model.outputPriceUnitsPer1M === 0n);
     if (config.network === "testnet" && Boolean(config.openRouterApiKey) && !isFreeModel) {
       return c.json(
         {
           error: "TESTNET_FREE_MODELS_ONLY",
           model: model.id,
           message:
-            "Only free OpenRouter models are accepted on Stellar Testnet. Switch to Stellar Mainnet to access paid models.",
+            "Only free OpenRouter models are accepted on Testnet. Switch to Mainnet to access paid models.",
         },
         403,
       );
@@ -582,17 +595,17 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         ? Math.min(body.max_tokens ?? metering.checkpointIntervalTokens, metering.checkpointIntervalTokens)
         : (body.max_tokens ?? 512);
 
-    const initialTurnCostStroops = calculateTokenCostStroops(
+    const initialTurnCostUnits = calculateTokenCostUnits(
       promptTokensEstimate,
       initialWindowTokens,
-      model.inputPriceStroopsPer1M,
-      model.outputPriceStroopsPer1M,
+      model.inputPriceUnitsPer1M,
+      model.outputPriceUnitsPer1M,
     );
 
     if (!channelId) {
       const challenge = buildMppChallengeHeader(config, {
         intent: "channel",
-        amountStroops: initialTurnCostStroops,
+        amountUnits: initialTurnCostUnits,
         assetCode: "USDC",
         assetContract: config.defaultAssetContract,
         description: `Pay-per-token inference for ${model.id}`,
@@ -602,8 +615,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         {
           error: "PAYMENT_REQUIRED",
           mode,
-          message: "Provide X-Inferenx-Channel-Id with a funded Stellar MPP one-way channel",
-          requiredDeltaStroops: initialTurnCostStroops.toString(),
+          message: "Provide X-Inferenx-Channel-Id with a funded L1 MPP one-way channel",
+          requiredDeltaUnits: initialTurnCostUnits.toString(),
           factoryContract: config.channelFactoryContract,
           assetContract: config.defaultAssetContract,
           recipient: config.gatewayRecipientPublicKey,
@@ -635,20 +648,20 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    const billedStroops = BigInt(stored.billedStroops ?? "0");
-    const committedStroops = BigInt(stored.latestCommittedStroops);
-    const requiredCumulativeStroops = billedStroops + initialTurnCostStroops;
+    const billedUnits = BigInt(stored.billedUnits ?? "0");
+    const committedUnits = BigInt(stored.latestCommittedUnits);
+    const requiredCumulativeUnits = billedUnits + initialTurnCostUnits;
 
-    if (committedStroops < requiredCumulativeStroops) {
-      const shortfall = requiredCumulativeStroops - committedStroops;
+    if (committedUnits < requiredCumulativeUnits) {
+      const shortfall = requiredCumulativeUnits - committedUnits;
       const challenge = buildMppChallengeHeader(config, {
         intent: "channel",
-        amountStroops: shortfall,
+        amountUnits: shortfall,
         assetCode: stored.assetCode,
         assetContract: stored.token,
         description: `Authorize ${model.id} inference on channel ${channelId}`,
         channelId,
-        cumulativeAmountStroops: requiredCumulativeStroops,
+        cumulativeAmountUnits: requiredCumulativeUnits,
       });
       c.header("WWW-Authenticate", challenge);
       return c.json(
@@ -656,11 +669,11 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           error: "PAYMENT_REQUIRED",
           mode,
           channelId,
-          currentCommittedStroops: committedStroops.toString(),
-          billedStroops: billedStroops.toString(),
-          requiredCumulativeStroops: requiredCumulativeStroops.toString(),
-          requiredDeltaStroops: shortfall.toString(),
-          depositedStroops: stored.depositedStroops,
+          currentCommittedUnits: committedUnits.toString(),
+          billedUnits: billedUnits.toString(),
+          requiredCumulativeUnits: requiredCumulativeUnits.toString(),
+          requiredDeltaUnits: shortfall.toString(),
+          depositedUnits: stored.depositedUnits,
         },
         402,
       );

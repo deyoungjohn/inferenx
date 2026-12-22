@@ -11,8 +11,8 @@ const SAMPLE_PAYLOAD: MppReceiptPayload = {
   model: "anthropic/claude-sonnet-4",
   promptTokens: 412,
   completionTokens: 189,
-  costStroops: "9850",
-  cumulativeCommittedStroops: "14200",
+  costUnits: "9850",
+  cumulativeCommittedUnits: "14200",
   timestamp: "2026-12-21T13:00:00.000Z",
 };
 
@@ -30,7 +30,7 @@ describe("ed25519 receipt signing and verification", () => {
     const gatewayKp = Keypair.random();
     const signed = signReceipt(SAMPLE_PAYLOAD, gatewayKp);
 
-    expect(verifyReceipt({ ...signed, costStroops: "9851" })).toBe(false);
+    expect(verifyReceipt({ ...signed, costUnits: "9851" })).toBe(false);
     expect(verifyReceipt({ ...signed, completionTokens: 190 })).toBe(false);
   });
 

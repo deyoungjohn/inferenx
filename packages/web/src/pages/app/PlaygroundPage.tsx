@@ -19,8 +19,8 @@ import {
 } from "../../components/ui/LiquidGlassSearch";
 import { MorphSelect, type MorphSelectOption } from "../../components/ui/MorphSelect";
 import {
-  formatUsdFromStroops,
-  shortenStellarAddress,
+  formatUsdFromUnits,
+  shortenAddress,
   signCommitmentBrowser,
 } from "../../lib/gateway";
 import {
@@ -41,8 +41,8 @@ interface ReceiptSummary {
   model?: string;
   promptTokens?: number;
   completionTokens?: number;
-  costStroops?: string;
-  cumulativeCommittedStroops?: string;
+  costUnits?: string;
+  cumulativeCommittedUnits?: string;
   gatewaySignature?: string;
 }
 
@@ -68,7 +68,7 @@ export function PlaygroundPage() {
     () => searchParams.get("model") || "nvidia/nemotron-3.5-super-vl:free",
   );
   const [prompt, setPrompt] = useState(
-    "Explain in two sentences how Stellar Soroban one-way payment channels enable pay-per-token AI.",
+    "Explain in two sentences how L1 Settlement one-way payment channels enable pay-per-token AI.",
   );
   const [streaming, setStreaming] = useState(false);
   const [output, setOutput] = useState("");
@@ -156,7 +156,7 @@ export function PlaygroundPage() {
 
     pushLog(
       "HTTP",
-      `POST ${gatewayUrl}/v1/chat/completions · model=${model}${session?.channelId ? ` · channel=${shortenStellarAddress(session.channelId, 6, 4)}` : " (no channel)"}`,
+      `POST ${gatewayUrl}/v1/chat/completions · model=${model}${session?.channelId ? ` · channel=${shortenAddress(session.channelId, 6, 4)}` : " (no channel)"}`,
     );
 
     try {
@@ -175,9 +175,9 @@ export function PlaygroundPage() {
         const rawBody = await res.text();
         let estimatedUsd = "$0.0002";
         try {
-          const parsed = JSON.parse(rawBody) as { requiredDeltaStroops?: string };
-          if (parsed.requiredDeltaStroops) {
-            estimatedUsd = formatUsdFromStroops(parsed.requiredDeltaStroops);
+          const parsed = JSON.parse(rawBody) as { requiredDeltaUnits?: string };
+          if (parsed.requiredDeltaUnits) {
+            estimatedUsd = formatUsdFromUnits(parsed.requiredDeltaUnits);
           }
         } catch {
           // keep default estimate
@@ -185,10 +185,10 @@ export function PlaygroundPage() {
         pushLog("402", `HTTP 402 Payment Required · ${challenge.slice(0, 120)}`);
         setPaymentRequired({
           estimatedUsd,
-          network: isTestnet ? "Stellar Testnet" : "Stellar Mainnet",
+          network: isTestnet ? "Testnet" : "Mainnet",
           reason: session?.channelId
             ? "Your attached channel needs additional funds or a valid commitment key to continue."
-            : "Connect a Stellar wallet or attach a funded payment channel to stream tokens.",
+            : "Connect a L1 wallet or attach a funded payment channel to stream tokens.",
         });
         return;
       }
@@ -237,19 +237,19 @@ export function PlaygroundPage() {
           if (currentEvent === "mpp_checkpoint") {
             const cp = JSON.parse(dataStr) as {
               channelId?: string;
-              requiredCumulativeStroops?: string;
+              requiredCumulativeUnits?: string;
               tokensSoFar?: number;
             };
             pushLog(
               "CHECKPOINT",
-              `requiredCumulative=${cp.requiredCumulativeStroops ?? "?"} stroops (tokens=${cp.tokensSoFar ?? "?"})`,
+              `requiredCumulative=${cp.requiredCumulativeUnits ?? "?"} units (tokens=${cp.tokensSoFar ?? "?"})`,
             );
-            if (session?.channelId && session.commitmentSecret && cp.requiredCumulativeStroops) {
+            if (session?.channelId && session.commitmentSecret && cp.requiredCumulativeUnits) {
               try {
                 const kp = Keypair.fromSecret(session.commitmentSecret);
                 const signatureHex = await signCommitmentBrowser({
                   channelId: session.channelId,
-                  cumulativeAmountStroops: BigInt(cp.requiredCumulativeStroops),
+                  cumulativeAmountUnits: BigInt(cp.requiredCumulativeUnits),
                   network,
                   commitmentKeypair: kp,
                 });
@@ -259,7 +259,7 @@ export function PlaygroundPage() {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
-                      cumulativeAmountStroops: cp.requiredCumulativeStroops,
+                      cumulativeAmountUnits: cp.requiredCumulativeUnits,
                       signatureHex,
                     }),
                   },
@@ -267,7 +267,7 @@ export function PlaygroundPage() {
                 if (commitRes.ok) {
                   pushLog(
                     "COMMIT",
-                    `Signed & accepted ${cp.requiredCumulativeStroops} stroops`,
+                    `Signed & accepted ${cp.requiredCumulativeUnits} units`,
                   );
                 } else {
                   pushLog("ERROR", `Commit rejected (${commitRes.status})`);
@@ -292,7 +292,7 @@ export function PlaygroundPage() {
             setReceipt(r);
             pushLog(
               "RECEIPT",
-              `cost=${r.costStroops ?? "?"} stroops · tokens=${r.promptTokens ?? 0}+${r.completionTokens ?? 0}`,
+              `cost=${r.costUnits ?? "?"} units · tokens=${r.promptTokens ?? 0}+${r.completionTokens ?? 0}`,
             );
             continue;
           }
@@ -330,7 +330,7 @@ export function PlaygroundPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow={`Stellar ${network} · Streaming Metering`}
+        eyebrow={`L1 ${network} · Streaming Metering`}
         title="Playground"
         subtitle="Stream tokens from OpenRouter models and watch mid-stream channel commitments sign live."
         actions={
@@ -341,9 +341,9 @@ export function PlaygroundPage() {
           >
             <Wallet className="h-3.5 w-3.5 text-fg-secondary" />
             {session?.channelId
-              ? `Channel ${shortenStellarAddress(session.channelId, 5, 4)}`
+              ? `Channel ${shortenAddress(session.channelId, 5, 4)}`
               : session?.funderPublicKey
-                ? `${session.walletName ?? "Wallet"} · ${shortenStellarAddress(session.funderPublicKey, 4, 4)}`
+                ? `${session.walletName ?? "Wallet"} · ${shortenAddress(session.funderPublicKey, 4, 4)}`
                 : "Connect Wallet"}
           </button>
         }
@@ -573,7 +573,7 @@ export function PlaygroundPage() {
                   <div className="rounded-control border border-line-subtle bg-well p-2.5">
                     <p className="text-[10px] uppercase text-muted">Turn Cost</p>
                     <p className="mt-0.5 tabular-nums text-link">
-                      {formatUsdFromStroops(receipt.costStroops)}
+                      {formatUsdFromUnits(receipt.costUnits)}
                     </p>
                   </div>
                 </div>

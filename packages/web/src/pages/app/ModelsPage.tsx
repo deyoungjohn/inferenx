@@ -77,12 +77,12 @@ export function ModelsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow={`OpenRouter Catalog · Stellar ${network}`}
+        eyebrow={`OpenRouter Catalog · L1 ${network}`}
         title="Models"
         subtitle={
           isTestnet
             ? "Live free OpenRouter models available for Testnet pay-per-token channel testing."
-            : "Live OpenRouter models metered per million tokens on Stellar Mainnet."
+            : "Live OpenRouter models metered per million tokens on Mainnet."
         }
         actions={
           <button

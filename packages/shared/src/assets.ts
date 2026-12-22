@@ -1,12 +1,12 @@
-import { STROOPS_DECIMALS } from "./pricing.js";
+import { UNITS_DECIMALS } from "./pricing.js";
 
-export type StellarNetwork = "testnet" | "mainnet";
+export type L1Network = "testnet" | "mainnet";
 export type AssetCode = "USDC" | "EURC" | "PYUSD" | "USDT0" | "USDe";
 
 export interface AssetMetadata {
   code: AssetCode;
   name: string;
-  network: StellarNetwork;
+  network: L1Network;
   contractId: string;
   issuer: string;
   decimals: number;
@@ -27,8 +27,8 @@ export interface AssetValidationResult {
   errors: string[];
 }
 
-const STELLAR_CONTRACT_ID_RE = /^C[A-Z2-7]{55}$/;
-const STELLAR_PUBLIC_KEY_RE = /^G[A-Z2-7]{55}$/;
+const CHAIN_CONTRACT_ID_RE = /^C[A-Z2-7]{55}$/;
+const CHAIN_PUBLIC_KEY_RE = /^G[A-Z2-7]{55}$/;
 
 /**
  * Default SEP-41 multi-stablecoin template entries.
@@ -36,7 +36,7 @@ const STELLAR_PUBLIC_KEY_RE = /^G[A-Z2-7]{55}$/;
  * `EXTRA_ASSETS_JSON`) so deployments always pin verified network-specific addresses.
  */
 export function buildDefaultAssetRegistry(
-  network: StellarNetwork,
+  network: L1Network,
   defaultAssetContractId: string,
   defaultIssuer: string = "",
 ): AssetMetadata[] {
@@ -47,7 +47,7 @@ export function buildDefaultAssetRegistry(
       network,
       contractId: defaultAssetContractId,
       issuer: defaultIssuer,
-      decimals: STROOPS_DECIMALS,
+      decimals: UNITS_DECIMALS,
       allowlisted: true,
       hasClawback: false,
       hasAuthRequired: false,
@@ -78,15 +78,15 @@ export function validateAssetForChannel(
   if (requireAllowlisted && !asset.allowlisted) {
     errors.push(`Asset ${asset.code} is not on the gateway allowlist`);
   }
-  if (!STELLAR_CONTRACT_ID_RE.test(asset.contractId)) {
-    errors.push(`Asset ${asset.code} has invalid Soroban contract ID: ${asset.contractId}`);
+  if (!CHAIN_CONTRACT_ID_RE.test(asset.contractId)) {
+    errors.push(`Asset ${asset.code} has invalid Contract contract ID: ${asset.contractId}`);
   }
-  if (asset.issuer !== "" && !STELLAR_PUBLIC_KEY_RE.test(asset.issuer)) {
-    errors.push(`Asset ${asset.code} has invalid Stellar issuer key: ${asset.issuer}`);
+  if (asset.issuer !== "" && !CHAIN_PUBLIC_KEY_RE.test(asset.issuer)) {
+    errors.push(`Asset ${asset.code} has invalid L1 issuer key: ${asset.issuer}`);
   }
-  if (asset.decimals !== STROOPS_DECIMALS) {
+  if (asset.decimals !== UNITS_DECIMALS) {
     errors.push(
-      `Asset ${asset.code} has unsupported decimals (${asset.decimals}); expected ${STROOPS_DECIMALS}`,
+      `Asset ${asset.code} has unsupported decimals (${asset.decimals}); expected ${UNITS_DECIMALS}`,
     );
   }
   if (asset.hasClawback && !allowClawback) {
@@ -103,13 +103,13 @@ export function validateAssetForChannel(
 }
 
 /**
- * Loads asset registry from environment variables (`STELLAR_NETWORK`, `DEFAULT_ASSET_CONTRACT`,
+ * Loads asset registry from environment variables (`CHAIN_NETWORK`, `DEFAULT_ASSET_CONTRACT`,
  * optional `EXTRA_ASSETS_JSON`).
  */
 export function loadAssetRegistryFromEnv(
   env: Record<string, string | undefined>,
 ): AssetMetadata[] {
-  const network: StellarNetwork = env.STELLAR_NETWORK === "mainnet" ? "mainnet" : "testnet";
+  const network: L1Network = env.CHAIN_NETWORK === "mainnet" ? "mainnet" : "testnet";
   const defaultContract = env.DEFAULT_ASSET_CONTRACT ?? "";
   const registry: AssetMetadata[] = defaultContract
     ? buildDefaultAssetRegistry(network, defaultContract, env.DEFAULT_ASSET_ISSUER ?? "")

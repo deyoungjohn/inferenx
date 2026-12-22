@@ -2,7 +2,7 @@ import {
   verifyReceipt,
   type MppCheckpointEvent,
   type SignedMppReceipt,
-  type StellarNetwork,
+  type L1Network,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import {
@@ -11,23 +11,23 @@ import {
   refundChannelOnChain,
   signChannelCommitment,
   topUpChannelOnChain,
-  type SorobanNetworkConfig,
-} from "./soroban.js";
+  type RpcNetworkConfig,
+} from "./channel-rpc.js";
 
 export type CommitmentSignerFn = (
   channelId: string,
-  cumulativeAmountStroops: bigint,
+  cumulativeAmountUnits: bigint,
   commitmentKeypair: Keypair,
 ) => Promise<string>;
 
 export interface InferenxClientOptions {
   gatewayUrl: string;
-  network?: StellarNetwork;
+  network?: L1Network;
   rpcUrl?: string;
   networkPassphrase?: string;
   fetchImpl?: typeof fetch;
   /**
-   * Optional custom commitment signer override (defaults to Soroban prepare_commitment simulation).
+   * Optional custom commitment signer override (defaults to Contract prepare_commitment simulation).
    */
   commitmentSigner?: CommitmentSignerFn;
 }
@@ -39,7 +39,7 @@ export interface OpenChannelParams {
   funderKeypair: Keypair;
   commitmentKeypair?: Keypair;
   recipientPublicKey: string;
-  initialDepositStroops: bigint;
+  initialDepositUnits: bigint;
   refundWaitingPeriodLedgers?: number;
 }
 
@@ -67,34 +67,34 @@ export interface StreamChatResult {
 
 export class InferenxClient {
   private readonly gatewayUrl: string;
-  private readonly net: SorobanNetworkConfig;
+  private readonly net: RpcNetworkConfig;
   private readonly fetchImpl: typeof fetch;
   private readonly commitmentSigner: CommitmentSignerFn;
 
   constructor(options: InferenxClientOptions) {
     this.gatewayUrl = options.gatewayUrl.replace(/\/+$/, "");
-    const network: StellarNetwork = options.network ?? "testnet";
+    const network: L1Network = options.network ?? "testnet";
     this.net = {
       network,
       rpcUrl:
         options.rpcUrl ??
         (network === "mainnet"
-          ? "https://mainnet.sorobanrpc.com"
-          : "https://soroban-testnet.stellar.org"),
+          ? ""
+          : ""),
       networkPassphrase:
         options.networkPassphrase ??
         (network === "mainnet"
-          ? "Public Global Stellar Network ; September 2015"
+          ? "Public Global L1 Network ; September 2015"
           : "Test SDF Network ; September 2015"),
     };
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.commitmentSigner =
       options.commitmentSigner ??
-      ((channelId, cumulativeAmountStroops, commitmentKeypair) =>
+      ((channelId, cumulativeAmountUnits, commitmentKeypair) =>
         signChannelCommitment({
           net: this.net,
           channelId,
-          cumulativeAmountStroops,
+          cumulativeAmountUnits,
           commitmentKeypair,
         }));
   }
@@ -144,7 +144,7 @@ export class InferenxClient {
   }
 
   /**
-   * Opens a one-way-channel on Stellar via the Factory contract and registers it with the gateway.
+   * Opens a one-way-channel on L1 via the Factory contract and registers it with the gateway.
    */
   async openChannel(params: OpenChannelParams): Promise<{
     channelId: string;
@@ -161,7 +161,7 @@ export class InferenxClient {
       funderKeypair: params.funderKeypair,
       commitmentKeypair,
       recipientPublicKey: params.recipientPublicKey,
-      initialDepositStroops: params.initialDepositStroops,
+      initialDepositUnits: params.initialDepositUnits,
       refundWaitingPeriodLedgers:
         params.refundWaitingPeriodLedgers ?? (this.net.network === "mainnet" ? 360 : 10),
     });
@@ -181,13 +181,13 @@ export class InferenxClient {
   async topUpChannel(params: {
     channelId: string;
     funderKeypair: Keypair;
-    amountStroops: bigint;
+    amountUnits: bigint;
   }): Promise<{ txHash: string; explorerUrl: string }> {
     return topUpChannelOnChain({
       net: this.net,
       channelId: params.channelId,
       funderKeypair: params.funderKeypair,
-      amountStroops: params.amountStroops,
+      amountUnits: params.amountUnits,
     });
   }
 
@@ -215,12 +215,12 @@ export class InferenxClient {
 
   async submitCommitment(
     channelId: string,
-    cumulativeAmountStroops: bigint,
+    cumulativeAmountUnits: bigint,
     commitmentKeypair: Keypair,
   ): Promise<Record<string, unknown>> {
     const signatureHex = await this.commitmentSigner(
       channelId,
-      cumulativeAmountStroops,
+      cumulativeAmountUnits,
       commitmentKeypair,
     );
 
@@ -228,7 +228,7 @@ export class InferenxClient {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        cumulativeAmountStroops: cumulativeAmountStroops.toString(),
+        cumulativeAmountUnits: cumulativeAmountUnits.toString(),
         signatureHex,
       }),
     });
@@ -288,13 +288,13 @@ export class InferenxClient {
     });
 
     if (res.status === 402) {
-      const challenge = (await res.json()) as { requiredCumulativeStroops?: string };
-      if (!challenge.requiredCumulativeStroops) {
-        throw new Error(`Received 402 without requiredCumulativeStroops: ${JSON.stringify(challenge)}`);
+      const challenge = (await res.json()) as { requiredCumulativeUnits?: string };
+      if (!challenge.requiredCumulativeUnits) {
+        throw new Error(`Received 402 without requiredCumulativeUnits: ${JSON.stringify(challenge)}`);
       }
       await this.submitCommitment(
         params.channelId,
-        BigInt(challenge.requiredCumulativeStroops),
+        BigInt(challenge.requiredCumulativeUnits),
         params.commitmentKeypair,
       );
 
@@ -349,7 +349,7 @@ export class InferenxClient {
               params.onCheckpoint?.(cp);
               await this.submitCommitment(
                 cp.channelId,
-                BigInt(cp.requiredCumulativeStroops),
+                BigInt(cp.requiredCumulativeUnits),
                 params.commitmentKeypair,
               );
             } else if (currentEvent === "mpp_receipt") {
@@ -406,8 +406,8 @@ export class InferenxClient {
         return firstRes;
       }
 
-      const challenge = (await firstRes.json()) as { requiredCumulativeStroops?: string };
-      if (!challenge.requiredCumulativeStroops) {
+      const challenge = (await firstRes.json()) as { requiredCumulativeUnits?: string };
+      if (!challenge.requiredCumulativeUnits) {
         return new Response(JSON.stringify(challenge), {
           status: 402,
           headers: firstRes.headers,
@@ -416,7 +416,7 @@ export class InferenxClient {
 
       await this.submitCommitment(
         params.channelId,
-        BigInt(challenge.requiredCumulativeStroops),
+        BigInt(challenge.requiredCumulativeUnits),
         params.commitmentKeypair,
       );
 

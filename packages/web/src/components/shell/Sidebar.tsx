@@ -8,14 +8,14 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { cn } from "../../lib/cn";
-import { type BrowserSession, formatUsdFromStroops, shortenStellarAddress } from "../../lib/gateway";
+import { type BrowserSession, formatUsdFromUnits, shortenAddress } from "../../lib/gateway";
 import { InferenxLogo } from "../brand/InferenxLogo";
 import { FOOTER_NAV, PRIMARY_NAV, type NavItem, isNavActive } from "./Nav";
 
 interface SidebarProps {
   session: BrowserSession | null;
   network: "testnet" | "mainnet";
-  prepaidBalanceStroops?: string | null;
+  prepaidBalanceUnits?: string | null;
   onOpenWalletSheet: () => void;
 }
 
@@ -72,16 +72,16 @@ function NavList({
 
 function PrepaidBalanceCard({
   session,
-  prepaidBalanceStroops,
+  prepaidBalanceUnits,
   onOpenWalletSheet,
 }: {
   session: BrowserSession | null;
-  prepaidBalanceStroops?: string | null;
+  prepaidBalanceUnits?: string | null;
   onOpenWalletSheet: () => void;
 }) {
   const hasFunds =
-    Boolean(prepaidBalanceStroops && BigInt(prepaidBalanceStroops) > 0n);
-  const formatted = formatUsdFromStroops(prepaidBalanceStroops);
+    Boolean(prepaidBalanceUnits && BigInt(prepaidBalanceUnits) > 0n);
+  const formatted = formatUsdFromUnits(prepaidBalanceUnits);
 
   return (
     <button
@@ -122,14 +122,14 @@ function WalletTrigger({
 }) {
   const connected = Boolean(session?.funderPublicKey || session?.channelId);
   const label = session?.channelId
-    ? shortenStellarAddress(session.channelId, 5, 4)
+    ? shortenAddress(session.channelId, 5, 4)
     : session?.funderPublicKey
-      ? shortenStellarAddress(session.funderPublicKey, 5, 4)
+      ? shortenAddress(session.funderPublicKey, 5, 4)
       : "Connect Wallet";
 
   const sublabel = connected
-    ? `Stellar ${network.toUpperCase()}`
-    : "Stellar Wallets Kit";
+    ? `L1 ${network.toUpperCase()}`
+    : "Web3 Wallet Kit";
 
   return (
     <button
@@ -163,7 +163,7 @@ function WalletTrigger({
 export function Sidebar({
   session,
   network,
-  prepaidBalanceStroops,
+  prepaidBalanceUnits,
   onOpenWalletSheet,
 }: SidebarProps) {
   const { pathname } = useLocation();
@@ -257,7 +257,7 @@ export function Sidebar({
           {!collapsed && (
             <PrepaidBalanceCard
               session={session}
-              prepaidBalanceStroops={prepaidBalanceStroops}
+              prepaidBalanceUnits={prepaidBalanceUnits}
               onOpenWalletSheet={onOpenWalletSheet}
             />
           )}
@@ -281,7 +281,7 @@ export function Sidebar({
 export function MobileNav({
   session,
   network,
-  prepaidBalanceStroops,
+  prepaidBalanceUnits,
   onOpenWalletSheet,
 }: SidebarProps) {
   const { pathname } = useLocation();
@@ -302,7 +302,7 @@ export function MobileNav({
           >
             <Wallet className="h-3.5 w-3.5 text-link" />
             {session?.channelId
-              ? shortenStellarAddress(session.channelId, 4, 4)
+              ? shortenAddress(session.channelId, 4, 4)
               : network.toUpperCase()}
           </button>
           <button
@@ -340,7 +340,7 @@ export function MobileNav({
               <NavList items={PRIMARY_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />
               <PrepaidBalanceCard
                 session={session}
-                prepaidBalanceStroops={prepaidBalanceStroops}
+                prepaidBalanceUnits={prepaidBalanceUnits}
                 onOpenWalletSheet={() => {
                   setOpen(false);
                   onOpenWalletSheet();

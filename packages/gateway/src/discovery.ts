@@ -4,7 +4,7 @@ import { serializeModelPricing } from "./models.js";
 
 /**
  * Generates machine-readable `/llms.txt` documentation so autonomous AI agents
- * can discover Inferenx endpoints, pricing, Stellar MPP channel contracts, and Mode A SSE metering.
+ * can discover Inferenx endpoints, pricing, L1 MPP channel contracts, and Mode A SSE metering.
  */
 export function renderLlmsTxt(
   config: GatewayConfig,
@@ -16,29 +16,29 @@ export function renderLlmsTxt(
   const modelLines = topModels
     .map(
       (m) =>
-        `- \`${m.id}\`: $${m.inputPriceUsdPer1M}/1M input (${m.inputPriceStroopsPer1M} stroops), $${m.outputPriceUsdPer1M}/1M output (${m.outputPriceStroopsPer1M} stroops), context ${m.contextWindow}`,
+        `- \`${m.id}\`: $${m.inputPriceUsdPer1M}/1M input (${m.inputPriceUnitsPer1M} units), $${m.outputPriceUsdPer1M}/1M output (${m.outputPriceUnitsPer1M} units), context ${m.contextWindow}`,
     )
     .join("\n");
 
   return [
-    "# Inferenx — Pay-Per-Token AI Inference over Stellar MPP Channels",
+    "# Inferenx — Pay-Per-Token AI Inference over L1 MPP Channels",
     "",
-    "> OpenAI-compatible AI inference gateway metered per-token over Stellar Protocol 30 (Bell) `one-way-channel` payment channels (`@stellar/mpp/channel`). Zero API keys, zero subscriptions, zero per-token on-chain gas fees.",
+    "> OpenAI-compatible AI inference gateway metered per-token over One-Way Channel Protocol `one-way-channel` payment channels (`@chain/mpp/channel`). Zero API keys, zero subscriptions, zero per-token on-chain gas fees.",
     "",
     "## Network & Contracts",
     `- Network: \`${config.network}\``,
-    `- Soroban RPC: \`${config.rpcUrl}\``,
+    `- Contract RPC: \`${config.rpcUrl}\``,
     `- Channel Factory Contract: \`${config.channelFactoryContract || "unset"}\``,
     `- Default Asset SAC: \`${config.defaultAssetContract || "unset"}\``,
     `- Gateway Recipient: \`${config.gatewayRecipientPublicKey || "unset"}\``,
-    `- Max Channel Deposit Cap (stroops): \`${config.maxChannelDepositStroops.toString()}\``,
-    "- Experimental Notice: Stellar `one-way-channel` is experimental and unaudited (see https://mpp.dev/payment-methods). Funders retain unilateral `close_start()` + `refund()` protection.",
+    `- Max Channel Deposit Cap (units): \`${config.maxChannelDepositUnits.toString()}\``,
+    "- Experimental Notice: L1 `one-way-channel` is experimental and unaudited (see https://mpp.dev/payment-methods). Funders retain unilateral `close_start()` + `refund()` protection.",
     "",
     "## Endpoints",
     `- \`GET ${origin}/health\` — Service status, network, factory contract, deposit cap`,
     `- \`GET ${origin}/llms.txt\` — This machine-readable agent guide`,
     `- \`GET ${origin}/.well-known/agent.json\` — A2A Agent Card for autonomous discovery`,
-    `- \`GET ${origin}/v1/models\` — Full dynamic model catalog with exact 7-decimal stroop pricing`,
+    `- \`GET ${origin}/v1/models\` — Full dynamic model catalog with exact 7-decimal unit pricing`,
     `- \`GET ${origin}/v1/assets\` — Allowlisted SEP-41 stablecoins & assets`,
     `- \`POST ${origin}/v1/channels/register\` — Register an on-chain \`one-way-channel\` with the gateway`,
     `- \`GET ${origin}/v1/channels/:id\` — Combined on-chain + off-chain channel state`,
@@ -46,13 +46,13 @@ export function renderLlmsTxt(
     `- \`POST ${origin}/v1/chat/completions\` — OpenAI-compatible streaming & non-streaming inference`,
     `- \`POST ${origin}/v1/channels/:id/settle\` — Incremental on-chain \`settle()\` keeping channel OPEN`,
     `- \`POST ${origin}/v1/channels/:id/close\` — Cooperative \`close()\` settling final delta + refunding remainder`,
-    `- \`GET ${origin}/v1/stats\` — Public transparency dashboard metrics & recent Stellar Expert tx links`,
+    `- \`GET ${origin}/v1/stats\` — Public transparency dashboard metrics & recent L1 Expert tx links`,
     "",
     "## Mode A Streaming Quickstart",
-    "1. Call `Factory::open(salt, token, from, commitment_key, to, amount, refund_waiting_period)` on Stellar.",
+    "1. Call `Factory::open(salt, token, from, commitment_key, to, amount, refund_waiting_period)` on L1.",
     "2. Register the deployed channel via `POST /v1/channels/register`.",
     "3. Call `POST /v1/chat/completions` with `X-Inferenx-Channel-Id: <C...>` and `X-MPP-Mode: stream-checkpoint`.",
-    "4. On HTTP `402` or mid-stream `event: mpp_checkpoint`, sign `Channel::prepare_commitment(requiredCumulativeStroops)` off-chain and POST to `/v1/channels/:id/commit`.",
+    "4. On HTTP `402` or mid-stream `event: mpp_checkpoint`, sign `Channel::prepare_commitment(requiredCumulativeUnits)` off-chain and POST to `/v1/channels/:id/commit`.",
     "5. Verify the final `event: mpp_receipt` ed25519 signature; unused micro-buffers roll forward automatically.",
     "",
     "## Featured Models (see GET /v1/models for full catalog)",
@@ -73,7 +73,7 @@ export function buildAgentCard(
   return {
     name: "Inferenx",
     description:
-      "Pay-per-token AI inference gateway over Stellar MPP one-way payment channels (Protocol 30 Bell). Stream LLM tokens with off-chain ed25519 checkpoints and zero per-token gas fees.",
+      "Pay-per-token AI inference gateway over L1 MPP one-way payment channels (One-Way Channel Protocol). Stream LLM tokens with off-chain ed25519 checkpoints and zero per-token gas fees.",
     url: origin,
     version: "0.1.0",
     documentationUrl: `${origin}/llms.txt`,
@@ -87,17 +87,17 @@ export function buildAgentCard(
       stateTransitionHistory: true,
     },
     authentication: {
-      schemes: ["MPP-Stellar-Channel", "MPP-Stellar-Charge"],
+      schemes: ["MPP-L1-Channel", "MPP-L1-Charge"],
       credentials: null,
     },
     payment: {
       protocol: "MPP",
-      network: `stellar:${config.network}`,
+      network: `chain:${config.network}`,
       rpcUrl: config.rpcUrl,
       channelFactoryContract: config.channelFactoryContract,
       defaultAssetContract: config.defaultAssetContract,
       recipient: config.gatewayRecipientPublicKey,
-      maxChannelDepositStroops: config.maxChannelDepositStroops.toString(),
+      maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
       modes: ["stream-checkpoint", "turn-based"],
       experimentalUnauditedContract: true,
     },
@@ -108,18 +108,18 @@ export function buildAgentCard(
         id: "pay-per-token-chat",
         name: "Pay-Per-Token LLM Inference",
         description:
-          "OpenAI-compatible /v1/chat/completions metered in 7-decimal Stellar SEP-41 stroops with mid-stream mpp_checkpoint signing and ed25519 mpp_receipt verification.",
-        tags: ["llm", "inference", "stellar", "mpp", "payment-channels", "sse"],
+          "OpenAI-compatible /v1/chat/completions metered in 7-decimal L1 SEP-41 units with mid-stream mpp_checkpoint signing and ed25519 mpp_receipt verification.",
+        tags: ["llm", "inference", "chain", "mpp", "payment-channels", "sse"],
         examples: [
-          "Stream a completion from openai/gpt-4o-mini paying exact stroops per token via Stellar MPP channel",
+          "Stream a completion from openai/gpt-4o-mini paying exact units per token via L1 MPP channel",
         ],
       },
       {
         id: "channel-lifecycle",
-        name: "Stellar Payment Channel Management",
+        name: "L1 Payment Channel Management",
         description:
-          "Register, inspect, commit, incrementally settle, and cooperatively close one-way-channel contracts on Stellar Protocol 30.",
-        tags: ["stellar", "soroban", "one-way-channel", "settlement"],
+          "Register, inspect, commit, incrementally settle, and cooperatively close one-way-channel contracts on L1 Channel Protocol.",
+        tags: ["chain", "contract", "one-way-channel", "settlement"],
       },
     ],
     modelsCount: models.length,

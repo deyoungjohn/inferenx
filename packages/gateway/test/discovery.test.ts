@@ -2,11 +2,11 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { createGatewayApp } from "../src/app.js";
 import { loadGatewayConfig } from "../src/config.js";
-import type { StellarChannelService } from "../src/stellar-channel.js";
+import type { ChainChannelService } from "../src/chain-channel.js";
 import { InMemoryChannelStore } from "../src/store.js";
 import { MockUpstreamProvider } from "../src/upstream.js";
 
-const dummyStellar: StellarChannelService = {
+const dummyL1: ChainChannelService = {
   async getOnChainState() {
     throw new Error("not used");
   },
@@ -14,10 +14,10 @@ const dummyStellar: StellarChannelService = {
     return { valid: true, closeEffectiveAtLedger: null };
   },
   async settleChannel() {
-    return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/tx/a" };
+    return { txHash: "a".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/a" };
   },
   async closeChannel() {
-    return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/tx/b" };
+    return { txHash: "b".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/b" };
   },
 };
 
@@ -26,7 +26,7 @@ describe("Agent Discovery (/llms.txt & /.well-known/agent.json)", () => {
     const gatewayKp = Keypair.random();
     const config = loadGatewayConfig({
       NODE_ENV: "development",
-      STELLAR_NETWORK: "testnet",
+      CHAIN_NETWORK: "testnet",
       GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
       UPSTREAM_PROVIDER: "mock",
     });
@@ -34,7 +34,7 @@ describe("Agent Discovery (/llms.txt & /.well-known/agent.json)", () => {
     const app = createGatewayApp({
       config,
       store: new InMemoryChannelStore(),
-      stellar: dummyStellar,
+      chain: dummyL1,
       upstream: new MockUpstreamProvider(),
     });
 
@@ -52,7 +52,7 @@ describe("Agent Discovery (/llms.txt & /.well-known/agent.json)", () => {
     const gatewayKp = Keypair.random();
     const config = loadGatewayConfig({
       NODE_ENV: "development",
-      STELLAR_NETWORK: "testnet",
+      CHAIN_NETWORK: "testnet",
       GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
       UPSTREAM_PROVIDER: "mock",
     });
@@ -60,7 +60,7 @@ describe("Agent Discovery (/llms.txt & /.well-known/agent.json)", () => {
     const app = createGatewayApp({
       config,
       store: new InMemoryChannelStore(),
-      stellar: dummyStellar,
+      chain: dummyL1,
       upstream: new MockUpstreamProvider(),
     });
 
@@ -73,7 +73,7 @@ describe("Agent Discovery (/llms.txt & /.well-known/agent.json)", () => {
     };
     expect(card.name).toBe("Inferenx");
     expect(card.payment.protocol).toBe("MPP");
-    expect(card.payment.network).toBe("stellar:testnet");
+    expect(card.payment.network).toBe("chain:testnet");
     expect(card.payment.channelFactoryContract).toBe(config.channelFactoryContract);
     expect(card.skills.length).toBeGreaterThanOrEqual(2);
   });

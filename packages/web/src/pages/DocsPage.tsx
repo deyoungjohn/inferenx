@@ -46,10 +46,10 @@ export function DocsPage() {
             Developer Documentation
           </p>
           <h1 className="mt-2 text-[34px] font-semibold tracking-[-0.03em] text-fg">
-            Pay-per-token AI over Stellar MPP Channels
+            Pay-per-token AI over L1 MPP Channels
           </h1>
           <p className="mt-3 text-[15px] leading-[1.65] text-fg-secondary">
-            Inferenx exposes an OpenAI-compatible inference gateway metered by Soroban one-way payment channels. Clients lock a small deposit once, sign cumulative off-chain vouchers mid-stream, and settle or unilaterally exit on-chain.
+            Inferenx exposes an OpenAI-compatible inference gateway metered by L1 Contract one-way payment channels. Clients lock a small deposit once, sign cumulative off-chain vouchers mid-stream, and settle or unilaterally exit on-chain.
           </p>
         </section>
 
@@ -59,18 +59,18 @@ export function DocsPage() {
             1. CLI Quickstart (Testnet)
           </h2>
           <p className="text-[14px] text-fg-secondary">
-            Run the full lifecycle—open a channel with Friendbot, stream metered chat completions,
+            Run the full lifecycle—open a channel with Testnet Faucet, stream metered chat completions,
             top up, settle, and test unilateral dispute exit:
           </p>
           <pre className="overflow-x-auto rounded-card border border-line-subtle bg-surface p-5 text-[12px] leading-relaxed text-fg">
 {`# Start the local gateway (loads OPENROUTER_API_KEY from .env)
 pnpm --filter @inferenx/gateway run dev
 
-# Open a channel on Stellar Testnet & register with gateway
-pnpm --filter @inferenx/cli run start -- open --deposit 10000000 --friendbot
+# Open a channel on Testnet & register with gateway
+pnpm --filter @inferenx/cli run start -- open --deposit 10000000 --faucet
 
 # Stream metered inference with live mid-stream mpp_checkpoint signing
-pnpm --filter @inferenx/cli run start -- chat --model "nvidia/nemotron-3.5-super-vl:free" "Explain Soroban"
+pnpm --filter @inferenx/cli run start -- chat --model "nvidia/nemotron-3.5-super-vl:free" "Explain L1 Contract"
 
 # Top up, settle incrementally, or execute trustless unilateral dispute exit
 pnpm --filter @inferenx/cli run start -- topup --amount 5000000
@@ -135,13 +135,13 @@ pnpm --filter @inferenx/cli run start -- dispute --wait`}
         {/* Verified Testnet Proofs */}
         <section id="proofs" className="space-y-4">
           <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-fg">
-            4. Verified Stellar Testnet Proofs
+            4. Verified Testnet Proofs
           </h2>
           <div className="rounded-card border border-line-subtle bg-surface p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-3 text-[13px]">
               <span className="text-fg-secondary">Channel Factory Contract</span>
               <a
-                href={`https://stellar.expert/explorer/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
+                href={`https://explorer.inferenx.dev/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-[12px] text-link hover:underline"

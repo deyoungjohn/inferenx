@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { StellarNetwork } from "@inferenx/shared";
+import type { L1Network } from "@inferenx/shared";
 
 export interface CliSessionState {
   gatewayUrl: string;
-  network: StellarNetwork;
+  network: L1Network;
   channelId: string;
   assetCode: string;
   funderSecret?: string;

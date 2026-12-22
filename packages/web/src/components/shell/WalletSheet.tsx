@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Sparkles,
   Unplug,
+  Wallet,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -18,11 +19,12 @@ import {
   shortenStellarAddress,
 } from "../../lib/gateway";
 import {
-  type WalletProviderId,
-  type WalletStatus,
+  type WalletOption,
   claimFriendbotTestnetXlm,
-  connectStellarWallet,
-  detectInstalledWallets,
+  connectStellarWalletById,
+  extractWalletErrorMessage,
+  getSupportedStellarWallets,
+  openStellarWalletsModal,
 } from "../../lib/wallets";
 
 interface WalletSheetProps {
@@ -32,6 +34,8 @@ interface WalletSheetProps {
   onSessionChange: (session: BrowserSession | null) => void;
 }
 
+const FEATURED_WALLET_IDS = ["varial", "xbull", "albedo", "lobstr", "hana", "rabet"];
+
 export function WalletSheet({ open, onClose, session, onSessionChange }: WalletSheetProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,9 +43,11 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
   const [channelInput, setChannelInput] = useState(session?.channelId ?? "");
   const [commitSecretInput, setCommitSecretInput] = useState(session?.commitmentSecret ?? "");
   const [network, setNetwork] = useState<"testnet" | "mainnet">("testnet");
-  const [wallets, setWallets] = useState<WalletStatus[]>([
-    { id: "varial", name: "Varial", installed: false, subtitle: "Checking extension…" },
-    { id: "xbull", name: "xBull", installed: false, subtitle: "Checking extension…" },
+  const [wallets, setWallets] = useState<WalletOption[]>([
+    { id: "varial", name: "Varial", isAvailable: false },
+    { id: "xbull", name: "xBull", isAvailable: true },
+    { id: "albedo", name: "Albedo", isAvailable: true },
+    { id: "lobstr", name: "LOBSTR", isAvailable: false },
   ]);
 
   useEffect(() => {
@@ -51,15 +57,28 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
     setChannelInput(session?.channelId ?? "");
     setCommitSecretInput(session?.commitmentSecret ?? "");
 
+    let active = true;
     fetchGatewayHealth(getGatewayUrl())
-      .then((h) => setNetwork(h.network))
-      .catch(() => setNetwork("testnet"));
-
-    detectInstalledWallets()
-      .then(setWallets)
+      .then((h) => {
+        if (!active) return;
+        setNetwork(h.network);
+        return getSupportedStellarWallets(h.network);
+      })
+      .catch(() => getSupportedStellarWallets("testnet"))
+      .then((list) => {
+        if (!active || !list || list.length === 0) return;
+        const featured = FEATURED_WALLET_IDS.map((id) => list.find((w) => w.id === id)).filter(
+          (w): w is WalletOption => Boolean(w),
+        );
+        setWallets(featured.length > 0 ? featured : list.slice(0, 6));
+      })
       .catch(() => {
-        // keep default entries clickable
+        // keep default wallet options
       });
+
+    return () => {
+      active = false;
+    };
   }, [open, session]);
 
   if (!open) return null;
@@ -84,31 +103,63 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
       });
       setNotice("Created & funded Testnet keypair with 10,000 XLM via Friendbot.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(extractWalletErrorMessage(err));
     } finally {
       setBusy(null);
     }
   }
 
-  async function handleWalletConnect(walletId: WalletProviderId, walletName: string) {
-    setBusy(walletId);
+  async function handleOpenWalletKitModal() {
+    setBusy("kit-modal");
     setError(null);
     setNotice(null);
     try {
-      const publicKey = await connectStellarWallet(walletId);
+      const result = await openStellarWalletsModal(network);
+      if (!result) {
+        // User closed/canceled the modal — do not display an error
+        return;
+      }
       const commitment = Keypair.random();
       onSessionChange({
         mode: "wallet",
-        walletName,
-        funderPublicKey: publicKey,
+        walletName: result.walletName,
+        funderPublicKey: result.address,
         commitmentPublicKey: commitment.publicKey(),
         commitmentSecret: commitment.secret(),
         channelId: session?.channelId,
         network,
       });
-      setNotice(`Connected ${walletName} (${shortenStellarAddress(publicKey, 5, 4)}).`);
+      setNotice(`Connected ${result.walletName} (${shortenStellarAddress(result.address, 5, 4)}).`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(extractWalletErrorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleWalletConnect(walletId: string, walletName: string) {
+    setBusy(walletId);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await connectStellarWalletById(walletId, walletName, network);
+      if (!result) {
+        // User canceled/declined the wallet prompt — reset quietly
+        return;
+      }
+      const commitment = Keypair.random();
+      onSessionChange({
+        mode: "wallet",
+        walletName: result.walletName,
+        funderPublicKey: result.address,
+        commitmentPublicKey: commitment.publicKey(),
+        commitmentSecret: commitment.secret(),
+        channelId: session?.channelId,
+        network,
+      });
+      setNotice(`Connected ${result.walletName} (${shortenStellarAddress(result.address, 5, 4)}).`);
+    } catch (err) {
+      setError(extractWalletErrorMessage(err));
     } finally {
       setBusy(null);
     }
@@ -116,7 +167,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
 
   async function handleClaimTestTokens() {
     if (!session?.funderPublicKey) {
-      setError("Connect Varial, xBull, or create an ephemeral keypair first to claim Testnet XLM.");
+      setError("Connect a Stellar wallet or create an ephemeral keypair first to claim Testnet XLM.");
       return;
     }
     setBusy("faucet");
@@ -128,7 +179,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
         `Testnet account ${shortenStellarAddress(session.funderPublicKey, 5, 4)} is funded with Testnet XLM via Friendbot.`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(extractWalletErrorMessage(err));
     } finally {
       setBusy(null);
     }
@@ -221,6 +272,71 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
           </div>
         )}
 
+        {/* Stellar Wallets Kit (Varial, xBull, Albedo, LOBSTR, Hana, Rabet, etc.) */}
+        <div className="mt-5">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
+              Stellar Wallets
+            </p>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void handleOpenWalletKitModal()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-2 px-3 py-1 text-[11px] font-medium text-fg transition-colors hover:bg-surface-3 disabled:opacity-50"
+            >
+              {busy === "kit-modal" ? (
+                <RefreshCw className="h-3 w-3 animate-spin" />
+              ) : (
+                <Wallet className="h-3 w-3" />
+              )}
+              All Wallets (Wallet Kit)
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            {wallets.map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void handleWalletConnect(w.id, w.name)}
+                className="flex items-center justify-between gap-2 rounded-[12px] border border-line-subtle bg-well px-3.5 py-2.5 text-left transition-colors hover:border-line hover:bg-surface-2 disabled:opacity-50"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {w.icon ? (
+                    <img
+                      src={w.icon}
+                      alt={w.name}
+                      className="h-6 w-6 shrink-0 rounded-full object-contain"
+                    />
+                  ) : (
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[11px] font-semibold text-fg">
+                      {w.name.slice(0, 1)}
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-[13px] font-semibold text-fg">{w.name}</p>
+                    <p className="truncate text-[11px] text-muted">
+                      {busy === w.id
+                        ? "Connecting…"
+                        : w.isAvailable
+                          ? "Ready"
+                          : "Browser / Web"}
+                    </p>
+                  </div>
+                </div>
+                {busy === w.id ? (
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-fg-secondary" />
+                ) : (
+                  <Plug
+                    className={`h-3.5 w-3.5 shrink-0 ${w.isAvailable ? "text-success" : "text-muted"}`}
+                  />
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* 1-Click Testnet Ephemeral Session */}
         {network === "testnet" && (
           <div className="mt-5 rounded-[14px] border border-line-subtle bg-well p-4">
@@ -251,41 +367,9 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
           </div>
         )}
 
-        {/* Browser Wallets (Varial via @stellar/varial-sdk & xBull via proper permissions/WalletConnect) */}
-        <div className="mt-5">
-          <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
-            Browser Wallets
-          </p>
-          <div className="grid grid-cols-2 gap-2.5">
-            {wallets.map((w) => (
-              <button
-                key={w.id}
-                type="button"
-                disabled={busy !== null}
-                onClick={() => void handleWalletConnect(w.id, w.name)}
-                className="flex items-center justify-between rounded-[12px] border border-line-subtle bg-well px-3.5 py-3 text-left transition-colors hover:border-line hover:bg-surface-2 disabled:opacity-50"
-              >
-                <div>
-                  <p className="text-[13px] font-semibold text-fg">{w.name}</p>
-                  <p className="text-[11px] text-muted">
-                    {busy === w.id ? "Connecting…" : w.subtitle}
-                  </p>
-                </div>
-                {busy === w.id ? (
-                  <RefreshCw className="h-4 w-4 animate-spin text-fg-secondary" />
-                ) : (
-                  <Plug
-                    className={`h-4 w-4 ${w.installed ? "text-success" : "text-muted"}`}
-                  />
-                )}
-              </button>
-            ))}
-          </div>
-        </div>
-
         {/* Claim Testnet Tokens (Faucets) */}
         {network === "testnet" && (
-          <div className="mt-5 rounded-[14px] border border-line-subtle bg-well p-4">
+          <div className="mt-4 rounded-[14px] border border-line-subtle bg-well p-4">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-[13px] font-semibold text-fg">Claim Testnet Tokens</p>

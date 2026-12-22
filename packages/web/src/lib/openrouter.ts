@@ -153,20 +153,49 @@ export async function fetchLiveOpenRouterModels(onlyFree: boolean): Promise<Open
           id: string;
           name?: string;
           context_length?: number;
-          pricing?: { prompt?: string; completion?: string };
+          architecture?: {
+            modality?: string;
+            output_modalities?: string[];
+          };
+          pricing?: {
+            prompt?: string;
+            completion?: string;
+            request?: string;
+            image?: string;
+            audio?: string;
+          };
         }>;
       };
       const rows = (json.data ?? [])
-        .filter((m) => m.id && !m.id.startsWith("~"))
+        .filter((m) => {
+          if (!m.id || m.id.startsWith("~")) return false;
+          // Keep only models that can output text (excludes audio-only / image-only / embedding models)
+          const outMods = m.architecture?.output_modalities;
+          if (Array.isArray(outMods) && outMods.length > 0 && !outMods.includes("text")) {
+            return false;
+          }
+          const modality = m.architecture?.modality ?? "";
+          if (modality.includes("->")) {
+            const outputPart = modality.split("->")[1] ?? "";
+            if (!outputPart.includes("text")) return false;
+          }
+          return true;
+        })
         .map((m) => {
           const promptUsdPerToken = Number(m.pricing?.prompt ?? "0");
           const completionUsdPerToken = Number(m.pricing?.completion ?? "0");
+          const requestUsd = Number(m.pricing?.request ?? "0");
+          const imageUsd = Number(m.pricing?.image ?? "0");
+          const audioUsd = Number(m.pricing?.audio ?? "0");
           const isFree =
             m.id.endsWith(":free") ||
             (Number.isFinite(promptUsdPerToken) &&
               Number.isFinite(completionUsdPerToken) &&
               promptUsdPerToken === 0 &&
-              completionUsdPerToken === 0);
+              completionUsdPerToken === 0 &&
+              (!Number.isFinite(requestUsd) || requestUsd === 0) &&
+              (!Number.isFinite(imageUsd) || imageUsd === 0) &&
+              (!Number.isFinite(audioUsd) || audioUsd === 0));
           const inPer1M = Number.isFinite(promptUsdPerToken)
             ? (promptUsdPerToken * 1_000_000).toFixed(promptUsdPerToken === 0 ? 0 : 2)
             : "0";

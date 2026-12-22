@@ -71,7 +71,7 @@ export interface MeteringOptions {
 
 export const DEFAULT_METERING_OPTIONS: MeteringOptions = {
   checkpointIntervalTokens: 64,
-  checkpointDeadlineMs: 3000,
+  checkpointDeadlineMs: 12000,
   graceTokens: 16,
 };
 

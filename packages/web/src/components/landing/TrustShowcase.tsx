@@ -181,7 +181,7 @@ export function TrustShowcase() {
                 <ShieldCheck className="size-4" aria-hidden="true" />
               </span>
             }
-            wallet="Ed25519 Commitment Key"
+            wallet="Channel Commitment Key"
             what="Sign off-chain per-token vouchers only"
             actionLabel="Bound"
           />
@@ -192,7 +192,7 @@ export function TrustShowcase() {
       id: "gate",
       icon: RefreshCw,
       title: "Mid-stream checkpoint guard",
-      body: "Every streaming response meters exact tokens in lockstep with signed ed25519 checkpoints. If a request exceeds your channel cap, the stream halts before overspending.",
+      body: "Every streaming response meters exact tokens in lockstep with signed payment checkpoints. If a request exceeds your channel cap, the stream halts before overspending.",
       visual: (
         <div className="w-full max-w-sm rounded-3xl border border-line bg-surface p-5 shadow-card">
           <GuardTimeline
@@ -200,7 +200,7 @@ export function TrustShowcase() {
             steps={[
               { id: "challenge", title: "HTTP 402 challenge verified", state: "done" },
               { id: "cap", title: "Voucher above channel cap blocked", state: "failed" },
-              { id: "receipt", title: "Signed ed25519 receipt issued", state: "done" },
+              { id: "receipt", title: "Signed payment receipt issued", state: "done" },
             ]}
           />
         </div>
@@ -209,8 +209,8 @@ export function TrustShowcase() {
     {
       id: "metering",
       icon: Coins,
-      title: "Exact stroop metering before settle",
-      body: "Prompt and completion tokens are priced with integer BigInt precision across 5 Stellar stablecoins and XLM—settling incrementally on-chain with zero gas per token.",
+      title: "Exact token metering before settlement",
+      body: "Prompt and completion tokens are priced with exact integer precision across 5 Stellar stablecoins—settling incrementally on-chain with zero gas per token.",
       visual: <MeteringBreakdownCard />,
     },
     {

@@ -151,7 +151,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
       try {
         commitmentPublicKey = Keypair.fromSecret(trimmedSecret).publicKey();
       } catch {
-        setError("Commitment secret key is invalid (must be a valid Stellar S... ed25519 secret).");
+        setError("Commitment secret key is invalid (must be a valid Stellar secret key).");
         return;
       }
     }
@@ -232,7 +232,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
                     1-Click Testnet Ephemeral Session
                   </p>
                   <p className="mt-0.5 text-[12px] text-fg-secondary">
-                    Generates a fresh browser ed25519 funder + commitment keypair and funds it via
+                    Generates a fresh browser funder and commitment keypair and funds it via
                     Stellar Friendbot.
                   </p>
                 </div>
@@ -314,7 +314,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
                 type="password"
                 value={commitSecretInput}
                 onChange={(e) => setCommitSecretInput(e.target.value)}
-                placeholder="S... (stays in localStorage; signs off-chain ed25519 checkpoints)"
+                placeholder="Secret key (stays in browser storage; signs off-chain checkpoints)"
                 className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
               />
             </div>

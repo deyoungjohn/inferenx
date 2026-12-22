@@ -83,7 +83,7 @@ export function SettingsPage() {
         <SectionCard
           className="lg:col-span-5"
           title="Browser Session Storage"
-          subtitle="Keys remain strictly in localStorage and are never sent to Inferenx."
+          subtitle="Keys remain strictly in your browser storage and are never sent to Inferenx."
         >
           {session ? (
             <div className="space-y-3 text-[12px]">

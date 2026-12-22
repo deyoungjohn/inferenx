@@ -349,7 +349,7 @@ export function LandingPage() {
                   <div>
                     <p className="text-caption text-[10.5px] text-muted">Deposited</p>
                     <p className="text-[14px] font-semibold tabular-nums text-fg">
-                      1.50 XLM
+                      $15.00
                     </p>
                   </div>
                   <div>
@@ -362,7 +362,7 @@ export function LandingPage() {
               </div>
               <div className="grid grid-cols-2 gap-3.5">
                 <div className="rounded-[14px] border border-line-subtle bg-well p-3.5">
-                  <p className="text-caption text-[10.5px] text-success">ed25519 ✓</p>
+                  <p className="text-caption text-[10.5px] text-success">Verified ✓</p>
                   <p className="mt-1 text-[13px] font-semibold text-fg">Signed Receipt</p>
                   <p className="text-caption text-[11px] text-muted">96 tokens · 17 str</p>
                 </div>
@@ -433,13 +433,13 @@ export function LandingPage() {
                       { t: "00:00.14", label: "Prompt metered", val: "32 tokens" },
                       { t: "00:00.28", label: "Checkpoint #1 signed", val: "11 stroops" },
                       { t: "00:00.46", label: "Checkpoint #2 signed", val: "17 stroops" },
-                      { t: "00:00.64", label: "Receipt verified", val: "ed25519 ✓" },
+                      { t: "00:00.64", label: "Receipt verified", val: "Verified ✓" },
                     ]
                   : [
-                      { t: "Open", label: "Factory::open()", val: "1.00 XLM" },
-                      { t: "Top-Up", label: "Channel::top_up()", val: "+0.50 XLM" },
-                      { t: "Settle", label: "Channel::settle()", val: "17 stroops" },
-                      { t: "Close", label: "Channel::close()", val: "Refunded ✓" },
+                      { t: "Open", label: "Channel opened", val: "$10.00" },
+                      { t: "Top-Up", label: "Channel topped up", val: "+$5.00" },
+                      { t: "Settle", label: "Incremental settlement", val: "$0.0017" },
+                      { t: "Close", label: "Cooperative close", val: "Refunded ✓" },
                     ]
                 ).map((row) => (
                   <div
@@ -484,7 +484,7 @@ export function LandingPage() {
                 Unilateral Dispute Flow
               </p>
               <div className="mt-4 space-y-2.5">
-                {["1. close_start()", "2. Wait 10 ledgers", "3. refund()"].map((step) => (
+                {["1. Start exit", "2. Wait 10 ledgers", "3. Claim refund"].map((step) => (
                   <div
                     key={step}
                     className="flex items-center justify-between rounded-control border border-line-subtle bg-surface px-3.5 py-2.5 text-[13px]"
@@ -496,7 +496,7 @@ export function LandingPage() {
               </div>
               <div className="mt-5 flex flex-col items-center gap-1.5 pt-2 text-center">
                 <ShieldCheck className="h-7 w-7 text-success" />
-                <p className="text-[14px] font-semibold text-fg">Unspent XLM recovered</p>
+                <p className="text-[14px] font-semibold text-fg">Unspent balance recovered</p>
               </div>
             </div>
           </div>
@@ -508,7 +508,7 @@ export function LandingPage() {
                 Built-in metering and observability
               </h3>
               <p className="mx-auto mt-3 max-w-sm text-[15px] leading-[1.6] text-fg-secondary">
-                Sub-millisecond off-chain voucher signing with exact BigInt stroop accounting and
+                Sub-millisecond off-chain voucher signing with exact integer token accounting and
                 real-time settlement telemetry.
               </p>
               <Link

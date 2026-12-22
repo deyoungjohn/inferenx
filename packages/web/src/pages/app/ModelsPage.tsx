@@ -60,7 +60,7 @@ export function ModelsPage() {
 
       <SectionCard
         title="Model Pricing Directory"
-        subtitle="Showing exact BigInt stroop rates returned by GET /v1/models."
+        subtitle="Showing live per-million-token pricing from the connected gateway."
       >
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative flex-1 sm:max-w-md">
@@ -80,14 +80,13 @@ export function ModelsPage() {
               onChange={(e) => setOnlyFree(e.target.checked)}
               className="h-3.5 w-3.5 accent-[var(--blue-9)]"
             />
-            Show <code >:free</code> relay models only
+            Show free relay models only
           </label>
         </div>
 
         {error && (
           <div className="mb-4 rounded-control border border-[var(--amber-7)] bg-[var(--amber-3)]/60 px-3.5 py-2.5 text-[12px] text-warning">
-            Could not load models from <code >{gatewayUrl}/v1/models</code>:{" "}
-            {error}
+            Gateway offline — connect a running gateway in Settings to load the live model catalog.
           </div>
         )}
 

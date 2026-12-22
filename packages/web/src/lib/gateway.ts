@@ -272,3 +272,16 @@ export async function signCommitmentBrowser(params: {
   const sig = params.commitmentKeypair.sign(rawBytes as unknown as Buffer);
   return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+export function formatUsdFromStroops(stroops: string | bigint | null | undefined): string {
+  if (stroops === null || stroops === undefined) return "$0.00";
+  try {
+    const raw = typeof stroops === "bigint" ? stroops : BigInt(stroops || "0");
+    if (raw <= 0n) return "$0.00";
+    const usd = Number(raw) / 10_000_000;
+    if (usd < 0.01) return `$${usd.toFixed(4)}`;
+    return `$${usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  } catch {
+    return "$0.00";
+  }
+}

@@ -8,7 +8,7 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { cn } from "../../lib/cn";
-import { type BrowserSession, shortenStellarAddress } from "../../lib/gateway";
+import { type BrowserSession, formatUsdFromStroops, shortenStellarAddress } from "../../lib/gateway";
 import { InferenxLogo } from "../brand/InferenxLogo";
 import { FOOTER_NAV, PRIMARY_NAV, type NavItem, isNavActive } from "./Nav";
 
@@ -70,19 +70,6 @@ function NavList({
   );
 }
 
-function formatUsdBalance(stroops: string | null | undefined): string {
-  if (!stroops) return "$0.00";
-  try {
-    const raw = BigInt(stroops);
-    if (raw <= 0n) return "$0.00";
-    const usd = Number(raw) / 10_000_000;
-    if (usd < 0.01) return `$${usd.toFixed(4)}`;
-    return `$${usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  } catch {
-    return "$0.00";
-  }
-}
-
 function PrepaidBalanceCard({
   session,
   prepaidBalanceStroops,
@@ -94,7 +81,7 @@ function PrepaidBalanceCard({
 }) {
   const hasFunds =
     Boolean(prepaidBalanceStroops && BigInt(prepaidBalanceStroops) > 0n);
-  const formatted = formatUsdBalance(prepaidBalanceStroops);
+  const formatted = formatUsdFromStroops(prepaidBalanceStroops);
 
   return (
     <button

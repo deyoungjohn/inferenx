@@ -9,7 +9,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
@@ -316,7 +316,12 @@ export function PlaygroundPage() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       pushLog("ERROR", msg);
-      setError("Could not reach the Inferenx gateway. Check your gateway URL in Settings.");
+      const isLocal = gatewayUrl.includes("localhost") || gatewayUrl.includes("127.0.0.1");
+      setError(
+        isLocal
+          ? `Local gateway is offline at ${gatewayUrl}. Run "pnpm run dev" (or "pnpm run dev:gateway" in another terminal) to start it, or configure a hosted gateway URL in Settings.`
+          : `Could not reach the Inferenx gateway at ${gatewayUrl}. Check your gateway URL in Settings.`,
+      );
     } finally {
       setStreaming(false);
     }
@@ -337,7 +342,9 @@ export function PlaygroundPage() {
             <Wallet className="h-3.5 w-3.5 text-fg-secondary" />
             {session?.channelId
               ? `Channel ${shortenStellarAddress(session.channelId, 5, 4)}`
-              : "Attach Channel"}
+              : session?.funderPublicKey
+                ? `${session.walletName ?? "Wallet"} · ${shortenStellarAddress(session.funderPublicKey, 4, 4)}`
+                : "Connect Wallet"}
           </button>
         }
       />
@@ -481,9 +488,17 @@ export function PlaygroundPage() {
 
             {/* Non-402 error banner */}
             {error && (
-              <div className="flex items-start gap-2.5 rounded-control border border-[var(--red-7)] bg-[var(--red-3)]/60 p-3.5 text-[12px] text-danger">
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{error}</span>
+              <div className="flex flex-wrap items-start justify-between gap-3 rounded-[14px] border border-[var(--red-7)] bg-[var(--red-3)]/60 p-3.5 text-[12px] text-danger">
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span className="leading-relaxed">{error}</span>
+                </div>
+                <Link
+                  to="/app/settings"
+                  className="shrink-0 rounded-full border border-[var(--red-7)] bg-surface px-3 py-1 text-[11px] font-medium text-fg transition-colors hover:bg-surface-2"
+                >
+                  Open Settings
+                </Link>
               </div>
             )}
 

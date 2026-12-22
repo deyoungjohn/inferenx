@@ -23,7 +23,8 @@ interface LiquidGlassSearchProps {
 
 /**
  * Translucent frosted liquid-glass search field with budding provider-layer droplets,
- * live ranked results, and full keyboard navigation (inspired by liquidglass.onemorethink.dev/docs/search).
+ * floating results popover (zero layout shift), live ranked results, and keyboard navigation
+ * (inspired by liquidglass.onemorethink.dev/docs/search).
  */
 export function LiquidGlassSearch({
   items,
@@ -69,7 +70,8 @@ export function LiquidGlassSearch({
   }, [items, query, activeLayer]);
 
   const showResults = focused && (query.trim().length > 0 || activeLayer !== null);
-  const showDroplets = focused && query.trim().length === 0 && activeLayer === null && visibleDroplets.length > 0;
+  const showDroplets =
+    focused && query.trim().length === 0 && activeLayer === null && visibleDroplets.length > 0;
 
   useEffect(() => {
     setHighlightIdx(0);
@@ -129,130 +131,128 @@ export function LiquidGlassSearch({
   }
 
   return (
-    <div ref={rootRef} className={cn("relative", className)}>
-      {/* Single continuous liquid-glass body */}
+    <div ref={rootRef} className={cn("relative z-30", className)}>
+      {/* Fixed-height liquid-glass input pill */}
       <div
         className={cn(
-          "overflow-hidden rounded-[20px] border border-white/[0.11] bg-[#16171a]/80 backdrop-blur-xl transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-          "shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_12px_36px_rgba(0,0,0,0.5)]",
-          focused && "border-white/[0.18] bg-[#1a1c20]/90",
+          "flex min-h-[48px] items-center gap-2 rounded-[20px] border border-white/[0.11] bg-[#16171a]/85 px-3.5 backdrop-blur-xl transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          "shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_10px_28px_rgba(0,0,0,0.4)]",
+          focused && "border-white/[0.20] bg-[#1a1c20]/95",
         )}
       >
-        {/* Top input bar (48px rest height) */}
-        <div className="flex min-h-[48px] items-center gap-2 px-3.5">
-          <Search className="h-4 w-4 shrink-0 text-muted" />
+        <Search className="h-4 w-4 shrink-0 text-muted" />
 
-          {activeLayer && (
-            <button
-              type="button"
-              onClick={() => setActiveLayer(null)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/[0.14] bg-white/[0.08] px-2.5 py-0.5 text-[11px] font-medium text-fg transition-colors hover:bg-white/[0.14]"
-            >
-              {activeLayer}
-              <X className="h-3 w-3 text-muted" />
-            </button>
-          )}
+        {activeLayer && (
+          <button
+            type="button"
+            onClick={() => setActiveLayer(null)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/[0.14] bg-white/[0.08] px-2.5 py-0.5 text-[11px] font-medium text-fg transition-colors hover:bg-white/[0.14]"
+          >
+            {activeLayer}
+            <X className="h-3 w-3 text-muted" />
+          </button>
+        )}
 
-          <input
-            ref={inputRef}
-            type="text"
-            role="combobox"
-            aria-expanded={showResults}
-            aria-label={placeholder}
-            value={query}
-            onFocus={() => setFocused(true)}
-            onChange={(e) => updateQuery(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={activeLayer ? `Filter ${activeLayer} models…` : placeholder}
-            className="min-w-0 flex-1 bg-transparent py-2.5 text-[13px] text-fg placeholder:text-muted focus:outline-none"
-          />
+        <input
+          ref={inputRef}
+          type="text"
+          role="combobox"
+          aria-expanded={showResults}
+          aria-label={placeholder}
+          value={query}
+          onFocus={() => setFocused(true)}
+          onChange={(e) => updateQuery(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={activeLayer ? `Filter ${activeLayer} models…` : placeholder}
+          className="min-w-0 flex-1 bg-transparent py-2.5 text-[13px] text-fg placeholder:text-muted focus:outline-none"
+        />
 
-          {/* Budding provider droplets when focused & empty */}
-          {showDroplets && (
-            <div className="hidden items-center gap-1.5 sm:flex">
-              {visibleDroplets.map((layer) => (
-                <button
-                  key={layer}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setActiveLayer(layer)}
-                  className="rounded-full border border-white/[0.10] bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-fg-secondary transition-all duration-200 hover:border-white/[0.18] hover:bg-white/[0.12] hover:text-fg"
-                >
-                  {layer}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {(query || activeLayer) && (
-            <button
-              type="button"
-              aria-label="Clear search"
-              onClick={() => {
-                updateQuery("");
-                setActiveLayer(null);
-                inputRef.current?.focus();
-              }}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-white/[0.08] hover:text-fg"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
-        {/* Expanding glass results drawer */}
-        <div
-          className={cn(
-            "grid transition-[grid-template-rows,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
-            showResults ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
-          )}
-        >
-          <div className="overflow-hidden">
-            <div className="border-t border-white/[0.08]" />
-            <ul role="listbox" className="max-h-64 overflow-y-auto p-1.5">
-              {results.length === 0 ? (
-                <li className="px-3 py-4 text-center text-[12px] text-muted">{emptyText}</li>
-              ) : (
-                results.map((item, idx) => {
-                  const active = idx === highlightIdx;
-                  return (
-                    <li key={item.value} role="option" aria-selected={active}>
-                      <button
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onMouseEnter={() => setHighlightIdx(idx)}
-                        onClick={() => handleSelect(item)}
-                        className={cn(
-                          "flex w-full items-center justify-between gap-3 rounded-[12px] px-3 py-2 text-left transition-colors",
-                          active ? "bg-white/[0.09] text-fg" : "text-fg-secondary hover:bg-white/[0.05]",
-                        )}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-[13px] font-medium text-fg">
-                              {item.label}
-                            </span>
-                            {item.badge && (
-                              <span className="shrink-0 rounded-full border border-[var(--green-7)]/70 bg-[var(--green-3)]/80 px-1.5 py-0.5 text-[10px] font-medium text-success">
-                                {item.badge}
-                              </span>
-                            )}
-                          </div>
-                          {item.description && (
-                            <p className="text-caption truncate text-[11px] text-muted">
-                              {item.description}
-                            </p>
-                          )}
-                        </div>
-                        {active && <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-muted" />}
-                      </button>
-                    </li>
-                  );
-                })
-              )}
-            </ul>
+        {/* Budding provider droplets when focused & empty */}
+        {showDroplets && (
+          <div className="hidden items-center gap-1.5 sm:flex">
+            {visibleDroplets.map((layer) => (
+              <button
+                key={layer}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setActiveLayer(layer)}
+                className="rounded-full border border-white/[0.10] bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-fg-secondary transition-all duration-200 hover:border-white/[0.18] hover:bg-white/[0.12] hover:text-fg"
+              >
+                {layer}
+              </button>
+            ))}
           </div>
-        </div>
+        )}
+
+        {(query || activeLayer) && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => {
+              updateQuery("");
+              setActiveLayer(null);
+              inputRef.current?.focus();
+            }}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-white/[0.08] hover:text-fg"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+
+      {/* Floating glass suggestions popover (position: absolute — zero layout shift) */}
+      <div
+        className={cn(
+          "absolute top-full right-0 left-0 z-50 mt-2 origin-top overflow-hidden rounded-[20px] border border-white/[0.14] bg-[#141518]/95 backdrop-blur-2xl",
+          "shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_24px_60px_rgba(0,0,0,0.75)]",
+          "transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          showResults
+            ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
+            : "pointer-events-none -translate-y-1.5 scale-[0.98] opacity-0",
+        )}
+      >
+        <ul role="listbox" className="max-h-64 overflow-y-auto p-1.5">
+          {results.length === 0 ? (
+            <li className="px-3 py-4 text-center text-[12px] text-muted">{emptyText}</li>
+          ) : (
+            results.map((item, idx) => {
+              const active = idx === highlightIdx;
+              return (
+                <li key={item.value} role="option" aria-selected={active}>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setHighlightIdx(idx)}
+                    onClick={() => handleSelect(item)}
+                    className={cn(
+                      "flex w-full items-center justify-between gap-3 rounded-[12px] px-3 py-2 text-left transition-colors",
+                      active ? "bg-white/[0.10] text-fg" : "text-fg-secondary hover:bg-white/[0.05]",
+                    )}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-[13px] font-medium text-fg">
+                          {item.label}
+                        </span>
+                        {item.badge && (
+                          <span className="shrink-0 rounded-full border border-[var(--green-7)]/70 bg-[var(--green-3)]/80 px-1.5 py-0.5 text-[10px] font-medium text-success">
+                            {item.badge}
+                          </span>
+                        )}
+                      </div>
+                      {item.description && (
+                        <p className="text-caption truncate text-[11px] text-muted">
+                          {item.description}
+                        </p>
+                      )}
+                    </div>
+                    {active && <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-muted" />}
+                  </button>
+                </li>
+              );
+            })
+          )}
+        </ul>
       </div>
     </div>
   );

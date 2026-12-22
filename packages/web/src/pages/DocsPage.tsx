@@ -5,7 +5,7 @@ import { VERIFIED_TESTNET_FACTORY, VERIFIED_TESTNET_TXS } from "../lib/gateway";
 
 export function DocsPage() {
   return (
-    <div className="min-h-dvh bg-bg text-fg">
+    <div className="min-h-dvh overflow-x-clip bg-bg text-fg">
       <header className="sticky top-0 z-40 border-b border-line-subtle bg-bg/90 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-[1120px] items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-6">
@@ -49,10 +49,7 @@ export function DocsPage() {
             Pay-per-token AI over Stellar MPP Channels
           </h1>
           <p className="mt-3 text-[15px] leading-[1.65] text-fg-secondary">
-            Inferenx exposes an OpenAI-compatible <code >/v1/chat/completions</code>{" "}
-            gateway metered by Soroban <code >one-way-channel</code> payment
-            channels. Clients lock a small deposit once, sign cumulative off-chain ed25519
-            vouchers mid-stream, and settle or unilaterally exit on-chain.
+            Inferenx exposes an OpenAI-compatible inference gateway metered by Soroban one-way payment channels. Clients lock a small deposit once, sign cumulative off-chain vouchers mid-stream, and settle or unilaterally exit on-chain.
           </p>
         </section>
 
@@ -129,7 +126,7 @@ pnpm --filter @inferenx/cli run start -- dispute --wait`}
             <code >inferenx_chat</code>, and{" "}
             <code >inferenx_close_channel</code>.
           </p>
-          <div className="flex items-center gap-2 rounded-control border border-line-subtle bg-surface px-4 py-3 text-[12px] text-fg-secondary">
+          <div className="flex items-center gap-2 overflow-x-auto rounded-control border border-line-subtle bg-surface px-4 py-3 text-[12px] text-fg-secondary">
             <Terminal className="h-4 w-4 text-link" />
             <span>INFERENX_GATEWAY_URL=http://localhost:8787 pnpm --filter @inferenx/mcp-server run start</span>
           </div>

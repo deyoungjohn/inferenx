@@ -107,7 +107,7 @@ export function AppShellLayout() {
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />
                 <span>
                   <strong className="font-medium text-fg">Unaudited Soroban Channel:</strong>{" "}
-                  <code className="text-[11px]">one-way-channel</code> is unaudited.
+                  Payment channel contracts are unaudited.
                   Deposits are capped per channel; use small balances.
                 </span>
               </div>

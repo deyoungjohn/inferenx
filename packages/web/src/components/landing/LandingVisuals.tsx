@@ -472,7 +472,7 @@ export function StackedSettlementCard() {
       <div className="z-10 w-full rounded-[20px] border border-white/[0.08] bg-[#050506] p-5 text-left shadow-[0_22px_48px_rgba(0,0,0,0.72)]">
         <div className="flex items-center gap-2.5 text-[15px] font-semibold text-white">
           <Layers className="h-4 w-4 text-white" />
-          <span>Incremental settle()</span>
+          <span>Incremental settlement</span>
         </div>
 
         <div className="text-caption mt-4 grid grid-cols-3 text-[11.5px] text-[#777b84]">
@@ -656,7 +656,7 @@ export function ConsoleWorkflowMockup() {
 
           <div className="mt-7 grid grid-cols-1 items-center gap-4 sm:grid-cols-4">
             {[
-              { title: "Factory::open", sub: "1.0 XLM locked", time: "4.1s" },
+              { title: "Open channel", sub: "$10.00 locked", time: "4.1s" },
               { title: "Mode A Stream", sub: "96 tokens · 17 str", time: "0.8ms/sig" },
               { title: "Channel::settle", sub: "Incremental claim", time: "4.3s" },
               { title: "Close / Refund", sub: "Non-custodial exit", time: "10 ledgers" },

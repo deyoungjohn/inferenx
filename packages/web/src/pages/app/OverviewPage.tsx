@@ -9,7 +9,7 @@ import {
   type GatewayStatsResponse,
   VERIFIED_TESTNET_TXS,
   fetchGatewayStats,
-  formatStroops,
+  formatUsdFromStroops,
   shortenStellarAddress,
 } from "../../lib/gateway";
 
@@ -38,7 +38,17 @@ export function OverviewPage() {
 
   const totalTokens =
     (stats?.totalPromptTokens ?? 0) + (stats?.totalCompletionTokens ?? 0);
-  const settledXlm = stats?.totalSettledStroopsByAsset?.XLM ?? "0";
+  const totalSettledStroops = Object.values(stats?.totalSettledStroopsByAsset ?? {}).reduce(
+    (sum, v) => sum + BigInt(v || "0"),
+    0n,
+  );
+  const ACTION_LABELS: Record<string, string> = {
+    open: "Open",
+    top_up: "Top Up",
+    settle: "Settle",
+    close: "Close",
+    dispute: "Dispute",
+  };
   const recentTxs =
     stats && stats.recentTxs.length > 0 ? stats.recentTxs : VERIFIED_TESTNET_TXS;
   const showingVerifiedFallback = !stats || stats.recentTxs.length === 0;
@@ -105,9 +115,9 @@ export function OverviewPage() {
         />
         <KpiCard
           label="Settled Volume"
-          value={stats ? `${formatStroops(settledXlm)} XLM` : "—"}
+          value={stats ? formatUsdFromStroops(totalSettledStroops) : "$0.00"}
           tone="accent"
-          hint={`${settledXlm} stroops on-chain`}
+          hint={`${totalSettledStroops.toString()} stroops on-chain`}
         />
       </div>
 
@@ -145,8 +155,8 @@ export function OverviewPage() {
                 {recentTxs.map((tx) => (
                   <tr key={`${tx.txHash}-${tx.type}`} className="hover:bg-surface-2/40">
                     <td className="py-2.5 pr-3">
-                      <span className="inline-flex rounded-control border border-line-subtle bg-surface-2 px-2 py-0.5 text-[11px] uppercase text-fg">
-                        {tx.type}
+                      <span className="inline-flex rounded-control border border-line-subtle bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg">
+                        {ACTION_LABELS[tx.type] ?? tx.type}
                       </span>
                     </td>
                     <td className="py-2.5 pr-3 text-fg-secondary">

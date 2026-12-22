@@ -181,7 +181,7 @@ export function PlaygroundPage() {
                 if (commitRes.ok) {
                   pushLog(
                     "COMMIT",
-                    `Signed & accepted ${cp.requiredCumulativeStroops} stroops (ed25519)`,
+                    `Signed & accepted ${cp.requiredCumulativeStroops} stroops`,
                   );
                 } else {
                   pushLog("ERROR", `Commit rejected (${commitRes.status})`);
@@ -241,7 +241,7 @@ export function PlaygroundPage() {
       <PageHeader
         eyebrow="Mode A · SSE Checkpoint Metering"
         title="Playground"
-        subtitle="Stream tokens from any gateway model and watch mid-stream ed25519 channel commitments sign live."
+        subtitle="Stream tokens from any gateway model and watch mid-stream channel commitments sign live."
         actions={
           <button
             type="button"
@@ -261,7 +261,7 @@ export function PlaygroundPage() {
         <SectionCard
           className="lg:col-span-7"
           title="Inference Request"
-          subtitle="Calls POST /v1/chat/completions with X-MPP-Channel header."
+          subtitle="Send a metered prompt through your active payment channel."
         >
           <div className="space-y-4">
             <div>
@@ -296,7 +296,7 @@ export function PlaygroundPage() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-[11px] text-muted">
                 {session?.channelId && session.commitmentSecret
-                  ? "Auto-signing mpp_checkpoint commitments in browser."
+                  ? "Auto-signing mid-stream commitments in browser."
                   : "No channel attached—sending will demonstrate HTTP 402 discovery."}
               </p>
               <button
@@ -344,7 +344,7 @@ export function PlaygroundPage() {
         <div className="space-y-5 lg:col-span-5">
           <SectionCard
             title="Protocol Wire Inspector"
-            subtitle="Live HTTP 402, SSE mpp_checkpoint, ed25519 commit, and mpp_receipt events."
+            subtitle="Live payment challenges, mid-stream checkpoints, signatures, and receipts."
           >
             <div className="max-h-[300px] space-y-2 overflow-y-auto rounded-control border border-line-subtle bg-well p-3 text-[11px]">
               {wireLog.length === 0 ? (
@@ -375,7 +375,7 @@ export function PlaygroundPage() {
 
           <SectionCard
             title="Signed Receipt"
-            subtitle="Gateway ed25519 receipt attached at stream end."
+            subtitle="Signed cryptographic receipt attached when the stream completes."
           >
             {receipt ? (
               <div className="space-y-2 text-[11px]">

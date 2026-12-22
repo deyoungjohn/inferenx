@@ -7,7 +7,7 @@ import { SectionCard } from "../../components/shell/SectionCard";
 import {
   type ChannelStatusResponse,
   fetchChannelStatus,
-  formatStroops,
+  formatUsdFromStroops,
   postChannelAction,
 } from "../../lib/gateway";
 
@@ -55,7 +55,7 @@ export function ChannelsPage() {
       const res = await postChannelAction(status.channelId, action, gatewayUrl);
       const txHash = typeof res.txHash === "string" ? res.txHash : "";
       setMessage(
-        `${action === "settle" ? "Incremental settle()" : "Cooperative close()"} confirmed${txHash ? ` · tx ${txHash.slice(0, 14)}…` : ""}.`,
+        `${action === "settle" ? "Incremental settlement" : "Cooperative close"} confirmed${txHash ? ` · tx ${txHash.slice(0, 14)}…` : ""}.`,
       );
       await inspect(status.channelId);
     } catch (err) {
@@ -141,7 +141,7 @@ export function ChannelsPage() {
             />
             <KpiCard
               label="Deposited"
-              value={`${formatStroops(status.depositedStroops)} XLM`}
+              value={formatUsdFromStroops(status.depositedStroops)}
               hint={`${status.depositedStroops} stroops`}
             />
             <KpiCard
@@ -152,7 +152,7 @@ export function ChannelsPage() {
             />
             <KpiCard
               label="Remaining Balance"
-              value={`${formatStroops(status.balanceStroops)} XLM`}
+              value={formatUsdFromStroops(status.balanceStroops)}
               hint={`${status.tokensMetered.toLocaleString()} tokens metered`}
             />
           </div>
@@ -193,7 +193,7 @@ export function ChannelsPage() {
                 onClick={() => void handleAction("settle")}
                 className="rounded-control border border-line bg-surface-2 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3 disabled:opacity-50"
               >
-                {actionBusy === "settle" ? "Settling…" : "Incremental settle()"}
+                {actionBusy === "settle" ? "Settling…" : "Incremental Settle"}
               </button>
               <button
                 type="button"
@@ -201,7 +201,7 @@ export function ChannelsPage() {
                 onClick={() => void handleAction("close")}
                 className="rounded-control border border-[var(--red-7)] bg-[var(--red-3)]/70 px-4 py-2 text-[12px] font-medium text-danger transition-colors hover:bg-[var(--red-3)] disabled:opacity-50"
               >
-                {actionBusy === "close" ? "Closing…" : "Cooperative close()"}
+                {actionBusy === "close" ? "Closing…" : "Cooperative Close"}
               </button>
             </div>
 

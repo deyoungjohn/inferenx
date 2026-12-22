@@ -1,11 +1,13 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import {
   Check,
+  ChevronDown,
   Coins,
   ExternalLink,
   KeyRound,
   Plug,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Unplug,
   Wallet,
@@ -16,6 +18,7 @@ import {
   type BrowserSession,
   fetchGatewayHealth,
   getGatewayUrl,
+  openChannelInBrowser,
   shortenAddress,
 } from "../../lib/gateway";
 import {
@@ -24,7 +27,9 @@ import {
   connectChainWalletById,
   extractWalletErrorMessage,
   getSupportedChainWallets,
+  isWalletUserCancellation,
   openChainWalletsModal,
+  signWithChainWallet,
 } from "../../lib/wallets";
 
 interface WalletSheetProps {
@@ -36,6 +41,12 @@ interface WalletSheetProps {
 
 const FEATURED_WALLET_IDS = ["extension", "webwallet", "signer", "mobile", "browser-signer", "desktop"];
 
+const DEPOSIT_PRESETS = [
+  { label: "1 unit", units: 10_000_000n },
+  { label: "5 units", units: 50_000_000n },
+  { label: "10 units", units: 100_000_000n },
+];
+
 export function WalletSheet({ open, onClose, session, onSessionChange }: WalletSheetProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -43,11 +54,13 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
   const [channelInput, setChannelInput] = useState(session?.channelId ?? "");
   const [commitSecretInput, setCommitSecretInput] = useState(session?.commitmentSecret ?? "");
   const [network, setNetwork] = useState<"testnet" | "mainnet">("testnet");
+  const [depositUnits, setDepositUnits] = useState<bigint>(10_000_000n);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [wallets, setWallets] = useState<WalletOption[]>([
-    { id: "extension", name: "Extension Wallet", isAvailable: false },
-    { id: "webwallet", name: "Web Wallet", isAvailable: true },
-    { id: "signer", name: "Signer Wallet", isAvailable: true },
-    { id: "mobile", name: "Mobile Wallet", isAvailable: false },
+    { id: "extension", name: "Extension Wallet", isAvailable: false, availability: "not-installed" },
+    { id: "webwallet", name: "Web Wallet", isAvailable: true, availability: "web-popup" },
+    { id: "signer", name: "Signer Wallet", isAvailable: true, availability: "web-popup" },
+    { id: "mobile", name: "Mobile Wallet", isAvailable: false, availability: "not-installed" },
   ]);
 
   useEffect(() => {
@@ -101,7 +114,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
         channelId: session?.channelId,
         network: "testnet",
       });
-      setNotice("Created & funded Testnet keypair with 10,000 NATIVE via Testnet Faucet.");
+      setNotice("Created & funded Testnet keypair via Testnet Faucet. Open your payment channel below.");
     } catch (err) {
       setError(extractWalletErrorMessage(err));
     } finally {
@@ -116,7 +129,6 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
     try {
       const result = await openChainWalletsModal(network);
       if (!result) {
-        // User closed/canceled the modal — do not display an error
         return;
       }
       const commitment = Keypair.random();
@@ -144,7 +156,6 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
     try {
       const result = await connectChainWalletById(walletId, walletName, network);
       if (!result) {
-        // User canceled/declined the wallet prompt — reset quietly
         return;
       }
       const commitment = Keypair.random();
@@ -159,6 +170,45 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
       });
       setNotice(`Connected ${result.walletName} (${shortenAddress(result.address, 5, 4)}).`);
     } catch (err) {
+      setError(extractWalletErrorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleOpenChannel() {
+    if (!session?.funderPublicKey) {
+      setError("Connect a wallet or create an ephemeral Testnet keypair first.");
+      return;
+    }
+    setBusy("open-channel");
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await openChannelInBrowser({
+        gatewayUrl: getGatewayUrl(),
+        funderPublicKey: session.funderPublicKey,
+        funderSecret: session.mode === "ephemeral" ? session.funderSecret : undefined,
+        commitmentSecret: session.commitmentSecret,
+        initialDepositUnits: depositUnits,
+        signTransaction: session.mode === "ephemeral" ? undefined : signWithChainWallet,
+      });
+      onSessionChange({
+        ...session,
+        channelId: result.channelId,
+        commitmentPublicKey: result.commitmentPublicKey,
+        commitmentSecret: result.commitmentSecret,
+        network: result.network,
+      });
+      setChannelInput(result.channelId);
+      setCommitSecretInput(result.commitmentSecret);
+      setNotice(
+        `Payment channel ${shortenAddress(result.channelId, 6, 5)} opened and registered with the gateway.`,
+      );
+    } catch (err) {
+      if (isWalletUserCancellation(err)) {
+        return;
+      }
       setError(extractWalletErrorMessage(err));
     } finally {
       setBusy(null);
@@ -216,6 +266,19 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
     onClose();
   }
 
+  function renderWalletStatus(w: WalletOption) {
+    if (busy === w.id) {
+      return { label: "Connecting…", textClass: "text-fg-secondary", iconClass: "text-fg-secondary" };
+    }
+    if (w.availability === "installed") {
+      return { label: "Installed", textClass: "text-success", iconClass: "text-success" };
+    }
+    if (w.availability === "web-popup") {
+      return { label: "Web popup", textClass: "text-fg-secondary", iconClass: "text-muted" };
+    }
+    return { label: "Not installed", textClass: "text-muted", iconClass: "text-muted" };
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
@@ -232,7 +295,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
               L1 Channel Session · {network.toUpperCase()}
             </p>
             <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.02em] text-fg">
-              Connect Wallet or Attach Channel
+              Connect Wallet or Open Channel
             </h2>
           </div>
           <button
@@ -272,7 +335,63 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
           </div>
         )}
 
-        {/* Web3 Wallet Kit (Extension Wallet, Web Wallet, Signer Wallet, Mobile Wallet, Browser Signer, Desktop Wallet, etc.) */}
+        {/* Prominent 1-Click Open Payment Channel card */}
+        {session?.funderPublicKey && !session.channelId && (
+          <div className="mt-4 rounded-[14px] border border-line bg-surface-2 p-4 shadow-card">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-well text-fg">
+                  <ShieldCheck className="h-4 w-4" />
+                </span>
+                <div>
+                  <p className="text-[14px] font-semibold text-fg">Open Payment Channel</p>
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-fg-secondary">
+                    Deploy and register a one-way payment channel for{" "}
+                    {shortenAddress(session.funderPublicKey, 5, 4)} in one step. No CLI required.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-3.5">
+              <div className="flex items-center gap-1.5">
+                {DEPOSIT_PRESETS.map((preset) => {
+                  const selected = depositUnits === preset.units;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => setDepositUnits(preset.units)}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        selected
+                          ? "border-white/30 bg-white/10 text-fg"
+                          : "border-line bg-well text-muted hover:text-fg"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void handleOpenChannel()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                {busy === "open-channel" ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {busy === "open-channel" ? "Opening…" : "Open Channel"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Web3 Wallet Kit */}
         <div className="mt-5">
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
@@ -294,46 +413,41 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
-            {wallets.map((w) => (
-              <button
-                key={w.id}
-                type="button"
-                disabled={busy !== null}
-                onClick={() => void handleWalletConnect(w.id, w.name)}
-                className="flex items-center justify-between gap-2 rounded-[12px] border border-line-subtle bg-well px-3.5 py-2.5 text-left transition-colors hover:border-line hover:bg-surface-2 disabled:opacity-50"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  {w.icon ? (
-                    <img
-                      src={w.icon}
-                      alt={w.name}
-                      className="h-6 w-6 shrink-0 rounded-full object-contain"
-                    />
-                  ) : (
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[11px] font-semibold text-fg">
-                      {w.name.slice(0, 1)}
-                    </span>
-                  )}
-                  <div className="min-w-0">
-                    <p className="truncate text-[13px] font-semibold text-fg">{w.name}</p>
-                    <p className="truncate text-[11px] text-muted">
-                      {busy === w.id
-                        ? "Connecting…"
-                        : w.isAvailable
-                          ? "Ready"
-                          : "Browser / Web"}
-                    </p>
+            {wallets.map((w) => {
+              const status = renderWalletStatus(w);
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void handleWalletConnect(w.id, w.name)}
+                  className="flex items-center justify-between gap-2 rounded-[12px] border border-line-subtle bg-well px-3.5 py-2.5 text-left transition-colors hover:border-line hover:bg-surface-2 disabled:opacity-50"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {w.icon ? (
+                      <img
+                        src={w.icon}
+                        alt={w.name}
+                        className="h-6 w-6 shrink-0 rounded-full object-contain"
+                      />
+                    ) : (
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[11px] font-semibold text-fg">
+                        {w.name.slice(0, 1)}
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <p className="truncate text-[13px] font-semibold text-fg">{w.name}</p>
+                      <p className={`truncate text-[11px] ${status.textClass}`}>{status.label}</p>
+                    </div>
                   </div>
-                </div>
-                {busy === w.id ? (
-                  <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-fg-secondary" />
-                ) : (
-                  <Plug
-                    className={`h-3.5 w-3.5 shrink-0 ${w.isAvailable ? "text-success" : "text-muted"}`}
-                  />
-                )}
-              </button>
-            ))}
+                  {busy === w.id ? (
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-fg-secondary" />
+                  ) : (
+                    <Plug className={`h-3.5 w-3.5 shrink-0 ${status.iconClass}`} />
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -415,53 +529,71 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
           </div>
         )}
 
-        {/* Attach existing CLI/SDK channel */}
-        <div className="mt-5 border-t border-line-subtle pt-5">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
-              Attach Existing Channel (CLI / SDK)
-            </p>
-            <a
-              href="/docs#quickstart"
-              className="inline-flex items-center gap-1 text-[11px] text-link hover:underline"
-            >
-              Open via CLI <ExternalLink className="h-3 w-3" />
-            </a>
-          </div>
-          <div className="space-y-3">
-            <div>
-              <label className="mb-1 block text-[12px] text-fg-secondary">
-                Channel Contract ID
-              </label>
-              <input
-                type="text"
-                value={channelInput}
-                onChange={(e) => setChannelInput(e.target.value)}
-                placeholder="CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL"
-                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
-              />
+        {/* Collapsible Advanced: Attach existing CLI/SDK channel */}
+        <div className="mt-5 border-t border-line-subtle pt-4">
+          <button
+            type="button"
+            onClick={() => setAdvancedOpen((prev) => !prev)}
+            aria-expanded={advancedOpen}
+            className="flex w-full items-center justify-between gap-2 rounded-control px-1 py-1 text-left transition-colors hover:text-fg"
+          >
+            <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
+              Advanced · Attach Existing Channel (CLI / SDK)
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 text-muted transition-transform duration-200 ${
+                advancedOpen ? "rotate-180 text-fg" : ""
+              }`}
+            />
+          </button>
+
+          {advancedOpen && (
+            <div className="mt-3 space-y-3 rounded-[14px] border border-line-subtle bg-well p-4">
+              <div className="flex items-center justify-between">
+                <p className="text-[12px] text-fg-secondary">
+                  Paste a channel contract opened via CLI or SDK.
+                </p>
+                <a
+                  href="/docs#quickstart"
+                  className="inline-flex shrink-0 items-center gap-1 text-[11px] text-link hover:underline"
+                >
+                  Open via CLI <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] text-fg-secondary">
+                  Channel Contract ID
+                </label>
+                <input
+                  type="text"
+                  value={channelInput}
+                  onChange={(e) => setChannelInput(e.target.value)}
+                  placeholder="CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL"
+                  className="w-full rounded-control border border-line bg-surface px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] text-fg-secondary">
+                  Commitment Secret Key (optional for read-only inspection)
+                </label>
+                <input
+                  type="password"
+                  value={commitSecretInput}
+                  onChange={(e) => setCommitSecretInput(e.target.value)}
+                  placeholder="Secret key (stays in browser storage; signs off-chain checkpoints)"
+                  className="w-full rounded-control border border-line bg-surface px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleAttachChannel}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-control border border-line bg-surface-2 px-4 py-2.5 text-[13px] font-medium text-fg transition-colors hover:bg-surface-3"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                Attach Channel Session
+              </button>
             </div>
-            <div>
-              <label className="mb-1 block text-[12px] text-fg-secondary">
-                Commitment Secret Key (optional for read-only inspection)
-              </label>
-              <input
-                type="password"
-                value={commitSecretInput}
-                onChange={(e) => setCommitSecretInput(e.target.value)}
-                placeholder="Secret key (stays in browser storage; signs off-chain checkpoints)"
-                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={handleAttachChannel}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-control border border-line bg-surface-2 px-4 py-2.5 text-[13px] font-medium text-fg transition-colors hover:bg-surface-3"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              Attach Channel Session
-            </button>
-          </div>
+          )}
         </div>
 
         {notice && (

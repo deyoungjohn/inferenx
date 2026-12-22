@@ -1,7 +1,7 @@
 import {
   Account,
   Contract,
-  type Keypair,
+  Keypair,
   Networks,
   TransactionBuilder,
   nativeToScVal,
@@ -84,6 +84,28 @@ export interface BrowserSession {
   network: "testnet" | "mainnet";
 }
 
+export interface OpenChannelInBrowserParams {
+  gatewayUrl?: string;
+  funderPublicKey: string;
+  funderSecret?: string;
+  commitmentSecret?: string;
+  initialDepositUnits?: bigint;
+  refundWaitingPeriodLedgers?: number;
+  signTransaction?: (params: {
+    xdr: string;
+    network: "testnet" | "mainnet";
+    publicKey?: string;
+  }) => Promise<string>;
+}
+
+export interface OpenChannelInBrowserResult {
+  channelId: string;
+  txHash: string;
+  commitmentPublicKey: string;
+  commitmentSecret: string;
+  network: "testnet" | "mainnet";
+}
+
 const GATEWAY_URL_KEY = "inferenx.gatewayUrl";
 const SESSION_KEY = "inferenx.browserSession";
 
@@ -152,6 +174,14 @@ export function getGatewayUrl(): string {
 
 export function setGatewayUrl(url: string): void {
   localStorage.setItem(GATEWAY_URL_KEY, url.trim().replace(/\/+$/, ""));
+}
+
+export function getChainRpcUrl(network: "testnet" | "mainnet"): string {
+  const envUrl = (import.meta.env.VITE_CHAIN_RPC_URL as string | undefined)?.trim();
+  if (envUrl) return envUrl.replace(/\/+$/, "");
+  throw new Error(
+    `Missing VITE_CHAIN_RPC_URL for ${network}. Set VITE_CHAIN_RPC_URL in packages/web/.env to open payment channels or sign commitments in the browser.`,
+  );
 }
 
 export function loadBrowserSession(): BrowserSession | null {
@@ -226,6 +256,132 @@ export async function postChannelAction(
   return json;
 }
 
+/**
+ * Opens a new one-way payment channel directly from the browser matching
+ * `packages/sdk-client/src/channel-rpc.ts`, then registers it with the gateway.
+ */
+export async function openChannelInBrowser(
+  params: OpenChannelInBrowserParams,
+): Promise<OpenChannelInBrowserResult> {
+  const gatewayUrl = (params.gatewayUrl ?? getGatewayUrl()).replace(/\/+$/, "");
+  const health = await fetchGatewayHealth(gatewayUrl);
+
+  if (!health.channelFactoryContract) {
+    throw new Error("Gateway /health did not return a channel factory contract ID.");
+  }
+  if (!health.gatewayRecipientPublicKey) {
+    throw new Error("Gateway /health did not return a recipient public key.");
+  }
+  if (!health.defaultAssetContract) {
+    throw new Error("Gateway /health did not return a default asset contract ID.");
+  }
+
+  const rpcUrl = getChainRpcUrl(health.network);
+  const networkPassphrase =
+    health.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
+
+  const commitmentKeypair = params.commitmentSecret
+    ? Keypair.fromSecret(params.commitmentSecret)
+    : Keypair.random();
+
+  const salt = new Uint8Array(32);
+  crypto.getRandomValues(salt);
+
+  const initialDepositUnits = params.initialDepositUnits ?? 10_000_000n;
+  const refundWaitingPeriodLedgers = params.refundWaitingPeriodLedgers ?? 10;
+
+  const server = new rpc.Server(rpcUrl);
+  const account = await server.getAccount(params.funderPublicKey);
+  const factory = new Contract(health.channelFactoryContract);
+
+  const rawTx = new TransactionBuilder(account, {
+    fee: "100",
+    networkPassphrase,
+  })
+    .addOperation(
+      factory.call(
+        "open",
+        nativeToScVal(salt, { type: "bytes" }),
+        nativeToScVal(health.defaultAssetContract, { type: "address" }),
+        nativeToScVal(params.funderPublicKey, { type: "address" }),
+        nativeToScVal(commitmentKeypair.rawPublicKey(), { type: "bytes" }),
+        nativeToScVal(health.gatewayRecipientPublicKey, { type: "address" }),
+        nativeToScVal(initialDepositUnits, { type: "i128" }),
+        nativeToScVal(refundWaitingPeriodLedgers, { type: "u32" }),
+      ),
+    )
+    .setTimeout(60)
+    .build();
+
+  const prepared = await server.prepareTransaction(rawTx);
+
+  let signedTx: ReturnType<typeof TransactionBuilder.fromXDR>;
+  if (params.funderSecret) {
+    prepared.sign(Keypair.fromSecret(params.funderSecret));
+    signedTx = prepared;
+  } else if (params.signTransaction) {
+    const signedXdr = await params.signTransaction({
+      xdr: prepared.toXDR(),
+      network: health.network,
+      publicKey: params.funderPublicKey,
+    });
+    signedTx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
+  } else {
+    throw new Error("No signing method available for this wallet session.");
+  }
+
+  const sendRes = await server.sendTransaction(signedTx);
+  if (sendRes.status === "ERROR") {
+    throw new Error("Could not submit the channel open transaction to the network.");
+  }
+
+  let channelId = "";
+  for (let i = 0; i < 30; i += 1) {
+    const status = await server.getTransaction(sendRes.hash);
+    if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+      if (!status.returnValue) {
+        throw new Error("Channel transaction confirmed without returning a contract ID.");
+      }
+      channelId = String(scValToNative(status.returnValue));
+      break;
+    }
+    if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
+      throw new Error(`Channel open transaction failed on-chain (${sendRes.hash}).`);
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+
+  if (!channelId) {
+    throw new Error(`Timed out waiting for channel open confirmation (${sendRes.hash}).`);
+  }
+  if (!channelId.startsWith("C") || channelId.length !== 56) {
+    throw new Error(`Unexpected channel contract ID returned: ${channelId}`);
+  }
+
+  const regRes = await fetch(`${gatewayUrl}/v1/channels/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      channelId,
+      commitmentKey: commitmentKeypair.publicKey(),
+    }),
+  });
+  if (!regRes.ok) {
+    const errText = await regRes.text().catch(() => "");
+    throw new Error(
+      `Channel ${shortenAddress(channelId, 6, 4)} opened on-chain, but gateway registration failed (${regRes.status}): ${errText}`,
+    );
+  }
+
+  return {
+    channelId,
+    txHash: sendRes.hash,
+    commitmentPublicKey: commitmentKeypair.publicKey(),
+    commitmentSecret: commitmentKeypair.secret(),
+    network: health.network,
+  };
+}
+
 const SIMULATION_DUMMY_ACCOUNT =
   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
@@ -235,10 +391,7 @@ export async function signCommitmentBrowser(params: {
   network: "testnet" | "mainnet";
   commitmentKeypair: Keypair;
 }): Promise<string> {
-  const rpcUrl =
-    params.network === "mainnet"
-      ? ""
-      : "";
+  const rpcUrl = getChainRpcUrl(params.network);
   const networkPassphrase =
     params.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
 

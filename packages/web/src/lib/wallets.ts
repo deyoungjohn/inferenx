@@ -6,10 +6,13 @@ import {
 } from "@creit.tech/stellar-wallets-kit";
 import { defaultModules } from "@creit.tech/stellar-wallets-kit/modules/utils";
 
+export type WalletAvailabilityKind = "installed" | "web-popup" | "not-installed";
+
 export interface WalletOption {
   id: string;
   name: string;
   isAvailable: boolean;
+  availability: WalletAvailabilityKind;
   icon?: string;
   url?: string;
 }
@@ -22,9 +25,33 @@ export interface WalletConnectResult {
 
 let kitInitialized = false;
 let currentKitNetwork: "testnet" | "mainnet" = "testnet";
+const webPopupWalletIds = new Set<string>();
 
 function toKitNetwork(network: "testnet" | "mainnet"): Networks {
   return network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
+}
+
+/**
+ * Detect whether a wallet kit module is a web-popup / bridge wallet whose
+ * `isAvailable()` always resolves true in a normal browser without probing
+ * for an installed browser extension.
+ */
+function isWebPopupModule(mod: { isAvailable?: () => Promise<boolean> }): boolean {
+  if (typeof mod.isAvailable !== "function") return false;
+  const src = mod.isAvailable.toString().replace(/\s+/g, " ").trim();
+  // Matches `async isAvailable() { return true; }` and `Promise.resolve(true)`
+  if (/return\s+(?:Promise\.resolve\(\s*)?true\s*\)?\s*;?\s*\}$/.test(src)) {
+    return true;
+  }
+  // Matches `=> true` / `=> Promise.resolve(true)`
+  if (/=>\s*(?:Promise\.resolve\(\s*)?true\s*\)?$/.test(src)) {
+    return true;
+  }
+  // Matches popup-only capability check: `typeof globalThis.window?.open === "function"`
+  if (/window\??\.open\s*===?\s*["']function["']/.test(src)) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -34,9 +61,16 @@ function toKitNetwork(network: "testnet" | "mainnet"): Networks {
 export function ensureWalletKit(network: "testnet" | "mainnet" = "testnet"): void {
   const target = toKitNetwork(network);
   if (!kitInitialized) {
+    const modules = defaultModules();
+    webPopupWalletIds.clear();
+    for (const mod of modules) {
+      if (mod?.productId && isWebPopupModule(mod)) {
+        webPopupWalletIds.add(mod.productId);
+      }
+    }
     WalletKit.init({
       network: target,
-      modules: defaultModules(),
+      modules,
       theme: {
         ...SwkAppDarkTheme,
         background: "#16171a",
@@ -129,7 +163,10 @@ export function isWalletUserCancellation(err: unknown): boolean {
 }
 
 /**
- * Return supported wallets from Web3 Wallet Kit (with Extension Wallet normalized if any legacy label appears).
+ * Return supported wallets from Web3 Wallet Kit with accurate availability classification:
+ * - "installed": browser extension/provider was actually detected
+ * - "web-popup": opens a web popup/bridge (always callable without an extension)
+ * - "not-installed": extension was not detected in this browser
  */
 export async function getSupportedChainWallets(
   network: "testnet" | "mainnet" = "testnet",
@@ -137,19 +174,35 @@ export async function getSupportedChainWallets(
   ensureWalletKit(network);
   try {
     const list: ISupportedWallet[] = await WalletKit.refreshSupportedWallets();
-    return list.map((w) => ({
-      id: w.id,
-      name: w.name === "Wallet" ? "Extension Wallet" : w.name,
-      isAvailable: Boolean(w.isAvailable),
-      icon: w.icon,
-      url: w.url,
-    }));
+    const mapped: WalletOption[] = list.map((w) => {
+      const isPopup = webPopupWalletIds.has(w.id);
+      const availability: WalletAvailabilityKind = isPopup
+        ? "web-popup"
+        : w.isAvailable
+          ? "installed"
+          : "not-installed";
+      return {
+        id: w.id,
+        name: w.name === "Wallet" ? "Extension Wallet" : w.name,
+        isAvailable: Boolean(w.isAvailable),
+        availability,
+        icon: w.icon,
+        url: w.url,
+      };
+    });
+
+    const rank: Record<WalletAvailabilityKind, number> = {
+      installed: 0,
+      "web-popup": 1,
+      "not-installed": 2,
+    };
+    return mapped.sort((a, b) => rank[a.availability] - rank[b.availability]);
   } catch {
     return [
-      { id: "extension", name: "Extension Wallet", isAvailable: false },
-      { id: "webwallet", name: "Web Wallet", isAvailable: true },
-      { id: "signer", name: "Signer Wallet", isAvailable: true },
-      { id: "mobile", name: "Mobile Wallet", isAvailable: false },
+      { id: "extension", name: "Extension Wallet", isAvailable: false, availability: "not-installed" },
+      { id: "webwallet", name: "Web Wallet", isAvailable: true, availability: "web-popup" },
+      { id: "signer", name: "Signer Wallet", isAvailable: true, availability: "web-popup" },
+      { id: "mobile", name: "Mobile Wallet", isAvailable: false, availability: "not-installed" },
     ];
   }
 }
@@ -186,7 +239,7 @@ export async function openChainWalletsModal(
 }
 
 /**
- * Connect directly to a specific Web3 Wallet Kit module by ID (e.g. "extension", "webwallet", "signer").
+ * Connect directly to a specific Web3 Wallet Kit module by ID.
  * Returns null if the user cancels/declines the wallet popup.
  */
 export async function connectChainWalletById(
@@ -226,6 +279,9 @@ export async function signWithChainWallet(params: {
     }
     return res.signedTxXdr;
   } catch (err) {
+    if (isWalletUserCancellation(err)) {
+      throw err;
+    }
     throw new Error(extractWalletErrorMessage(err));
   }
 }
@@ -234,8 +290,12 @@ export async function signWithChainWallet(params: {
  * Claim 10,000 Testnet NATIVE from Testnet Faucet for any Testnet public key.
  */
 export async function claimTestnetFaucet(publicKey: string): Promise<void> {
+  const faucetUrl = (import.meta.env.VITE_FAUCET_URL as string | undefined)?.trim();
+  if (!faucetUrl) {
+    throw new Error("Missing VITE_FAUCET_URL in packages/web/.env.");
+  }
   const res = await fetch(
-    `${((import.meta.env.VITE_FAUCET_URL as string | undefined) ?? "").replace(/\/+$/, "")}/?addr=${encodeURIComponent(publicKey)}`,
+    `${faucetUrl.replace(/\/+$/, "")}/?addr=${encodeURIComponent(publicKey)}`,
   );
   if (!res.ok) {
     const body = await res.text().catch(() => "");

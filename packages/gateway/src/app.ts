@@ -554,6 +554,21 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
+    const isFreeModel =
+      model.id.endsWith(":free") ||
+      (model.inputPriceStroopsPer1M === 0n && model.outputPriceStroopsPer1M === 0n);
+    if (config.network === "testnet" && Boolean(config.openRouterApiKey) && !isFreeModel) {
+      return c.json(
+        {
+          error: "TESTNET_FREE_MODELS_ONLY",
+          model: model.id,
+          message:
+            "Only free OpenRouter models are accepted on Stellar Testnet. Switch to Stellar Mainnet to access paid models.",
+        },
+        403,
+      );
+    }
+
     const modeHeader = c.req.header("x-mpp-mode")?.toLowerCase();
     const mode: "stream-checkpoint" | "turn-based" =
       modeHeader === "stream-checkpoint" ? "stream-checkpoint" : "turn-based";

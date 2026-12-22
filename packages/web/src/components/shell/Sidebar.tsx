@@ -129,7 +129,7 @@ function WalletTrigger({
 
   const sublabel = connected
     ? `Stellar ${network.toUpperCase()}`
-    : "Freighter / xBull / Friendbot";
+    : "Varial / xBull / Friendbot";
 
   return (
     <button

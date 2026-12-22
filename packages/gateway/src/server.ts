@@ -9,16 +9,16 @@ if (existsSync(repoEnvPath) && typeof process.loadEnvFile === "function") {
 import { serve } from "@hono/node-server";
 import { createGatewayApp } from "./app.js";
 import { loadGatewayConfig } from "./config.js";
-import { SorobanChannelService } from "./stellar-channel.js";
+import { RpcChainChannelService } from "./chain-channel.js";
 import { InMemoryChannelStore, RedisChannelStore } from "./store.js";
 
 const config = loadGatewayConfig();
 const store = config.redisUrl
   ? new RedisChannelStore(config.redisUrl)
   : new InMemoryChannelStore();
-const stellar = new SorobanChannelService(config);
+const chain = new RpcChainChannelService(config);
 
-const app = createGatewayApp({ config, store, stellar });
+const app = createGatewayApp({ config, store, chain });
 
 serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(

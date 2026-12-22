@@ -7,7 +7,7 @@ import { SectionCard } from "../../components/shell/SectionCard";
 import {
   type ChannelStatusResponse,
   fetchChannelStatus,
-  formatUsdFromStroops,
+  formatUsdFromUnits,
   postChannelAction,
 } from "../../lib/gateway";
 
@@ -68,18 +68,18 @@ export function ChannelsPage() {
   const network = status?.network ?? health?.network ?? "testnet";
   const explorerPrefix =
     network === "mainnet"
-      ? "https://stellar.expert/explorer/public"
-      : "https://stellar.expert/explorer/testnet";
+      ? "https://explorer.inferenx.dev/explorer/public"
+      : "https://explorer.inferenx.dev/explorer/testnet";
 
-  const deposited = BigInt(status?.depositedStroops ?? "0");
-  const committed = BigInt(status?.latestCommittedStroops ?? "0");
+  const deposited = BigInt(status?.depositedUnits ?? "0");
+  const committed = BigInt(status?.latestCommittedUnits ?? "0");
   const pctUsed =
     deposited > 0n ? Math.min(100, Number((committed * 10000n) / deposited) / 100) : 0;
 
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Soroban One-Way Channels"
+        eyebrow="L1 Contract One-Way Channels"
         title="Channels"
         subtitle="Inspect on-chain channel reserves, cumulative commitments, incremental settlement, and unilateral exit safety."
       />
@@ -87,7 +87,7 @@ export function ChannelsPage() {
       {/* Search bar */}
       <SectionCard
         title="Inspect Channel Contract"
-        subtitle="Query live channel state from the gateway and Soroban RPC."
+        subtitle="Query live channel state from the gateway and L1 Contract RPC."
       >
         <form
           onSubmit={(e) => {
@@ -102,7 +102,7 @@ export function ChannelsPage() {
               type="text"
               value={channelId}
               onChange={(e) => setChannelId(e.target.value)}
-              placeholder="Enter 56-character Soroban channel ID (C...)"
+              placeholder="Enter 56-character L1 Contract channel ID (C...)"
               className="w-full rounded-control border border-line bg-well py-2 pr-3 pl-9 text-[12px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
             />
           </div>
@@ -141,18 +141,18 @@ export function ChannelsPage() {
             />
             <KpiCard
               label="Deposited"
-              value={formatUsdFromStroops(status.depositedStroops)}
-              hint={`${status.depositedStroops} stroops`}
+              value={formatUsdFromUnits(status.depositedUnits)}
+              hint={`${status.depositedUnits} units`}
             />
             <KpiCard
               label="Latest Committed"
-              value={`${status.latestCommittedStroops} stroops`}
+              value={`${status.latestCommittedUnits} units`}
               tone="accent"
-              hint={`Withdrawn: ${status.withdrawnStroops} stroops`}
+              hint={`Withdrawn: ${status.withdrawnUnits} units`}
             />
             <KpiCard
               label="Remaining Balance"
-              value={formatUsdFromStroops(status.balanceStroops)}
+              value={formatUsdFromUnits(status.balanceUnits)}
               hint={`${status.tokensMetered.toLocaleString()} tokens metered`}
             />
           </div>
@@ -167,7 +167,7 @@ export function ChannelsPage() {
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-[12px] text-link hover:underline"
               >
-                Stellar Explorer
+                L1 Explorer
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
             }
@@ -208,7 +208,7 @@ export function ChannelsPage() {
             <div className="mt-5 rounded-control border border-line-subtle bg-well p-3.5 text-[12px] text-fg-secondary">
               <p className="font-semibold text-fg">Unilateral Dispute Exit (Non-Custodial)</p>
               <p className="mt-1">
-                If a gateway becomes unresponsive, execute unilateral exit directly against Soroban
+                If a gateway becomes unresponsive, execute unilateral exit directly against L1 Contract
                 using your funder key:
               </p>
               <code className="mt-2 block text-[11px] text-link">

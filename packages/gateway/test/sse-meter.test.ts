@@ -3,26 +3,26 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { createGatewayApp } from "../src/app.js";
 import { loadGatewayConfig } from "../src/config.js";
-import type { StellarChannelService } from "../src/stellar-channel.js";
+import type { ChainChannelService } from "../src/chain-channel.js";
 import { InMemoryChannelStore } from "../src/store.js";
 import { MockUpstreamProvider } from "../src/upstream.js";
 
 const CHANNEL_ID = "CCNMODLKBIX64RY27JPL6KPGHAWATIHAVOCCREBOK5GY7I45WJXEKZKH";
 const ASSET_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 
-function makeMockStellar(
+function makeMockL1(
   gatewayPublicKey: string,
   funderPublicKey: string,
-): StellarChannelService {
+): ChainChannelService {
   return {
     async getOnChainState() {
       return {
         from: funderPublicKey,
         to: gatewayPublicKey,
         token: ASSET_ID,
-        depositedStroops: 10_000_000n,
-        withdrawnStroops: 0n,
-        balanceStroops: 10_000_000n,
+        depositedUnits: 10_000_000n,
+        withdrawnUnits: 0n,
+        balanceUnits: 10_000_000n,
         refundWaitingPeriodLedgers: 10,
         closeEffectiveAtLedger: null,
       };
@@ -31,10 +31,10 @@ function makeMockStellar(
       return { valid: true, closeEffectiveAtLedger: null };
     },
     async settleChannel() {
-      return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/tx/a" };
+      return { txHash: "a".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/a" };
     },
     async closeChannel() {
-      return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/tx/b" };
+      return { txHash: "b".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/b" };
     },
   };
 }
@@ -113,14 +113,14 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
 
     const config = loadGatewayConfig({
       NODE_ENV: "development",
-      STELLAR_NETWORK: "testnet",
+      CHAIN_NETWORK: "testnet",
       GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
       GATEWAY_SIGNER_SECRET_KEY: gatewayKp.secret(),
       UPSTREAM_PROVIDER: "mock",
     });
 
     const store = new InMemoryChannelStore();
-    const stellar = makeMockStellar(gatewayKp.publicKey(), funderKp.publicKey());
+    const chain = makeMockL1(gatewayKp.publicKey(), funderKp.publicKey());
     const upstream = new MockUpstreamProvider({
       chunkDelayMs: 1,
       promptTokens: 20,
@@ -129,7 +129,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
     const app = createGatewayApp({
       config,
       store,
-      stellar,
+      chain,
       upstream,
       receiptSigner: gatewayKp,
       metering: {
@@ -146,12 +146,12 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       body: JSON.stringify({
         channelId: CHANNEL_ID,
         commitmentKey: commitmentKp.publicKey(),
-        assetCode: "XLM",
+        assetCode: "NATIVE",
       }),
     });
     expect(reg.status).toBe(201);
 
-    // First attempt without commitment returns 402 with exact requiredCumulativeStroops
+    // First attempt without commitment returns 402 with exact requiredCumulativeUnits
     const firstAttempt = await app.request("/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -161,20 +161,20 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       },
       body: JSON.stringify({
         model: "anthropic/claude-sonnet-4",
-        messages: [{ role: "user", content: "Explain Stellar MPP channels" }],
+        messages: [{ role: "user", content: "Explain L1 MPP channels" }],
         stream: true,
       }),
     });
     expect(firstAttempt.status).toBe(402);
     expect(firstAttempt.headers.get("www-authenticate")).toContain("Payment");
-    const challenge = (await firstAttempt.json()) as { requiredCumulativeStroops: string };
+    const challenge = (await firstAttempt.json()) as { requiredCumulativeUnits: string };
 
     // Commit exact initial window amount
     const initCommit = await app.request(`/v1/channels/${CHANNEL_ID}/commit`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        cumulativeAmountStroops: challenge.requiredCumulativeStroops,
+        cumulativeAmountUnits: challenge.requiredCumulativeUnits,
         signatureHex: "ab".repeat(64),
       }),
     });
@@ -190,7 +190,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       },
       body: JSON.stringify({
         model: "anthropic/claude-sonnet-4",
-        messages: [{ role: "user", content: "Explain Stellar MPP channels" }],
+        messages: [{ role: "user", content: "Explain L1 MPP channels" }],
         stream: true,
       }),
     });
@@ -201,7 +201,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          cumulativeAmountStroops: cp.requiredCumulativeStroops,
+          cumulativeAmountUnits: cp.requiredCumulativeUnits,
           signatureHex: "cd".repeat(64),
         }),
       });
@@ -223,7 +223,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
 
     const config = loadGatewayConfig({
       NODE_ENV: "development",
-      STELLAR_NETWORK: "testnet",
+      CHAIN_NETWORK: "testnet",
       GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
       GATEWAY_SIGNER_SECRET_KEY: gatewayKp.secret(),
       UPSTREAM_PROVIDER: "mock",
@@ -233,7 +233,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
     const app = createGatewayApp({
       config,
       store,
-      stellar: makeMockStellar(gatewayKp.publicKey(), funderKp.publicKey()),
+      chain: makeMockL1(gatewayKp.publicKey(), funderKp.publicKey()),
       upstream: new MockUpstreamProvider({ chunkDelayMs: 1, promptTokens: 20 }),
       receiptSigner: gatewayKp,
       metering: {
@@ -249,7 +249,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       body: JSON.stringify({
         channelId: CHANNEL_ID,
         commitmentKey: commitmentKp.publicKey(),
-        assetCode: "XLM",
+        assetCode: "NATIVE",
       }),
     });
 
@@ -267,15 +267,15 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
         stream: true,
       }),
     });
-    const { requiredCumulativeStroops } = (await c402.json()) as {
-      requiredCumulativeStroops: string;
+    const { requiredCumulativeUnits } = (await c402.json()) as {
+      requiredCumulativeUnits: string;
     };
 
     await app.request(`/v1/channels/${CHANNEL_ID}/commit`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        cumulativeAmountStroops: requiredCumulativeStroops,
+        cumulativeAmountUnits: requiredCumulativeUnits,
         signatureHex: "11".repeat(64),
       }),
     });
@@ -310,7 +310,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
 
     const config = loadGatewayConfig({
       NODE_ENV: "development",
-      STELLAR_NETWORK: "testnet",
+      CHAIN_NETWORK: "testnet",
       GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
       GATEWAY_SIGNER_SECRET_KEY: gatewayKp.secret(),
       UPSTREAM_PROVIDER: "mock",
@@ -320,7 +320,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
     const app = createGatewayApp({
       config,
       store,
-      stellar: makeMockStellar(gatewayKp.publicKey(), funderKp.publicKey()),
+      chain: makeMockL1(gatewayKp.publicKey(), funderKp.publicKey()),
       upstream: new MockUpstreamProvider({ chunkDelayMs: 0, promptTokens: 10 }),
       receiptSigner: gatewayKp,
     });
@@ -331,16 +331,16 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       body: JSON.stringify({
         channelId: CHANNEL_ID,
         commitmentKey: commitmentKp.publicKey(),
-        assetCode: "XLM",
+        assetCode: "NATIVE",
       }),
     });
 
-    // Commit a generous 100,000 stroops buffer once
+    // Commit a generous 100,000 units buffer once
     await app.request(`/v1/channels/${CHANNEL_ID}/commit`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        cumulativeAmountStroops: "100000",
+        cumulativeAmountUnits: "100000",
         signatureHex: "22".repeat(64),
       }),
     });
@@ -383,7 +383,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
 
     const ch = await store.getChannel(CHANNEL_ID);
     const expectedBilled =
-      BigInt(t1Json.inferenx_receipt.costStroops) + BigInt(t2Json.inferenx_receipt.costStroops);
-    expect(ch?.billedStroops).toBe(expectedBilled.toString());
+      BigInt(t1Json.inferenx_receipt.costUnits) + BigInt(t2Json.inferenx_receipt.costUnits);
+    expect(ch?.billedUnits).toBe(expectedBilled.toString());
   });
 });

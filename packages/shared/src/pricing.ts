@@ -1,10 +1,10 @@
 /**
- * Integer-exact Stellar SEP-41 pricing math (7 decimal places: 1 USDC = 10_000_000n stroops).
+ * Integer-exact L1 SEP-41 pricing math (7 decimal places: 1 USDC = 10_000_000n units).
  * Zero floating-point arithmetic is used in any billing or commitment calculation.
  */
 
-export const STROOPS_DECIMALS = 7;
-export const STROOPS_PER_UNIT = 10_000_000n;
+export const UNITS_DECIMALS = 7;
+export const UNITS_PER_UNIT = 10_000_000n;
 export const TOKENS_PER_MILLION = 1_000_000n;
 
 function assertNonNegativeInteger(value: number, label: string): void {
@@ -32,26 +32,26 @@ export function ceilDivBigInt(numerator: bigint, denominator: bigint): bigint {
 }
 
 /**
- * Computes exact total inference cost in 7-decimal SEP-41 base units (stroops)
+ * Computes exact total inference cost in 7-decimal SEP-41 base units (units)
  * using ceiling division independently on prompt and completion tokens.
  */
-export function calculateTokenCostStroops(
+export function calculateTokenCostUnits(
   promptTokens: number,
   completionTokens: number,
-  inputPriceStroopsPer1M: bigint,
-  outputPriceStroopsPer1M: bigint,
+  inputPriceUnitsPer1M: bigint,
+  outputPriceUnitsPer1M: bigint,
 ): bigint {
   assertNonNegativeInteger(promptTokens, "promptTokens");
   assertNonNegativeInteger(completionTokens, "completionTokens");
-  assertNonNegativeBigInt(inputPriceStroopsPer1M, "inputPriceStroopsPer1M");
-  assertNonNegativeBigInt(outputPriceStroopsPer1M, "outputPriceStroopsPer1M");
+  assertNonNegativeBigInt(inputPriceUnitsPer1M, "inputPriceUnitsPer1M");
+  assertNonNegativeBigInt(outputPriceUnitsPer1M, "outputPriceUnitsPer1M");
 
   const inputCost = ceilDivBigInt(
-    BigInt(promptTokens) * inputPriceStroopsPer1M,
+    BigInt(promptTokens) * inputPriceUnitsPer1M,
     TOKENS_PER_MILLION,
   );
   const outputCost = ceilDivBigInt(
-    BigInt(completionTokens) * outputPriceStroopsPer1M,
+    BigInt(completionTokens) * outputPriceUnitsPer1M,
     TOKENS_PER_MILLION,
   );
 
@@ -60,41 +60,41 @@ export function calculateTokenCostStroops(
 
 /**
  * Estimates the minimum commitment increment needed to authorize a streaming window
- * of `windowTokens` output tokens at `outputPriceStroopsPer1M`.
+ * of `windowTokens` output tokens at `outputPriceUnitsPer1M`.
  */
-export function estimateWindowCostStroops(
+export function estimateWindowCostUnits(
   windowTokens: number,
-  outputPriceStroopsPer1M: bigint,
+  outputPriceUnitsPer1M: bigint,
 ): bigint {
   assertNonNegativeInteger(windowTokens, "windowTokens");
-  assertNonNegativeBigInt(outputPriceStroopsPer1M, "outputPriceStroopsPer1M");
-  return ceilDivBigInt(BigInt(windowTokens) * outputPriceStroopsPer1M, TOKENS_PER_MILLION);
+  assertNonNegativeBigInt(outputPriceUnitsPer1M, "outputPriceUnitsPer1M");
+  return ceilDivBigInt(BigInt(windowTokens) * outputPriceUnitsPer1M, TOKENS_PER_MILLION);
 }
 
 /**
- * Formats integer stroops into a fixed-decimal string (default 7 decimals, trailing zeros trimmed).
+ * Formats integer units into a fixed-decimal string (default 7 decimals, trailing zeros trimmed).
  */
-export function formatStroopsToDecimal(
-  stroops: bigint,
-  decimals: number = STROOPS_DECIMALS,
+export function formatBaseUnitsToDecimal(
+  units: bigint,
+  decimals: number = UNITS_DECIMALS,
 ): string {
-  assertNonNegativeBigInt(stroops, "stroops");
+  assertNonNegativeBigInt(units, "units");
   assertNonNegativeInteger(decimals, "decimals");
-  if (decimals === 0) return stroops.toString();
+  if (decimals === 0) return units.toString();
 
   const scale = 10n ** BigInt(decimals);
-  const whole = stroops / scale;
-  const frac = (stroops % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
+  const whole = units / scale;
+  const frac = (units % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
   return frac.length > 0 ? `${whole}.${frac}` : whole.toString();
 }
 
 /**
- * Parses a positive decimal string (e.g. "0.25", "5", "0.0000001") into exact integer stroops
+ * Parses a positive decimal string (e.g. "0.25", "5", "0.0000001") into exact integer units
  * without touching IEEE-754 floats.
  */
-export function parseDecimalToStroops(
+export function parseDecimalToUnits(
   decimalStr: string,
-  decimals: number = STROOPS_DECIMALS,
+  decimals: number = UNITS_DECIMALS,
 ): bigint {
   assertNonNegativeInteger(decimals, "decimals");
   const trimmed = decimalStr.trim();

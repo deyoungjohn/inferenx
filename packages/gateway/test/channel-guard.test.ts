@@ -5,8 +5,8 @@ import { loadGatewayConfig } from "../src/config.js";
 import type {
   OnChainChannelSnapshot,
   SettlementTxResult,
-  StellarChannelService,
-} from "../src/stellar-channel.js";
+  ChainChannelService,
+} from "../src/chain-channel.js";
 import { InMemoryChannelStore } from "../src/store.js";
 
 const CHANNEL_ID = "C" + "A".repeat(55);
@@ -14,7 +14,7 @@ const TOKEN_ID = "C" + "T".repeat(55);
 const SIG_VALID = "f".repeat(128);
 const SIG_BAD = "0".repeat(128);
 
-class MockStellarChannelService implements StellarChannelService {
+class MockChainChannelService implements ChainChannelService {
   snapshot: OnChainChannelSnapshot;
   txCounter = 0;
 
@@ -29,7 +29,7 @@ class MockStellarChannelService implements StellarChannelService {
   async verifyCommitment(
     _channelId: string,
     _commitmentKey: string,
-    _amountStroops: bigint,
+    _amountUnits: bigint,
     signatureHex: string,
   ) {
     if (this.snapshot.closeEffectiveAtLedger !== null) {
@@ -46,20 +46,20 @@ class MockStellarChannelService implements StellarChannelService {
     };
   }
 
-  async settleChannel(_channelId: string, amountStroops: bigint): Promise<SettlementTxResult> {
+  async settleChannel(_channelId: string, amountUnits: bigint): Promise<SettlementTxResult> {
     this.txCounter += 1;
-    this.snapshot.withdrawnStroops = amountStroops;
-    this.snapshot.balanceStroops = this.snapshot.depositedStroops - amountStroops;
+    this.snapshot.withdrawnUnits = amountUnits;
+    this.snapshot.balanceUnits = this.snapshot.depositedUnits - amountUnits;
     const txHash = `settle_tx_${this.txCounter}`;
-    return { txHash, explorerUrl: `https://stellar.expert/explorer/testnet/tx/${txHash}` };
+    return { txHash, explorerUrl: `https://explorer.inferenx.dev/testnet/tx/${txHash}` };
   }
 
-  async closeChannel(_channelId: string, amountStroops: bigint): Promise<SettlementTxResult> {
+  async closeChannel(_channelId: string, amountUnits: bigint): Promise<SettlementTxResult> {
     this.txCounter += 1;
-    this.snapshot.withdrawnStroops = amountStroops;
-    this.snapshot.balanceStroops = 0n;
+    this.snapshot.withdrawnUnits = amountUnits;
+    this.snapshot.balanceUnits = 0n;
     const txHash = `close_tx_${this.txCounter}`;
-    return { txHash, explorerUrl: `https://stellar.expert/explorer/testnet/tx/${txHash}` };
+    return { txHash, explorerUrl: `https://explorer.inferenx.dev/testnet/tx/${txHash}` };
   }
 }
 
@@ -71,24 +71,24 @@ describe("Gateway HTTP lifecycle & security guards", () => {
 
     const config = loadGatewayConfig({
       NODE_ENV: "development",
-      STELLAR_NETWORK: "testnet",
+      CHAIN_NETWORK: "testnet",
       DEFAULT_ASSET_CONTRACT: TOKEN_ID,
       GATEWAY_RECIPIENT_PUBLIC_KEY: recipient,
-      MAX_CHANNEL_DEPOSIT_STROOPS: "50000000",
+      MAX_CHANNEL_DEPOSIT_UNITS: "50000000",
     });
 
-    const stellar = new MockStellarChannelService({
+    const chain = new MockChainChannelService({
       from: funder,
       to: recipient,
       token: TOKEN_ID,
-      depositedStroops: 10_000_000n,
-      withdrawnStroops: 0n,
-      balanceStroops: 10_000_000n,
+      depositedUnits: 10_000_000n,
+      withdrawnUnits: 0n,
+      balanceUnits: 10_000_000n,
       refundWaitingPeriodLedgers: 10,
       closeEffectiveAtLedger: null,
     });
     const store = new InMemoryChannelStore();
-    const app = createGatewayApp({ config, store, stellar });
+    const app = createGatewayApp({ config, store, chain });
 
     // Health check
     const health = await app.request("/health");
@@ -106,7 +106,7 @@ describe("Gateway HTTP lifecycle & security guards", () => {
     const badCommit = await app.request(`/v1/channels/${CHANNEL_ID}/commit`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cumulativeAmountStroops: "1000", signatureHex: SIG_BAD }),
+      body: JSON.stringify({ cumulativeAmountUnits: "1000", signatureHex: SIG_BAD }),
     });
     expect(badCommit.status).toBe(401);
 
@@ -114,16 +114,16 @@ describe("Gateway HTTP lifecycle & security guards", () => {
     const okCommit = await app.request(`/v1/channels/${CHANNEL_ID}/commit`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cumulativeAmountStroops: "250000", signatureHex: SIG_VALID }),
+      body: JSON.stringify({ cumulativeAmountUnits: "250000", signatureHex: SIG_VALID }),
     });
     expect(okCommit.status).toBe(200);
 
     // Incremental settle keeps channel OPEN
     const settle = await app.request(`/v1/channels/${CHANNEL_ID}/settle`, { method: "POST" });
     expect(settle.status).toBe(200);
-    const settleJson = (await settle.json()) as { settled: boolean; settledDeltaStroops: string };
+    const settleJson = (await settle.json()) as { settled: boolean; settledDeltaUnits: string };
     expect(settleJson.settled).toBe(true);
-    expect(settleJson.settledDeltaStroops).toBe("250000");
+    expect(settleJson.settledDeltaUnits).toBe("250000");
 
     // Cooperative close
     const close = await app.request(`/v1/channels/${CHANNEL_ID}/close`, { method: "POST" });
@@ -150,23 +150,23 @@ describe("Gateway HTTP lifecycle & security guards", () => {
 
     const config = loadGatewayConfig({
       NODE_ENV: "development",
-      STELLAR_NETWORK: "testnet",
+      CHAIN_NETWORK: "testnet",
       DEFAULT_ASSET_CONTRACT: TOKEN_ID,
       GATEWAY_RECIPIENT_PUBLIC_KEY: recipient,
     });
 
-    const stellar = new MockStellarChannelService({
+    const chain = new MockChainChannelService({
       from: funder,
       to: recipient,
       token: TOKEN_ID,
-      depositedStroops: 10_000_000n,
-      withdrawnStroops: 0n,
-      balanceStroops: 10_000_000n,
+      depositedUnits: 10_000_000n,
+      withdrawnUnits: 0n,
+      balanceUnits: 10_000_000n,
       refundWaitingPeriodLedgers: 10,
       closeEffectiveAtLedger: null,
     });
     const store = new InMemoryChannelStore();
-    const app = createGatewayApp({ config, store, stellar });
+    const app = createGatewayApp({ config, store, chain });
 
     await app.request("/v1/channels/register", {
       method: "POST",
@@ -175,37 +175,37 @@ describe("Gateway HTTP lifecycle & security guards", () => {
     });
 
     // Simulate funder invoking close_start() on-chain
-    stellar.snapshot.closeEffectiveAtLedger = 999999;
+    chain.snapshot.closeEffectiveAtLedger = 999999;
 
     const commit = await app.request(`/v1/channels/${CHANNEL_ID}/commit`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cumulativeAmountStroops: "5000", signatureHex: SIG_VALID }),
+      body: JSON.stringify({ cumulativeAmountUnits: "5000", signatureHex: SIG_VALID }),
     });
     expect(commit.status).toBe(409);
   });
 
-  it("rejects channel registration exceeding MAX_CHANNEL_DEPOSIT_STROOPS cap", async () => {
+  it("rejects channel registration exceeding MAX_CHANNEL_DEPOSIT_UNITS cap", async () => {
     const recipient = Keypair.random().publicKey();
     const config = loadGatewayConfig({
       NODE_ENV: "development",
-      STELLAR_NETWORK: "mainnet",
+      CHAIN_NETWORK: "mainnet",
       DEFAULT_ASSET_CONTRACT: TOKEN_ID,
       GATEWAY_RECIPIENT_PUBLIC_KEY: recipient,
-      MAX_CHANNEL_DEPOSIT_STROOPS: "50000000",
+      MAX_CHANNEL_DEPOSIT_UNITS: "50000000",
     });
 
-    const stellar = new MockStellarChannelService({
+    const chain = new MockChainChannelService({
       from: Keypair.random().publicKey(),
       to: recipient,
       token: TOKEN_ID,
-      depositedStroops: 100_000_000n, // 10 USDC > 5 USDC cap
-      withdrawnStroops: 0n,
-      balanceStroops: 100_000_000n,
+      depositedUnits: 100_000_000n, // 10 USDC > 5 USDC cap
+      withdrawnUnits: 0n,
+      balanceUnits: 100_000_000n,
       refundWaitingPeriodLedgers: 120,
       closeEffectiveAtLedger: null,
     });
-    const app = createGatewayApp({ config, store: new InMemoryChannelStore(), stellar });
+    const app = createGatewayApp({ config, store: new InMemoryChannelStore(), chain });
 
     const reg = await app.request("/v1/channels/register", {
       method: "POST",

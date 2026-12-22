@@ -1,4 +1,4 @@
-import type { StellarNetwork } from "@inferenx/shared";
+import type { L1Network } from "@inferenx/shared";
 import {
   Account,
   Contract,
@@ -14,9 +14,9 @@ export interface OnChainChannelSnapshot {
   from: string;
   to: string;
   token: string;
-  depositedStroops: bigint;
-  withdrawnStroops: bigint;
-  balanceStroops: bigint;
+  depositedUnits: bigint;
+  withdrawnUnits: bigint;
+  balanceUnits: bigint;
   refundWaitingPeriodLedgers: number;
   closeEffectiveAtLedger: number | null;
 }
@@ -26,45 +26,45 @@ export interface SettlementTxResult {
   explorerUrl: string;
 }
 
-export interface StellarChannelService {
+export interface ChainChannelService {
   getOnChainState(channelId: string): Promise<OnChainChannelSnapshot>;
   verifyCommitment(
     channelId: string,
     commitmentKey: string,
-    amountStroops: bigint,
+    amountUnits: bigint,
     signatureHex: string,
   ): Promise<{ valid: boolean; closeEffectiveAtLedger: number | null; reason?: string }>;
   settleChannel(
     channelId: string,
-    amountStroops: bigint,
+    amountUnits: bigint,
     signatureHex: string,
   ): Promise<SettlementTxResult>;
   closeChannel(
     channelId: string,
-    amountStroops: bigint,
+    amountUnits: bigint,
     signatureHex: string,
   ): Promise<SettlementTxResult>;
 }
 
-export function buildStellarExpertTxUrl(network: StellarNetwork, txHash: string): string {
+export function buildL1ExpertTxUrl(network: L1Network, txHash: string): string {
   const segment = network === "mainnet" ? "public" : "testnet";
-  return `https://stellar.expert/explorer/${segment}/tx/${txHash}`;
+  return `https://explorer.inferenx.dev/explorer/${segment}/tx/${txHash}`;
 }
 
-export function buildStellarExpertContractUrl(
-  network: StellarNetwork,
+export function buildL1ExpertContractUrl(
+  network: L1Network,
   contractId: string,
 ): string {
   const segment = network === "mainnet" ? "public" : "testnet";
-  return `https://stellar.expert/explorer/${segment}/contract/${contractId}`;
+  return `https://explorer.inferenx.dev/explorer/${segment}/contract/${contractId}`;
 }
 
 const SIMULATION_DUMMY_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
 /**
- * Soroban RPC implementation targeting stellar-experimental/one-way-channel on Protocol 30 ("Bell").
+ * Contract RPC implementation targeting chain-experimental/one-way-channel on Channel Protocol .
  */
-export class SorobanChannelService implements StellarChannelService {
+export class RpcChainChannelService implements ChainChannelService {
   private readonly server: rpc.Server;
 
   constructor(private readonly config: GatewayConfig) {
@@ -88,10 +88,10 @@ export class SorobanChannelService implements StellarChannelService {
 
     const sim = await this.server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(sim)) {
-      throw new Error(`Soroban simulation failed for ${method} on ${channelId}: ${sim.error}`);
+      throw new Error(`Contract simulation failed for ${method} on ${channelId}: ${sim.error}`);
     }
     if (!sim.result?.retval) {
-      throw new Error(`Soroban simulation returned empty retval for ${method} on ${channelId}`);
+      throw new Error(`Contract simulation returned empty retval for ${method} on ${channelId}`);
     }
     return scValToNative(sim.result.retval) as T;
   }
@@ -127,9 +127,9 @@ export class SorobanChannelService implements StellarChannelService {
       from: String(from),
       to: String(to),
       token: String(token),
-      depositedStroops: BigInt(deposited),
-      withdrawnStroops: BigInt(withdrawn),
-      balanceStroops: BigInt(balance),
+      depositedUnits: BigInt(deposited),
+      withdrawnUnits: BigInt(withdrawn),
+      balanceUnits: BigInt(balance),
       refundWaitingPeriodLedgers: Number(refundWaitingPeriod),
       closeEffectiveAtLedger,
     };
@@ -138,7 +138,7 @@ export class SorobanChannelService implements StellarChannelService {
   async verifyCommitment(
     channelId: string,
     commitmentKey: string,
-    amountStroops: bigint,
+    amountUnits: bigint,
     signatureHex: string,
   ): Promise<{ valid: boolean; closeEffectiveAtLedger: number | null; reason?: string }> {
     const state = await this.getOnChainState(channelId);
@@ -157,7 +157,7 @@ export class SorobanChannelService implements StellarChannelService {
       networkPassphrase: this.config.networkPassphrase,
     })
       .addOperation(
-        contract.call("prepare_commitment", nativeToScVal(amountStroops, { type: "i128" })),
+        contract.call("prepare_commitment", nativeToScVal(amountUnits, { type: "i128" })),
       )
       .setTimeout(30)
       .build();
@@ -202,7 +202,7 @@ export class SorobanChannelService implements StellarChannelService {
   private async submitSignedChannelCall(
     channelId: string,
     method: "settle" | "close",
-    amountStroops: bigint,
+    amountUnits: bigint,
     signatureHex: string,
   ): Promise<SettlementTxResult> {
     if (!this.config.gatewaySignerSecretKey) {
@@ -221,7 +221,7 @@ export class SorobanChannelService implements StellarChannelService {
       .addOperation(
         contract.call(
           method,
-          nativeToScVal(amountStroops, { type: "i128" }),
+          nativeToScVal(amountUnits, { type: "i128" }),
           nativeToScVal(sigBytes, { type: "bytes" }),
         ),
       )
@@ -229,16 +229,16 @@ export class SorobanChannelService implements StellarChannelService {
       .build();
 
     const prepared = await this.server.prepareTransaction(rawTx);
-    if (BigInt(prepared.fee) > this.config.maxFeeBumpStroops) {
+    if (BigInt(prepared.fee) > this.config.maxFeeBumpUnits) {
       throw new Error(
-        `Simulated fee ${prepared.fee} exceeds maxFeeBumpStroops (${this.config.maxFeeBumpStroops})`,
+        `Simulated fee ${prepared.fee} exceeds maxFeeBumpUnits (${this.config.maxFeeBumpUnits})`,
       );
     }
 
     prepared.sign(signer);
     const sendRes = await this.server.sendTransaction(prepared);
     if (sendRes.status === "ERROR") {
-      throw new Error(`Soroban sendTransaction failed for ${method}: ${JSON.stringify(sendRes)}`);
+      throw new Error(`Contract sendTransaction failed for ${method}: ${JSON.stringify(sendRes)}`);
     }
 
     // Poll until confirmed (bounded)
@@ -248,31 +248,31 @@ export class SorobanChannelService implements StellarChannelService {
       if (txStatus.status === rpc.Api.GetTransactionStatus.SUCCESS) {
         return {
           txHash,
-          explorerUrl: buildStellarExpertTxUrl(this.config.network, txHash),
+          explorerUrl: buildL1ExpertTxUrl(this.config.network, txHash),
         };
       }
       if (txStatus.status === rpc.Api.GetTransactionStatus.FAILED) {
-        throw new Error(`Soroban transaction failed on-chain (${method}): ${txHash}`);
+        throw new Error(`Contract transaction failed on-chain (${method}): ${txHash}`);
       }
       await new Promise((r) => setTimeout(r, 1500));
     }
 
-    throw new Error(`Timed out waiting for Soroban confirmation (${method}): ${txHash}`);
+    throw new Error(`Timed out waiting for Contract confirmation (${method}): ${txHash}`);
   }
 
   async settleChannel(
     channelId: string,
-    amountStroops: bigint,
+    amountUnits: bigint,
     signatureHex: string,
   ): Promise<SettlementTxResult> {
-    return this.submitSignedChannelCall(channelId, "settle", amountStroops, signatureHex);
+    return this.submitSignedChannelCall(channelId, "settle", amountUnits, signatureHex);
   }
 
   async closeChannel(
     channelId: string,
-    amountStroops: bigint,
+    amountUnits: bigint,
     signatureHex: string,
   ): Promise<SettlementTxResult> {
-    return this.submitSignedChannelCall(channelId, "close", amountStroops, signatureHex);
+    return this.submitSignedChannelCall(channelId, "close", amountUnits, signatureHex);
   }
 }

@@ -1,90 +1,90 @@
-import { formatStroopsToDecimal, type ModelPricing } from "@inferenx/shared";
+import { formatBaseUnitsToDecimal, type ModelPricing } from "@inferenx/shared";
 
 export interface InternalModelConfig {
   id: string;
   provider: string;
   contextWindow: number;
-  inputPriceStroopsPer1M: bigint;
-  outputPriceStroopsPer1M: bigint;
+  inputPriceUnitsPer1M: bigint;
+  outputPriceUnitsPer1M: bigint;
   supportsStreaming: boolean;
 }
 
 /**
- * Nominal gateway relay floor for `:free` OpenRouter models so Stellar MPP
- * payment channels still meter & settle non-zero micro-stroops per token
+ * Nominal gateway relay floor for `:free` OpenRouter models so L1 MPP
+ * payment channels still meter & settle non-zero micro-units per token
  * ($0.01 / 1M input, $0.02 / 1M output).
  */
-export const FREE_MODEL_RELAY_INPUT_STROOPS_PER_1M = 100_000n;
-export const FREE_MODEL_RELAY_OUTPUT_STROOPS_PER_1M = 200_000n;
+export const FREE_MODEL_RELAY_INPUT_UNITS_PER_1M = 100_000n;
+export const FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M = 200_000n;
 
 /**
- * Built-in baseline OpenRouter model catalog with integer 7-decimal stroop pricing per 1M tokens.
- * (1 USDC = 10_000_000n stroops; e.g. $0.15/1M = 1_500_000n stroops/1M)
+ * Built-in baseline OpenRouter model catalog with integer 7-decimal unit pricing per 1M tokens.
+ * (1 USDC = 10_000_000n units; e.g. $0.15/1M = 1_500_000n units/1M)
  */
 export const DEFAULT_MODELS: InternalModelConfig[] = [
   {
     id: "openai/gpt-4o-mini",
     provider: "openrouter",
     contextWindow: 128_000,
-    inputPriceStroopsPer1M: 2_000_000n, // $0.20 / 1M input
-    outputPriceStroopsPer1M: 8_000_000n, // $0.80 / 1M output
+    inputPriceUnitsPer1M: 2_000_000n, // $0.20 / 1M input
+    outputPriceUnitsPer1M: 8_000_000n, // $0.80 / 1M output
     supportsStreaming: true,
   },
   {
     id: "anthropic/claude-sonnet-4",
     provider: "openrouter",
     contextWindow: 200_000,
-    inputPriceStroopsPer1M: 35_000_000n, // $3.50 / 1M input
-    outputPriceStroopsPer1M: 175_000_000n, // $17.50 / 1M output
+    inputPriceUnitsPer1M: 35_000_000n, // $3.50 / 1M input
+    outputPriceUnitsPer1M: 175_000_000n, // $17.50 / 1M output
     supportsStreaming: true,
   },
   {
     id: "google/gemini-2.5-flash",
     provider: "openrouter",
     contextWindow: 1_000_000,
-    inputPriceStroopsPer1M: 3_500_000n, // $0.35 / 1M input
-    outputPriceStroopsPer1M: 12_000_000n, // $1.20 / 1M output
+    inputPriceUnitsPer1M: 3_500_000n, // $0.35 / 1M input
+    outputPriceUnitsPer1M: 12_000_000n, // $1.20 / 1M output
     supportsStreaming: true,
   },
   {
     id: "meta-llama/llama-3.3-70b-instruct",
     provider: "openrouter",
     contextWindow: 131_072,
-    inputPriceStroopsPer1M: 5_000_000n, // $0.50 / 1M input
-    outputPriceStroopsPer1M: 9_000_000n, // $0.90 / 1M output
+    inputPriceUnitsPer1M: 5_000_000n, // $0.50 / 1M input
+    outputPriceUnitsPer1M: 9_000_000n, // $0.90 / 1M output
     supportsStreaming: true,
   },
 ];
 
 /**
  * Converts an OpenRouter per-token USD price string (e.g. "0.00000015" or "0")
- * into exact 7-decimal stroops per 1,000,000 tokens using pure string/BigInt math.
+ * into exact 7-decimal units per 1,000,000 tokens using pure string/BigInt math.
  *
- * Math: 1 USD = 10^7 stroops, 1M tokens = 10^6 tokens -> factor = 10^13.
+ * Math: 1 USD = 10^7 units, 1M tokens = 10^6 tokens -> factor = 10^13.
  */
-export function usdPerTokenToStroopsPer1M(
+export function usdPerTokenToUnitsPer1M(
   usdPerTokenRaw: string | number | undefined,
-  floorStroopsPer1M: bigint,
+  floorUnitsPer1M: bigint,
   markupBps: bigint = 0n,
 ): bigint {
   if (usdPerTokenRaw === undefined || usdPerTokenRaw === null) {
-    return floorStroopsPer1M;
+    return floorUnitsPer1M;
   }
 
   let str = String(usdPerTokenRaw).trim();
   if (!str || str === "0" || str.startsWith("-")) {
-    return floorStroopsPer1M;
+    return floorUnitsPer1M;
   }
 
   // Handle scientific notation (e.g. "1.5e-7") safely into fixed decimal string
   if (/[eE]/.test(str)) {
     const num = Number(str);
-    if (!Number.isFinite(num) || num <= 0) return floorStroopsPer1M;
+    if (!Number.isFinite(num) || num <= 0) return floorUnitsPer1M;
     str = num.toFixed(18);
   }
 
   if (!/^\d+(?:\.\d+)?$/.test(str)) {
-    return floorStroopsPer1M;
+    return floorUnitsPer1M;
   }
 
   const [whole = "0", frac = ""] = str.split(".");
@@ -95,14 +95,14 @@ export function usdPerTokenToStroopsPer1M(
 
   let base = BigInt(whole) * 10_000_000_000_000n + BigInt(frac13) + (hasRemainder ? 1n : 0n);
   if (base <= 0n) {
-    return floorStroopsPer1M;
+    return floorUnitsPer1M;
   }
 
   if (markupBps > 0n) {
     base = (base * (10_000n + markupBps) + 9_999n) / 10_000n;
   }
 
-  return base < floorStroopsPer1M ? floorStroopsPer1M : base;
+  return base < floorUnitsPer1M ? floorUnitsPer1M : base;
 }
 
 export function serializeModelPricing(model: InternalModelConfig): ModelPricing {
@@ -110,10 +110,10 @@ export function serializeModelPricing(model: InternalModelConfig): ModelPricing 
     id: model.id,
     provider: model.provider,
     contextWindow: model.contextWindow,
-    inputPriceStroopsPer1M: model.inputPriceStroopsPer1M.toString(),
-    outputPriceStroopsPer1M: model.outputPriceStroopsPer1M.toString(),
-    inputPriceUsdPer1M: formatStroopsToDecimal(model.inputPriceStroopsPer1M),
-    outputPriceUsdPer1M: formatStroopsToDecimal(model.outputPriceStroopsPer1M),
+    inputPriceUnitsPer1M: model.inputPriceUnitsPer1M.toString(),
+    outputPriceUnitsPer1M: model.outputPriceUnitsPer1M.toString(),
+    inputPriceUsdPer1M: formatBaseUnitsToDecimal(model.inputPriceUnitsPer1M),
+    outputPriceUsdPer1M: formatBaseUnitsToDecimal(model.outputPriceUnitsPer1M),
     supportsStreaming: model.supportsStreaming,
   };
 }
@@ -190,14 +190,14 @@ export class ModelCatalog {
       this.liveMap.clear();
       for (const item of json.data) {
         if (!item?.id) continue;
-        const inputPrice = usdPerTokenToStroopsPer1M(
+        const inputPrice = usdPerTokenToUnitsPer1M(
           item.pricing?.prompt,
-          FREE_MODEL_RELAY_INPUT_STROOPS_PER_1M,
+          FREE_MODEL_RELAY_INPUT_UNITS_PER_1M,
           this.markupBps,
         );
-        const outputPrice = usdPerTokenToStroopsPer1M(
+        const outputPrice = usdPerTokenToUnitsPer1M(
           item.pricing?.completion,
-          FREE_MODEL_RELAY_OUTPUT_STROOPS_PER_1M,
+          FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M,
           this.markupBps,
         );
 
@@ -208,8 +208,8 @@ export class ModelCatalog {
             typeof item.context_length === "number" && item.context_length > 0
               ? item.context_length
               : 128_000,
-          inputPriceStroopsPer1M: inputPrice,
-          outputPriceStroopsPer1M: outputPrice,
+          inputPriceUnitsPer1M: inputPrice,
+          outputPriceUnitsPer1M: outputPrice,
           supportsStreaming: true,
         });
       }
@@ -255,8 +255,8 @@ export class ModelCatalog {
         id: trimmed,
         provider: "openrouter",
         contextWindow: 128_000,
-        inputPriceStroopsPer1M: FREE_MODEL_RELAY_INPUT_STROOPS_PER_1M,
-        outputPriceStroopsPer1M: FREE_MODEL_RELAY_OUTPUT_STROOPS_PER_1M,
+        inputPriceUnitsPer1M: FREE_MODEL_RELAY_INPUT_UNITS_PER_1M,
+        outputPriceUnitsPer1M: FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M,
         supportsStreaming: true,
       };
     }

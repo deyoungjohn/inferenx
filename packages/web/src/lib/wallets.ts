@@ -1,7 +1,7 @@
 import {
   type ISupportedWallet,
   Networks,
-  StellarWalletsKit,
+  StellarWalletsKit as WalletKit,
   SwkAppDarkTheme,
 } from "@creit.tech/stellar-wallets-kit";
 import { defaultModules } from "@creit.tech/stellar-wallets-kit/modules/utils";
@@ -28,13 +28,13 @@ function toKitNetwork(network: "testnet" | "mainnet"): Networks {
 }
 
 /**
- * Initialize Stellar Wallets Kit once with dark Expo/Inter theme and all default Stellar wallet modules
- * (Varial, xBull, Albedo, Lobstr, Hana, Rabet, Hot Wallet, Klever, Scopuly, etc.).
+ * Initialize Web3 Wallet Kit once with dark Expo/Inter theme and all default L1 wallet modules
+ * (browser extensions, web wallets, and hardware signers).
  */
-export function ensureStellarWalletsKit(network: "testnet" | "mainnet" = "testnet"): void {
+export function ensureWalletKit(network: "testnet" | "mainnet" = "testnet"): void {
   const target = toKitNetwork(network);
   if (!kitInitialized) {
-    StellarWalletsKit.init({
+    WalletKit.init({
       network: target,
       modules: defaultModules(),
       theme: {
@@ -57,13 +57,13 @@ export function ensureStellarWalletsKit(network: "testnet" | "mainnet" = "testne
   }
 
   if (currentKitNetwork !== network) {
-    StellarWalletsKit.setNetwork(target);
+    WalletKit.setNetwork(target);
     currentKitNetwork = network;
   }
 }
 
 /**
- * Normalize any error thrown by Stellar Wallets Kit or browser wallet extensions
+ * Normalize any error thrown by Web3 Wallet Kit or browser wallet extensions
  * (which often reject with plain objects like `{ code: -1, message: "User declined access" }`).
  */
 export function extractWalletErrorMessage(err: unknown): string {
@@ -98,7 +98,7 @@ export function extractWalletErrorMessage(err: unknown): string {
 export function isWalletUserCancellation(err: unknown): boolean {
   if (err && typeof err === "object") {
     const code = (err as { code?: unknown }).code;
-    // Standard Stellar Wallets Kit / Varial / xBull cancel & decline codes
+    // Standard Web3 Wallet Kit / Extension Wallet / Web Wallet cancel & decline codes
     if (code === -1 || code === -4 || code === 4001) {
       const msg = extractWalletErrorMessage(err).toLowerCase();
       if (
@@ -129,49 +129,49 @@ export function isWalletUserCancellation(err: unknown): boolean {
 }
 
 /**
- * Return supported wallets from Stellar Wallets Kit (with Varial normalized if any legacy label appears).
+ * Return supported wallets from Web3 Wallet Kit (with Extension Wallet normalized if any legacy label appears).
  */
-export async function getSupportedStellarWallets(
+export async function getSupportedChainWallets(
   network: "testnet" | "mainnet" = "testnet",
 ): Promise<WalletOption[]> {
-  ensureStellarWalletsKit(network);
+  ensureWalletKit(network);
   try {
-    const list: ISupportedWallet[] = await StellarWalletsKit.refreshSupportedWallets();
+    const list: ISupportedWallet[] = await WalletKit.refreshSupportedWallets();
     return list.map((w) => ({
       id: w.id,
-      name: w.name === "Freighter" ? "Varial" : w.name,
+      name: w.name === "Wallet" ? "Extension Wallet" : w.name,
       isAvailable: Boolean(w.isAvailable),
       icon: w.icon,
       url: w.url,
     }));
   } catch {
     return [
-      { id: "varial", name: "Varial", isAvailable: false },
-      { id: "xbull", name: "xBull", isAvailable: true },
-      { id: "albedo", name: "Albedo", isAvailable: true },
-      { id: "lobstr", name: "LOBSTR", isAvailable: false },
+      { id: "extension", name: "Extension Wallet", isAvailable: false },
+      { id: "webwallet", name: "Web Wallet", isAvailable: true },
+      { id: "signer", name: "Signer Wallet", isAvailable: true },
+      { id: "mobile", name: "Mobile Wallet", isAvailable: false },
     ];
   }
 }
 
 /**
- * Open the full Stellar Wallets Kit authentication modal (Varial, xBull, Albedo, Hana, Lobstr, Rabet, etc.).
+ * Open the full Web3 Wallet Kit authentication modal (Extension Wallet, Web Wallet, Signer Wallet, Browser Signer, Mobile Wallet, Desktop Wallet, etc.).
  * Returns null if the user closes/cancels the modal.
  */
-export async function openStellarWalletsModal(
+export async function openChainWalletsModal(
   network: "testnet" | "mainnet" = "testnet",
 ): Promise<WalletConnectResult | null> {
-  ensureStellarWalletsKit(network);
+  ensureWalletKit(network);
   try {
-    const { address } = await StellarWalletsKit.authModal();
+    const { address } = await WalletKit.authModal();
     if (!address) return null;
-    let walletId = "stellar-wallet";
-    let walletName = "Stellar Wallet";
+    let walletId = "chain-wallet";
+    let walletName = "Browser Wallet";
     try {
-      const mod = StellarWalletsKit.selectedModule;
+      const mod = WalletKit.selectedModule;
       if (mod?.productId) walletId = mod.productId;
       if (mod?.productName) {
-        walletName = mod.productName === "Freighter" ? "Varial" : mod.productName;
+        walletName = mod.productName === "Wallet" ? "Extension Wallet" : mod.productName;
       }
     } catch {
       // keep default label
@@ -186,18 +186,18 @@ export async function openStellarWalletsModal(
 }
 
 /**
- * Connect directly to a specific Stellar Wallets Kit module by ID (e.g. "varial", "xbull", "albedo").
+ * Connect directly to a specific Web3 Wallet Kit module by ID (e.g. "extension", "webwallet", "signer").
  * Returns null if the user cancels/declines the wallet popup.
  */
-export async function connectStellarWalletById(
+export async function connectChainWalletById(
   walletId: string,
   walletName: string,
   network: "testnet" | "mainnet" = "testnet",
 ): Promise<WalletConnectResult | null> {
-  ensureStellarWalletsKit(network);
+  ensureWalletKit(network);
   try {
-    StellarWalletsKit.setWallet(walletId);
-    const { address } = await StellarWalletsKit.fetchAddress();
+    WalletKit.setWallet(walletId);
+    const { address } = await WalletKit.fetchAddress();
     if (!address) {
       throw new Error(`${walletName} did not return a public key.`);
     }
@@ -210,14 +210,14 @@ export async function connectStellarWalletById(
   }
 }
 
-export async function signWithStellarWallet(params: {
+export async function signWithChainWallet(params: {
   xdr: string;
   network: "testnet" | "mainnet";
   publicKey?: string;
 }): Promise<string> {
-  ensureStellarWalletsKit(params.network);
+  ensureWalletKit(params.network);
   try {
-    const res = await StellarWalletsKit.signTransaction(params.xdr, {
+    const res = await WalletKit.signTransaction(params.xdr, {
       networkPassphrase: toKitNetwork(params.network),
       address: params.publicKey,
     });
@@ -231,17 +231,17 @@ export async function signWithStellarWallet(params: {
 }
 
 /**
- * Claim 10,000 Testnet XLM from Stellar Friendbot for any Testnet public key.
+ * Claim 10,000 Testnet NATIVE from Testnet Faucet for any Testnet public key.
  */
-export async function claimFriendbotTestnetXlm(publicKey: string): Promise<void> {
+export async function claimTestnetFaucet(publicKey: string): Promise<void> {
   const res = await fetch(
-    `https://friendbot.stellar.org/?addr=${encodeURIComponent(publicKey)}`,
+    `${((import.meta.env.VITE_FAUCET_URL as string | undefined) ?? "").replace(/\/+$/, "")}/?addr=${encodeURIComponent(publicKey)}`,
   );
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     if (body.includes("createAccountAlreadyExist")) {
       return; // Already funded on Testnet
     }
-    throw new Error(`Friendbot could not fund this account (HTTP ${res.status}).`);
+    throw new Error(`Testnet Faucet could not fund this account (HTTP ${res.status}).`);
   }
 }

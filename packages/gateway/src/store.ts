@@ -1,25 +1,25 @@
-import type { GatewayStats, StellarNetwork } from "@inferenx/shared";
+import type { GatewayStats, L1Network } from "@inferenx/shared";
 import { Redis } from "ioredis";
 
 export type ChannelStatus = "OPEN" | "CLOSING" | "CLOSED";
 
 export interface StoredChannelRecord {
   channelId: string;
-  network: StellarNetwork;
+  network: L1Network;
   token: string;
   assetCode: string;
   funder: string;
   recipient: string;
   commitmentKey: string;
-  depositedStroops: string;
-  withdrawnStroops: string;
-  latestCommittedStroops: string;
+  depositedUnits: string;
+  withdrawnUnits: string;
+  latestCommittedUnits: string;
   latestSignatureHex: string;
   status: ChannelStatus;
   refundWaitingPeriodLedgers: number;
   closeEffectiveAtLedger: number | null;
   closeSends: number;
-  billedStroops?: string;
+  billedUnits?: string;
   tokensMetered: number;
   updatedAt: string;
 }
@@ -28,7 +28,7 @@ export interface RecentTxRecord {
   type: "open" | "top_up" | "settle" | "close" | "dispute";
   channelId: string;
   assetCode: string;
-  amountStroops: string;
+  amountUnits: string;
   txHash: string;
   explorerUrl: string;
   timestamp: string;
@@ -43,7 +43,7 @@ export type CasCommitResult =
         | "CHANNEL_NOT_OPEN"
         | "AMOUNT_NOT_INCREASING"
         | "EXCEEDS_DEPOSIT";
-      currentCommittedStroops?: string;
+      currentCommittedUnits?: string;
     };
 
 export interface ChannelStore {
@@ -55,13 +55,13 @@ export interface ChannelStore {
     patch: Partial<
       Pick<
         StoredChannelRecord,
-        "depositedStroops" | "withdrawnStroops" | "closeEffectiveAtLedger" | "status"
+        "depositedUnits" | "withdrawnUnits" | "closeEffectiveAtLedger" | "status"
       >
     >,
   ): Promise<StoredChannelRecord | null>;
   compareAndSwapCommitment(
     channelId: string,
-    newAmountStroops: bigint,
+    newAmountUnits: bigint,
     signatureHex: string,
     tokensDelta?: number,
   ): Promise<CasCommitResult>;
@@ -69,22 +69,22 @@ export interface ChannelStore {
   incrementCloseSends(channelId: string, maxCloseSends: number): Promise<number>;
   recordSettle(
     channelId: string,
-    newWithdrawnStroops: bigint,
+    newWithdrawnUnits: bigint,
     tx: RecentTxRecord,
   ): Promise<StoredChannelRecord | null>;
   recordClose(
     channelId: string,
-    finalWithdrawnStroops: bigint,
+    finalWithdrawnUnits: bigint,
     tx: RecentTxRecord,
   ): Promise<StoredChannelRecord | null>;
   recordBilledUsage(
     channelId: string,
-    costStroops: bigint,
+    costUnits: bigint,
     promptTokens: number,
     completionTokens: number,
   ): Promise<StoredChannelRecord | null>;
   recordRequestMetrics(promptTokens: number, completionTokens: number): Promise<void>;
-  getStats(network: StellarNetwork): Promise<GatewayStats>;
+  getStats(network: L1Network): Promise<GatewayStats>;
   getRecentTxs(limit?: number): Promise<RecentTxRecord[]>;
   closeConnection?(): Promise<void>;
 }
@@ -101,7 +101,7 @@ export class InMemoryChannelStore implements ChannelStore {
   private readonly settledByAsset = new Map<string, bigint>();
 
   async registerChannel(record: StoredChannelRecord): Promise<StoredChannelRecord> {
-    const copy = { ...record, billedStroops: record.billedStroops ?? "0" };
+    const copy = { ...record, billedUnits: record.billedUnits ?? "0" };
     this.channels.set(record.channelId, copy);
     return copy;
   }
@@ -120,7 +120,7 @@ export class InMemoryChannelStore implements ChannelStore {
     patch: Partial<
       Pick<
         StoredChannelRecord,
-        "depositedStroops" | "withdrawnStroops" | "closeEffectiveAtLedger" | "status"
+        "depositedUnits" | "withdrawnUnits" | "closeEffectiveAtLedger" | "status"
       >
     >,
   ): Promise<StoredChannelRecord | null> {
@@ -137,7 +137,7 @@ export class InMemoryChannelStore implements ChannelStore {
 
   async compareAndSwapCommitment(
     channelId: string,
-    newAmountStroops: bigint,
+    newAmountUnits: bigint,
     signatureHex: string,
     tokensDelta: number = 0,
   ): Promise<CasCommitResult> {
@@ -149,31 +149,31 @@ export class InMemoryChannelStore implements ChannelStore {
       return {
         ok: false,
         reason: "CHANNEL_NOT_OPEN",
-        currentCommittedStroops: rec.latestCommittedStroops,
+        currentCommittedUnits: rec.latestCommittedUnits,
       };
     }
 
-    const current = BigInt(rec.latestCommittedStroops);
-    const deposited = BigInt(rec.depositedStroops);
+    const current = BigInt(rec.latestCommittedUnits);
+    const deposited = BigInt(rec.depositedUnits);
 
-    if (newAmountStroops <= current) {
+    if (newAmountUnits <= current) {
       return {
         ok: false,
         reason: "AMOUNT_NOT_INCREASING",
-        currentCommittedStroops: rec.latestCommittedStroops,
+        currentCommittedUnits: rec.latestCommittedUnits,
       };
     }
-    if (newAmountStroops > deposited) {
+    if (newAmountUnits > deposited) {
       return {
         ok: false,
         reason: "EXCEEDS_DEPOSIT",
-        currentCommittedStroops: rec.latestCommittedStroops,
+        currentCommittedUnits: rec.latestCommittedUnits,
       };
     }
 
     const updated: StoredChannelRecord = {
       ...rec,
-      latestCommittedStroops: newAmountStroops.toString(),
+      latestCommittedUnits: newAmountUnits.toString(),
       latestSignatureHex: signatureHex,
       tokensMetered: rec.tokensMetered + tokensDelta,
       updatedAt: new Date().toISOString(),
@@ -209,15 +209,15 @@ export class InMemoryChannelStore implements ChannelStore {
 
   async recordSettle(
     channelId: string,
-    newWithdrawnStroops: bigint,
+    newWithdrawnUnits: bigint,
     tx: RecentTxRecord,
   ): Promise<StoredChannelRecord | null> {
     const rec = this.channels.get(channelId);
     if (!rec) return null;
 
-    const prevWithdrawn = BigInt(rec.withdrawnStroops);
-    const delta = newWithdrawnStroops > prevWithdrawn ? newWithdrawnStroops - prevWithdrawn : 0n;
-    rec.withdrawnStroops = newWithdrawnStroops.toString();
+    const prevWithdrawn = BigInt(rec.withdrawnUnits);
+    const delta = newWithdrawnUnits > prevWithdrawn ? newWithdrawnUnits - prevWithdrawn : 0n;
+    rec.withdrawnUnits = newWithdrawnUnits.toString();
     rec.updatedAt = new Date().toISOString();
 
     this.settledByAsset.set(
@@ -230,15 +230,15 @@ export class InMemoryChannelStore implements ChannelStore {
 
   async recordClose(
     channelId: string,
-    finalWithdrawnStroops: bigint,
+    finalWithdrawnUnits: bigint,
     tx: RecentTxRecord,
   ): Promise<StoredChannelRecord | null> {
     const rec = this.channels.get(channelId);
     if (!rec) return null;
 
-    const prevWithdrawn = BigInt(rec.withdrawnStroops);
-    const delta = finalWithdrawnStroops > prevWithdrawn ? finalWithdrawnStroops - prevWithdrawn : 0n;
-    rec.withdrawnStroops = finalWithdrawnStroops.toString();
+    const prevWithdrawn = BigInt(rec.withdrawnUnits);
+    const delta = finalWithdrawnUnits > prevWithdrawn ? finalWithdrawnUnits - prevWithdrawn : 0n;
+    rec.withdrawnUnits = finalWithdrawnUnits.toString();
     rec.status = "CLOSED";
     rec.updatedAt = new Date().toISOString();
 
@@ -252,15 +252,15 @@ export class InMemoryChannelStore implements ChannelStore {
 
   async recordBilledUsage(
     channelId: string,
-    costStroops: bigint,
+    costUnits: bigint,
     promptTokens: number,
     completionTokens: number,
   ): Promise<StoredChannelRecord | null> {
     await this.recordRequestMetrics(promptTokens, completionTokens);
     const rec = this.channels.get(channelId);
     if (!rec) return null;
-    const prevBilled = BigInt(rec.billedStroops ?? "0");
-    rec.billedStroops = (prevBilled + costStroops).toString();
+    const prevBilled = BigInt(rec.billedUnits ?? "0");
+    rec.billedUnits = (prevBilled + costUnits).toString();
     rec.tokensMetered += promptTokens + completionTokens;
     rec.updatedAt = new Date().toISOString();
     return { ...rec };
@@ -272,15 +272,15 @@ export class InMemoryChannelStore implements ChannelStore {
     this.totalCompletionTokens += completionTokens;
   }
 
-  async getStats(network: StellarNetwork): Promise<GatewayStats> {
+  async getStats(network: L1Network): Promise<GatewayStats> {
     let activeChannels = 0;
     for (const rec of this.channels.values()) {
       if (rec.status === "OPEN") activeChannels += 1;
     }
 
-    const totalSettledStroopsByAsset: Record<string, string> = {};
+    const totalSettledUnitsByAsset: Record<string, string> = {};
     for (const [asset, amt] of this.settledByAsset.entries()) {
-      totalSettledStroopsByAsset[asset] = amt.toString();
+      totalSettledUnitsByAsset[asset] = amt.toString();
     }
 
     return {
@@ -290,7 +290,7 @@ export class InMemoryChannelStore implements ChannelStore {
       totalRequests: this.totalRequests,
       totalPromptTokens: this.totalPromptTokens,
       totalCompletionTokens: this.totalCompletionTokens,
-      totalSettledStroopsByAsset,
+      totalSettledUnitsByAsset,
     };
   }
 
@@ -322,8 +322,8 @@ if redis.call("EXISTS", key) == 0 then
 end
 
 local status = redis.call("HGET", key, "status")
-local current = redis.call("HGET", key, "latestCommittedStroops") or "0"
-local deposited = redis.call("HGET", key, "depositedStroops") or "0"
+local current = redis.call("HGET", key, "latestCommittedUnits") or "0"
+local deposited = redis.call("HGET", key, "depositedUnits") or "0"
 
 if status ~= "OPEN" then
   return {"ERR", "CHANNEL_NOT_OPEN", current}
@@ -346,7 +346,7 @@ if cmpIntStr(newAmount, deposited) > 0 then
 end
 
 redis.call("HSET", key,
-  "latestCommittedStroops", newAmount,
+  "latestCommittedUnits", newAmount,
   "latestSignatureHex", newSig,
   "updatedAt", updatedAt
 )
@@ -392,7 +392,7 @@ export class RedisChannelStore implements ChannelStore {
     patch: Partial<
       Pick<
         StoredChannelRecord,
-        "depositedStroops" | "withdrawnStroops" | "closeEffectiveAtLedger" | "status"
+        "depositedUnits" | "withdrawnUnits" | "closeEffectiveAtLedger" | "status"
       >
     >,
   ): Promise<StoredChannelRecord | null> {
@@ -409,7 +409,7 @@ export class RedisChannelStore implements ChannelStore {
 
   async compareAndSwapCommitment(
     channelId: string,
-    newAmountStroops: bigint,
+    newAmountUnits: bigint,
     signatureHex: string,
     tokensDelta: number = 0,
   ): Promise<CasCommitResult> {
@@ -417,7 +417,7 @@ export class RedisChannelStore implements ChannelStore {
       LUA_CAS_COMMIT,
       1,
       this.channelKey(channelId),
-      newAmountStroops.toString(),
+      newAmountUnits.toString(),
       signatureHex,
       String(tokensDelta),
       new Date().toISOString(),
@@ -436,7 +436,7 @@ export class RedisChannelStore implements ChannelStore {
         | "CHANNEL_NOT_OPEN"
         | "AMOUNT_NOT_INCREASING"
         | "EXCEEDS_DEPOSIT",
-      currentCommittedStroops: res[2],
+      currentCommittedUnits: res[2],
     };
   }
 
@@ -468,18 +468,18 @@ export class RedisChannelStore implements ChannelStore {
 
   async recordSettle(
     channelId: string,
-    newWithdrawnStroops: bigint,
+    newWithdrawnUnits: bigint,
     tx: RecentTxRecord,
   ): Promise<StoredChannelRecord | null> {
     const existing = await this.getChannel(channelId);
     if (!existing) return null;
-    const prev = BigInt(existing.withdrawnStroops);
-    const delta = newWithdrawnStroops > prev ? newWithdrawnStroops - prev : 0n;
+    const prev = BigInt(existing.withdrawnUnits);
+    const delta = newWithdrawnUnits > prev ? newWithdrawnUnits - prev : 0n;
 
     await this.redis.hset(
       this.channelKey(channelId),
-      "withdrawnStroops",
-      newWithdrawnStroops.toString(),
+      "withdrawnUnits",
+      newWithdrawnUnits.toString(),
       "updatedAt",
       new Date().toISOString(),
     );
@@ -490,18 +490,18 @@ export class RedisChannelStore implements ChannelStore {
 
   async recordClose(
     channelId: string,
-    finalWithdrawnStroops: bigint,
+    finalWithdrawnUnits: bigint,
     tx: RecentTxRecord,
   ): Promise<StoredChannelRecord | null> {
     const existing = await this.getChannel(channelId);
     if (!existing) return null;
-    const prev = BigInt(existing.withdrawnStroops);
-    const delta = finalWithdrawnStroops > prev ? finalWithdrawnStroops - prev : 0n;
+    const prev = BigInt(existing.withdrawnUnits);
+    const delta = finalWithdrawnUnits > prev ? finalWithdrawnUnits - prev : 0n;
 
     await this.redis.hset(
       this.channelKey(channelId),
-      "withdrawnStroops",
-      finalWithdrawnStroops.toString(),
+      "withdrawnUnits",
+      finalWithdrawnUnits.toString(),
       "status",
       "CLOSED",
       "updatedAt",
@@ -514,18 +514,18 @@ export class RedisChannelStore implements ChannelStore {
 
   async recordBilledUsage(
     channelId: string,
-    costStroops: bigint,
+    costUnits: bigint,
     promptTokens: number,
     completionTokens: number,
   ): Promise<StoredChannelRecord | null> {
     await this.recordRequestMetrics(promptTokens, completionTokens);
     const existing = await this.getChannel(channelId);
     if (!existing) return null;
-    const nextBilled = (BigInt(existing.billedStroops ?? "0") + costStroops).toString();
+    const nextBilled = (BigInt(existing.billedUnits ?? "0") + costUnits).toString();
     const nextTokens = existing.tokensMetered + promptTokens + completionTokens;
     await this.redis.hset(
       this.channelKey(channelId),
-      "billedStroops",
+      "billedUnits",
       nextBilled,
       "tokensMetered",
       String(nextTokens),
@@ -544,17 +544,17 @@ export class RedisChannelStore implements ChannelStore {
       .exec();
   }
 
-  async getStats(network: StellarNetwork): Promise<GatewayStats> {
+  async getStats(network: L1Network): Promise<GatewayStats> {
     const [channels, rawStats] = await Promise.all([
       this.listChannels(),
       this.redis.hgetall("inferenx:stats:global"),
     ]);
 
     const activeChannels = channels.filter((c) => c.status === "OPEN").length;
-    const totalSettledStroopsByAsset: Record<string, string> = {};
+    const totalSettledUnitsByAsset: Record<string, string> = {};
     for (const [k, v] of Object.entries(rawStats)) {
-      if (k.startsWith("totalSettledStroops:")) {
-        totalSettledStroopsByAsset[k.slice("totalSettledStroops:".length)] = v;
+      if (k.startsWith("totalSettledUnits:")) {
+        totalSettledUnitsByAsset[k.slice("totalSettledUnits:".length)] = v;
       }
     }
 
@@ -565,7 +565,7 @@ export class RedisChannelStore implements ChannelStore {
       totalRequests: Number(rawStats.totalRequests ?? "0"),
       totalPromptTokens: Number(rawStats.totalPromptTokens ?? "0"),
       totalCompletionTokens: Number(rawStats.totalCompletionTokens ?? "0"),
-      totalSettledStroopsByAsset,
+      totalSettledUnitsByAsset,
     };
   }
 
@@ -580,7 +580,7 @@ export class RedisChannelStore implements ChannelStore {
 
   private async incrementSettledAsset(assetCode: string, delta: bigint): Promise<void> {
     if (delta <= 0n) return;
-    const field = `totalSettledStroops:${assetCode}`;
+    const field = `totalSettledUnits:${assetCode}`;
     const prev = BigInt((await this.redis.hget("inferenx:stats:global", field)) ?? "0");
     await this.redis.hset("inferenx:stats:global", field, (prev + delta).toString());
   }
@@ -602,16 +602,16 @@ export class RedisChannelStore implements ChannelStore {
       funder: r.funder,
       recipient: r.recipient,
       commitmentKey: r.commitmentKey,
-      depositedStroops: r.depositedStroops,
-      withdrawnStroops: r.withdrawnStroops,
-      latestCommittedStroops: r.latestCommittedStroops,
+      depositedUnits: r.depositedUnits,
+      withdrawnUnits: r.withdrawnUnits,
+      latestCommittedUnits: r.latestCommittedUnits,
       latestSignatureHex: r.latestSignatureHex,
       status: r.status,
       refundWaitingPeriodLedgers: String(r.refundWaitingPeriodLedgers),
       closeEffectiveAtLedger:
         r.closeEffectiveAtLedger === null ? "" : String(r.closeEffectiveAtLedger),
       closeSends: String(r.closeSends),
-      billedStroops: r.billedStroops ?? "0",
+      billedUnits: r.billedUnits ?? "0",
       tokensMetered: String(r.tokensMetered),
       updatedAt: r.updatedAt,
     };
@@ -626,9 +626,9 @@ export class RedisChannelStore implements ChannelStore {
       funder: raw.funder ?? "",
       recipient: raw.recipient ?? "",
       commitmentKey: raw.commitmentKey ?? "",
-      depositedStroops: raw.depositedStroops ?? "0",
-      withdrawnStroops: raw.withdrawnStroops ?? "0",
-      latestCommittedStroops: raw.latestCommittedStroops ?? "0",
+      depositedUnits: raw.depositedUnits ?? "0",
+      withdrawnUnits: raw.withdrawnUnits ?? "0",
+      latestCommittedUnits: raw.latestCommittedUnits ?? "0",
       latestSignatureHex: raw.latestSignatureHex ?? "",
       status: (raw.status as ChannelStatus) ?? "OPEN",
       refundWaitingPeriodLedgers: Number(raw.refundWaitingPeriodLedgers ?? "0"),
@@ -637,7 +637,7 @@ export class RedisChannelStore implements ChannelStore {
           ? Number(raw.closeEffectiveAtLedger)
           : null,
       closeSends: Number(raw.closeSends ?? "0"),
-      billedStroops: raw.billedStroops ?? "0",
+      billedUnits: raw.billedUnits ?? "0",
       tokensMetered: Number(raw.tokensMetered ?? "0"),
       updatedAt: raw.updatedAt ?? new Date().toISOString(),
     };

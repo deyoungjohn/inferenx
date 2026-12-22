@@ -3,7 +3,7 @@ import {
   MockUpstreamProvider,
   createGatewayApp,
   loadGatewayConfig,
-  type StellarChannelService,
+  type ChainChannelService,
 } from "@inferenx/gateway";
 import { InferenxClient } from "@inferenx/sdk-client";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -30,21 +30,21 @@ describe("@inferenx/mcp-server 6-tool suite", () => {
 
     const config = loadGatewayConfig({
       NODE_ENV: "development",
-      STELLAR_NETWORK: "testnet",
+      CHAIN_NETWORK: "testnet",
       GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
       GATEWAY_SIGNER_SECRET_KEY: gatewayKp.secret(),
       UPSTREAM_PROVIDER: "mock",
     });
 
-    const stellar: StellarChannelService = {
+    const chain: ChainChannelService = {
       async getOnChainState() {
         return {
           from: funderKp.publicKey(),
           to: gatewayKp.publicKey(),
           token: ASSET_ID,
-          depositedStroops: 10_000_000n,
-          withdrawnStroops: 0n,
-          balanceStroops: 10_000_000n,
+          depositedUnits: 10_000_000n,
+          withdrawnUnits: 0n,
+          balanceUnits: 10_000_000n,
           refundWaitingPeriodLedgers: 10,
           closeEffectiveAtLedger: null,
         };
@@ -53,17 +53,17 @@ describe("@inferenx/mcp-server 6-tool suite", () => {
         return { valid: true, closeEffectiveAtLedger: null };
       },
       async settleChannel() {
-        return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/tx/a" };
+        return { txHash: "a".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/a" };
       },
       async closeChannel() {
-        return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/tx/b" };
+        return { txHash: "b".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/b" };
       },
     };
 
     const app = createGatewayApp({
       config,
       store: new InMemoryChannelStore(),
-      stellar,
+      chain,
       upstream: new MockUpstreamProvider({ chunkDelayMs: 1, promptTokens: 12 }),
       receiptSigner: gatewayKp,
       metering: { checkpointIntervalTokens: 4, checkpointDeadlineMs: 1500, graceTokens: 2 },
@@ -79,7 +79,7 @@ describe("@inferenx/mcp-server 6-tool suite", () => {
     await client.registerChannel({
       channelId: CHANNEL_ID,
       commitmentKey: commitmentKp.publicKey(),
-      assetCode: "XLM",
+      assetCode: "NATIVE",
     });
 
     const { handlers } = createInferenxMcpServer({

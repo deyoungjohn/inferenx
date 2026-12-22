@@ -10,7 +10,7 @@ import {
   InMemoryChannelStore,
   MockUpstreamProvider,
   OpenRouterUpstreamProvider,
-  SorobanChannelService,
+  RpcChainChannelService,
   TESTNET_DEFAULTS,
   createGatewayApp,
   loadGatewayConfig,
@@ -19,8 +19,8 @@ import { InferenxClient } from "../packages/sdk-client/src/index.js";
 import { Keypair } from "@stellar/stellar-sdk";
 
 /**
- * Phase 3 Automated Stellar Testnet E2E Lifecycle + Live Mode A SSE Metering Smoke Test:
- *   1. Generates fresh funder, commitment, and gateway keypairs & funds via Friendbot
+ * Phase 3 Automated Testnet E2E Lifecycle + Live Mode A SSE Metering Smoke Test:
+ *   1. Generates fresh funder, commitment, and gateway keypairs & funds via Testnet Faucet
  *   2. Opens a real one-way-channel via the deployed Testnet Channel Factory
  *   3. Runs Mode A streaming inference (`POST /v1/chat/completions`) with live mid-stream
  *      `mpp_checkpoint` off-chain signing (real OpenRouter if OPENROUTER_API_KEY is set,
@@ -28,12 +28,12 @@ import { Keypair } from "@stellar/stellar-sdk";
  *   4. Executes live on-chain `top_up()` on the open channel
  *   5. Executes incremental on-chain `settle()` while keeping the channel open
  *   6. Runs Turn 2 using automatic roll-forward prepaid credit (or top-up commitment)
- *   7. Executes cooperative `close()` and prints clickable Stellar Expert links for every tx
+ *   7. Executes cooperative `close()` and prints clickable L1 Expert links for every tx
  */
-async function fundViaFriendbot(publicKey: string): Promise<void> {
-  const res = await fetch(`https://friendbot.stellar.org?addr=${encodeURIComponent(publicKey)}`);
+async function fundViaTestnetFaucet(publicKey: string): Promise<void> {
+  const res = await fetch(`?addr=${encodeURIComponent(publicKey)}`);
   if (!res.ok) {
-    throw new Error(`Friendbot failed for ${publicKey}: ${res.status} ${await res.text()}`);
+    throw new Error(`Testnet Faucet failed for ${publicKey}: ${res.status} ${await res.text()}`);
   }
 }
 
@@ -44,7 +44,7 @@ async function main() {
   const assetContract =
     process.env.DEFAULT_ASSET_CONTRACT ?? TESTNET_DEFAULTS.defaultAssetContract;
   const assetCode =
-    assetContract === TESTNET_DEFAULTS.defaultAssetContract ? "XLM" : "USDC";
+    assetContract === TESTNET_DEFAULTS.defaultAssetContract ? "NATIVE" : "USDC";
 
   const funder = Keypair.random();
   const commitmentKp = Keypair.random();
@@ -56,27 +56,27 @@ async function main() {
   console.log("Upstream:  ", forceMock ? "mock (--mock-llm / no OPENROUTER_API_KEY)" : "openrouter");
   console.log("Funder:    ", funder.publicKey());
   console.log("Gateway:   ", gateway.publicKey());
-  console.log("Funding Testnet accounts via Friendbot...");
+  console.log("Funding Testnet accounts via Testnet Faucet...");
 
   await Promise.all([
-    fundViaFriendbot(funder.publicKey()),
-    fundViaFriendbot(gateway.publicKey()),
+    fundViaTestnetFaucet(funder.publicKey()),
+    fundViaTestnetFaucet(gateway.publicKey()),
   ]);
 
   const config = loadGatewayConfig({
     NODE_ENV: "development",
-    STELLAR_NETWORK: "testnet",
+    CHAIN_NETWORK: "testnet",
     CHANNEL_FACTORY_CONTRACT: factoryId,
     DEFAULT_ASSET_CONTRACT: assetContract,
     GATEWAY_RECIPIENT_PUBLIC_KEY: gateway.publicKey(),
     GATEWAY_SIGNER_SECRET_KEY: gateway.secret(),
-    MAX_CHANNEL_DEPOSIT_STROOPS: "100000000", // 10 XLM / USDC on testnet
+    MAX_CHANNEL_DEPOSIT_UNITS: "100000000", // 10 NATIVE / USDC on testnet
     UPSTREAM_PROVIDER: forceMock ? "mock" : "openrouter",
     OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY ?? "",
   });
 
   const store = new InMemoryChannelStore();
-  const stellar = new SorobanChannelService(config);
+  const chain = new RpcChainChannelService(config);
   const upstream = forceMock
     ? new MockUpstreamProvider({ chunkDelayMs: 5 })
     : new OpenRouterUpstreamProvider(config.openRouterApiKey);
@@ -84,7 +84,7 @@ async function main() {
   const app = createGatewayApp({
     config,
     store,
-    stellar,
+    chain,
     upstream,
     receiptSigner: gateway,
     metering: {
@@ -117,7 +117,7 @@ async function main() {
     funderKeypair: funder,
     commitmentKeypair: commitmentKp,
     recipientPublicKey: gateway.publicKey(),
-    initialDepositStroops: 10_000_000n, // 1.00 unit
+    initialDepositUnits: 10_000_000n, // 1.00 unit
     refundWaitingPeriodLedgers: 10,
   });
   console.log("   Channel ID: ", opened.channelId);
@@ -134,14 +134,14 @@ async function main() {
     messages: [
       {
         role: "user",
-        content: "In one short sentence, explain why pay-per-token AI inference fits Stellar.",
+        content: "In one short sentence, explain why pay-per-token AI inference fits L1.",
       },
     ],
     maxTokens: 64,
     expectedGatewayPublicKey: gateway.publicKey(),
     onCheckpoint: (cp) => {
       console.log(
-        `   [checkpoint] emitted=${cp.tokensEmitted} tokens -> signing cumulative=${cp.requiredCumulativeStroops} stroops`,
+        `   [checkpoint] emitted=${cp.tokensEmitted} tokens -> signing cumulative=${cp.requiredCumulativeUnits} units`,
       );
     },
   });
@@ -149,18 +149,18 @@ async function main() {
   console.log(
     "   Receipt:    ",
     streamRes.receipt
-      ? `cost=${streamRes.receipt.costStroops} stroops, tokens=${streamRes.receipt.promptTokens}+${streamRes.receipt.completionTokens}, verified=${streamRes.receiptVerified}`
+      ? `cost=${streamRes.receipt.costUnits} units, tokens=${streamRes.receipt.promptTokens}+${streamRes.receipt.completionTokens}, verified=${streamRes.receiptVerified}`
       : "MISSING",
   );
   if (!streamRes.receipt || !streamRes.receiptVerified) {
     throw new Error("Expected a cryptographically verified mpp_receipt");
   }
 
-  console.log("3. Topping up open channel on-chain (+5,000,000 stroops)...");
+  console.log("3. Topping up open channel on-chain (+5,000,000 units)...");
   const topUpRes = await client.topUpChannel({
     channelId: opened.channelId,
     funderKeypair: funder,
-    amountStroops: 5_000_000n,
+    amountUnits: 5_000_000n,
   });
   console.log("   Top-Up Tx:  ", topUpRes.explorerUrl);
 
@@ -179,7 +179,7 @@ async function main() {
   });
   console.log(
     "   Turn 2:     ",
-    `${turn2Res.content.trim()} (cost=${turn2Res.receipt?.costStroops} stroops, verified=${turn2Res.receiptVerified})`,
+    `${turn2Res.content.trim()} (cost=${turn2Res.receipt?.costUnits} units, verified=${turn2Res.receiptVerified})`,
   );
 
   const closeJson = await client.closeChannel(opened.channelId);

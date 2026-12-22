@@ -2,30 +2,30 @@ import type { GatewayConfig } from "./config.js";
 
 export interface MppChallengeOptions {
   intent: "channel" | "charge";
-  amountStroops: bigint;
+  amountUnits: bigint;
   assetCode: string;
   assetContract: string;
   description: string;
   channelId?: string;
-  cumulativeAmountStroops?: bigint;
+  cumulativeAmountUnits?: bigint;
 }
 
 /**
  * Builds an IETF HTTP Payment Authentication (`WWW-Authenticate: Payment ...`)
- * header aligned with MPP (`@stellar/mpp` + `mppx`) for both `channel` and `charge` intents.
+ * header aligned with MPP (`@chain/mpp` + `mppx`) for both `channel` and `charge` intents.
  */
 export function buildMppChallengeHeader(
   config: GatewayConfig,
   opts: MppChallengeOptions,
 ): string {
   const params: string[] = [
-    `method="stellar"`,
+    `method="chain"`,
     `intent="${opts.intent}"`,
     `network="${config.network}"`,
     `recipient="${config.gatewayRecipientPublicKey}"`,
     `asset="${opts.assetContract}"`,
     `currency="${opts.assetCode}"`,
-    `amount="${opts.amountStroops.toString()}"`,
+    `amount="${opts.amountUnits.toString()}"`,
     `factory="${config.channelFactoryContract}"`,
     `description="${opts.description.replace(/"/g, "'")}"`,
   ];
@@ -33,8 +33,8 @@ export function buildMppChallengeHeader(
   if (opts.channelId) {
     params.push(`channel="${opts.channelId}"`);
   }
-  if (opts.cumulativeAmountStroops !== undefined) {
-    params.push(`cumulativeAmount="${opts.cumulativeAmountStroops.toString()}"`);
+  if (opts.cumulativeAmountUnits !== undefined) {
+    params.push(`cumulativeAmount="${opts.cumulativeAmountUnits.toString()}"`);
   }
 
   return `Payment ${params.join(", ")}`;

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  calculateTokenCostStroops,
+  calculateTokenCostUnits,
   signReceipt,
   type MppCheckpointEvent,
   type SignedMppReceipt,
@@ -116,33 +116,33 @@ function formatNamedSseEvent(eventName: string, data: unknown): string {
 
 /**
  * Waits up to `deadlineMs` for the channel's cumulative commitment to reach at least
- * `requiredCumulativeStroops` while remaining in `OPEN` status.
+ * `requiredCumulativeUnits` while remaining in `OPEN` status.
  */
 async function waitForCommitmentThreshold(
   store: ChannelStore,
   notifier: CommitNotifier,
   channelId: string,
-  requiredCumulativeStroops: bigint,
+  requiredCumulativeUnits: bigint,
   deadlineMs: number,
-): Promise<{ ok: boolean; committedStroops: bigint; status: string }> {
+): Promise<{ ok: boolean; committedUnits: bigint; status: string }> {
   const deadline = Date.now() + deadlineMs;
 
   while (true) {
     const ch = await store.getChannel(channelId);
     if (!ch) {
-      return { ok: false, committedStroops: 0n, status: "NOT_FOUND" };
+      return { ok: false, committedUnits: 0n, status: "NOT_FOUND" };
     }
-    const committed = BigInt(ch.latestCommittedStroops);
+    const committed = BigInt(ch.latestCommittedUnits);
     if (ch.status !== "OPEN") {
-      return { ok: false, committedStroops: committed, status: ch.status };
+      return { ok: false, committedUnits: committed, status: ch.status };
     }
-    if (committed >= requiredCumulativeStroops) {
-      return { ok: true, committedStroops: committed, status: ch.status };
+    if (committed >= requiredCumulativeUnits) {
+      return { ok: true, committedUnits: committed, status: ch.status };
     }
 
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) {
-      return { ok: false, committedStroops: committed, status: ch.status };
+      return { ok: false, committedUnits: committed, status: ch.status };
     }
 
     await notifier.waitForUpdate(channelId, Math.min(remainingMs, 250));
@@ -173,7 +173,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
       let nextCheckpointAt = ctx.metering.checkpointIntervalTokens;
 
       const initialChannel = await ctx.store.getChannel(ctx.channelId);
-      const baseBilledStroops = BigInt(initialChannel?.billedStroops ?? "0");
+      const baseBilledUnits = BigInt(initialChannel?.billedUnits ?? "0");
 
       try {
         for await (const chunk of ctx.upstream.streamChatCompletion(
@@ -187,16 +187,16 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
             // Mode A: enforce mid-stream checkpoints every checkpointIntervalTokens
             if (ctx.mode === "stream-checkpoint" && emittedTokens >= nextCheckpointAt) {
               const targetOutputTokens = emittedTokens + ctx.metering.checkpointIntervalTokens;
-              const projectedTurnCost = calculateTokenCostStroops(
+              const projectedTurnCost = calculateTokenCostUnits(
                 ctx.promptTokensEstimate,
                 targetOutputTokens,
-                ctx.model.inputPriceStroopsPer1M,
-                ctx.model.outputPriceStroopsPer1M,
+                ctx.model.inputPriceUnitsPer1M,
+                ctx.model.outputPriceUnitsPer1M,
               );
-              const requiredCumulative = baseBilledStroops + projectedTurnCost;
+              const requiredCumulative = baseBilledUnits + projectedTurnCost;
 
               const currentRec = await ctx.store.getChannel(ctx.channelId);
-              const currentCommitted = BigInt(currentRec?.latestCommittedStroops ?? "0");
+              const currentCommitted = BigInt(currentRec?.latestCommittedUnits ?? "0");
 
               if (!currentRec || currentRec.status !== "OPEN") {
                 paymentAborted = true;
@@ -209,7 +209,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                   streamId,
                   channelId: ctx.channelId,
                   tokensEmitted: emittedTokens,
-                  requiredCumulativeStroops: requiredCumulative.toString(),
+                  requiredCumulativeUnits: requiredCumulative.toString(),
                   deadlineMs: ctx.metering.checkpointDeadlineMs,
                 };
                 enqueue(formatNamedSseEvent("mpp_checkpoint", checkpointEvent));
@@ -244,16 +244,16 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         }
 
         // Exact BigInt reconciliation
-        const exactCostStroops = calculateTokenCostStroops(
+        const exactCostUnits = calculateTokenCostUnits(
           finalPromptTokens,
           finalCompletionTokens,
-          ctx.model.inputPriceStroopsPer1M,
-          ctx.model.outputPriceStroopsPer1M,
+          ctx.model.inputPriceUnitsPer1M,
+          ctx.model.outputPriceUnitsPer1M,
         );
 
         const updatedChannel = await ctx.store.recordBilledUsage(
           ctx.channelId,
-          exactCostStroops,
+          exactCostUnits,
           finalPromptTokens,
           finalCompletionTokens,
         );
@@ -265,8 +265,8 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
             model: ctx.model.id,
             promptTokens: finalPromptTokens,
             completionTokens: finalCompletionTokens,
-            costStroops: exactCostStroops.toString(),
-            cumulativeCommittedStroops: updatedChannel?.latestCommittedStroops ?? "0",
+            costUnits: exactCostUnits.toString(),
+            cumulativeCommittedUnits: updatedChannel?.latestCommittedUnits ?? "0",
             timestamp: new Date().toISOString(),
           },
           ctx.receiptSigner,
@@ -321,16 +321,16 @@ export async function runNonStreamingCompletion(ctx: {
     }
   }
 
-  const exactCostStroops = calculateTokenCostStroops(
+  const exactCostUnits = calculateTokenCostUnits(
     promptTokens,
     completionTokens,
-    ctx.model.inputPriceStroopsPer1M,
-    ctx.model.outputPriceStroopsPer1M,
+    ctx.model.inputPriceUnitsPer1M,
+    ctx.model.outputPriceUnitsPer1M,
   );
 
   const updated = await ctx.store.recordBilledUsage(
     ctx.channelId,
-    exactCostStroops,
+    exactCostUnits,
     promptTokens,
     completionTokens,
   );
@@ -342,8 +342,8 @@ export async function runNonStreamingCompletion(ctx: {
       model: ctx.model.id,
       promptTokens,
       completionTokens,
-      costStroops: exactCostStroops.toString(),
-      cumulativeCommittedStroops: updated?.latestCommittedStroops ?? "0",
+      costUnits: exactCostUnits.toString(),
+      cumulativeCommittedUnits: updated?.latestCommittedUnits ?? "0",
       timestamp: new Date().toISOString(),
     },
     ctx.receiptSigner,

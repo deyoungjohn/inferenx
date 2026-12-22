@@ -13,7 +13,7 @@ describe("shared Zod schemas", () => {
   it("parses valid OpenAI chat completion requests with defaults", () => {
     const parsed = ChatCompletionRequestSchema.parse({
       model: "openai/gpt-4o-mini",
-      messages: [{ role: "user", content: "Hello Stellar" }],
+      messages: [{ role: "user", content: "Hello L1" }],
     });
     expect(parsed.stream).toBe(false);
     expect(parsed.model).toBe("openai/gpt-4o-mini");
@@ -24,7 +24,7 @@ describe("shared Zod schemas", () => {
       streamId: "str_123",
       channelId: SAMPLE_CONTRACT,
       tokensEmitted: 64,
-      requiredCumulativeStroops: "14200",
+      requiredCumulativeUnits: "14200",
       deadlineMs: 3000,
     });
     expect(evt.tokensEmitted).toBe(64);
@@ -33,13 +33,13 @@ describe("shared Zod schemas", () => {
   it("validates out-of-band channel commitment payloads", () => {
     const commit = ChannelCommitRequestSchema.parse({
       streamId: "str_123",
-      cumulativeAmountStroops: "14200",
+      cumulativeAmountUnits: "14200",
       signatureHex: "a".repeat(128),
     });
-    expect(commit.cumulativeAmountStroops).toBe("14200");
+    expect(commit.cumulativeAmountUnits).toBe("14200");
     expect(() =>
       ChannelCommitRequestSchema.parse({
-        cumulativeAmountStroops: "-5",
+        cumulativeAmountUnits: "-5",
         signatureHex: "a".repeat(128),
       }),
     ).toThrow();
@@ -58,10 +58,10 @@ describe("shared Zod schemas", () => {
       to,
       token: SAMPLE_CONTRACT,
       commitmentKey,
-      depositedStroops: "10000000",
-      withdrawnStroops: "0",
-      balanceStroops: "10000000",
-      latestCommittedStroops: "14200",
+      depositedUnits: "10000000",
+      withdrawnUnits: "0",
+      balanceUnits: "10000000",
+      latestCommittedUnits: "14200",
       refundWaitingPeriodLedgers: 120,
       closeEffectiveAtLedger: null,
       tokensMetered: 601,

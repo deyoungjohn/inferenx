@@ -1,16 +1,16 @@
 import { z } from "zod";
 
-export const StroopsStringSchema = z
+export const UnitsStringSchema = z
   .string()
-  .regex(/^\d+$/, "Must be a non-negative integer string in stroops");
+  .regex(/^\d+$/, "Must be a non-negative integer string in units");
 
-export const StellarContractIdSchema = z
+export const ContractIdSchema = z
   .string()
-  .regex(/^C[A-Z2-7]{55}$/, "Must be a valid Soroban C... contract ID");
+  .regex(/^C[A-Z2-7]{55}$/, "Must be a valid Contract C... contract ID");
 
-export const StellarPublicKeySchema = z
+export const AccountPublicKeySchema = z
   .string()
-  .regex(/^G[A-Z2-7]{55}$/, "Must be a valid Stellar G... public key");
+  .regex(/^G[A-Z2-7]{55}$/, "Must be a valid L1 G... public key");
 
 export const ChatMessageSchema = z.object({
   role: z.enum(["system", "user", "assistant", "tool"]),
@@ -37,8 +37,8 @@ export const ModelPricingSchema = z.object({
   id: z.string().min(1),
   provider: z.string().min(1),
   contextWindow: z.number().int().positive(),
-  inputPriceStroopsPer1M: StroopsStringSchema,
-  outputPriceStroopsPer1M: StroopsStringSchema,
+  inputPriceUnitsPer1M: UnitsStringSchema,
+  outputPriceUnitsPer1M: UnitsStringSchema,
   inputPriceUsdPer1M: z.string(),
   outputPriceUsdPer1M: z.string(),
   supportsStreaming: z.boolean(),
@@ -55,9 +55,9 @@ export const ModelsListResponseSchema = z.object({
 
 export const MppCheckpointEventSchema = z.object({
   streamId: z.string().min(1),
-  channelId: StellarContractIdSchema,
+  channelId: ContractIdSchema,
   tokensEmitted: z.number().int().nonnegative(),
-  requiredCumulativeStroops: StroopsStringSchema,
+  requiredCumulativeUnits: UnitsStringSchema,
   deadlineMs: z.number().int().positive(),
 });
 
@@ -65,19 +65,19 @@ export type MppCheckpointEvent = z.infer<typeof MppCheckpointEventSchema>;
 
 export const MppReceiptPayloadSchema = z.object({
   requestId: z.string().min(1),
-  channelId: StellarContractIdSchema,
+  channelId: ContractIdSchema,
   model: z.string().min(1),
   promptTokens: z.number().int().nonnegative(),
   completionTokens: z.number().int().nonnegative(),
-  costStroops: StroopsStringSchema,
-  cumulativeCommittedStroops: StroopsStringSchema,
+  costUnits: UnitsStringSchema,
+  cumulativeCommittedUnits: UnitsStringSchema,
   timestamp: z.string().datetime(),
 });
 
 export type MppReceiptPayload = z.infer<typeof MppReceiptPayloadSchema>;
 
 export const SignedMppReceiptSchema = MppReceiptPayloadSchema.extend({
-  gatewayPublicKey: StellarPublicKeySchema,
+  gatewayPublicKey: AccountPublicKeySchema,
   gatewaySignature: z.string().regex(/^[0-9a-f]+$/i, "Must be a hex-encoded ed25519 signature"),
 });
 
@@ -85,7 +85,7 @@ export type SignedMppReceipt = z.infer<typeof SignedMppReceiptSchema>;
 
 export const ChannelCommitRequestSchema = z.object({
   streamId: z.string().min(1).optional(),
-  cumulativeAmountStroops: StroopsStringSchema,
+  cumulativeAmountUnits: UnitsStringSchema,
   signatureHex: z.string().regex(/^[0-9a-f]{128}$/i, "Must be a 64-byte hex ed25519 signature"),
 });
 
@@ -94,17 +94,17 @@ export type ChannelCommitRequest = z.infer<typeof ChannelCommitRequestSchema>;
 export const ChannelStatusEnum = z.enum(["OPEN", "CLOSING", "CLOSED"]);
 
 export const ChannelStateSchema = z.object({
-  channelId: StellarContractIdSchema,
+  channelId: ContractIdSchema,
   network: z.enum(["testnet", "mainnet"]),
   status: ChannelStatusEnum,
-  from: StellarPublicKeySchema,
-  to: StellarPublicKeySchema,
-  token: StellarContractIdSchema,
-  commitmentKey: StellarPublicKeySchema,
-  depositedStroops: StroopsStringSchema,
-  withdrawnStroops: StroopsStringSchema,
-  balanceStroops: StroopsStringSchema,
-  latestCommittedStroops: StroopsStringSchema,
+  from: AccountPublicKeySchema,
+  to: AccountPublicKeySchema,
+  token: ContractIdSchema,
+  commitmentKey: AccountPublicKeySchema,
+  depositedUnits: UnitsStringSchema,
+  withdrawnUnits: UnitsStringSchema,
+  balanceUnits: UnitsStringSchema,
+  latestCommittedUnits: UnitsStringSchema,
   refundWaitingPeriodLedgers: z.number().int().nonnegative(),
   closeEffectiveAtLedger: z.number().int().nonnegative().nullable(),
   tokensMetered: z.number().int().nonnegative(),
@@ -120,7 +120,7 @@ export const GatewayStatsSchema = z.object({
   totalRequests: z.number().int().nonnegative(),
   totalPromptTokens: z.number().int().nonnegative(),
   totalCompletionTokens: z.number().int().nonnegative(),
-  totalSettledStroopsByAsset: z.record(z.string(), StroopsStringSchema),
+  totalSettledUnitsByAsset: z.record(z.string(), UnitsStringSchema),
 });
 
 export type GatewayStats = z.infer<typeof GatewayStatsSchema>;

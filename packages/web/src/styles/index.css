@@ -215,7 +215,7 @@
   animation: marqueeUp 30s linear infinite;
 }
 
-/* Rotating circular arc marquee for Stellar stablecoins */
+/* Rotating circular arc marquee for L1 stablecoins */
 @keyframes arcOrbit {
   0% {
     transform: rotate(0deg);

@@ -15,8 +15,8 @@ export function serializeReceiptPayload(payload: MppReceiptPayload): Buffer {
   const canonical = JSON.stringify({
     channelId: validated.channelId,
     completionTokens: validated.completionTokens,
-    costStroops: validated.costStroops,
-    cumulativeCommittedStroops: validated.cumulativeCommittedStroops,
+    costUnits: validated.costUnits,
+    cumulativeCommittedUnits: validated.cumulativeCommittedUnits,
     model: validated.model,
     promptTokens: validated.promptTokens,
     requestId: validated.requestId,
@@ -26,7 +26,7 @@ export function serializeReceiptPayload(payload: MppReceiptPayload): Buffer {
 }
 
 /**
- * Signs a receipt payload using a Stellar ed25519 Keypair (or S... secret key).
+ * Signs a receipt payload using a L1 ed25519 Keypair (or S... secret key).
  */
 export function signReceipt(
   payload: MppReceiptPayload,

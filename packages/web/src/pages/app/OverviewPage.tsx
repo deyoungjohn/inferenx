@@ -9,8 +9,8 @@ import {
   type GatewayStatsResponse,
   VERIFIED_TESTNET_TXS,
   fetchGatewayStats,
-  formatUsdFromStroops,
-  shortenStellarAddress,
+  formatUsdFromUnits,
+  shortenAddress,
 } from "../../lib/gateway";
 
 export function OverviewPage() {
@@ -38,7 +38,7 @@ export function OverviewPage() {
 
   const totalTokens =
     (stats?.totalPromptTokens ?? 0) + (stats?.totalCompletionTokens ?? 0);
-  const totalSettledStroops = Object.values(stats?.totalSettledStroopsByAsset ?? {}).reduce(
+  const totalSettledUnits = Object.values(stats?.totalSettledUnitsByAsset ?? {}).reduce(
     (sum, v) => sum + BigInt(v || "0"),
     0n,
   );
@@ -56,9 +56,9 @@ export function OverviewPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow={`Stellar ${health?.network ?? "testnet"} · Gateway Overview`}
+        eyebrow={`L1 ${health?.network ?? "testnet"} · Gateway Overview`}
         title="Overview"
-        subtitle="Live metering telemetry, active Soroban payment channels, and verifiable on-chain settlements."
+        subtitle="Live metering telemetry, active L1 Contract payment channels, and verifiable on-chain settlements."
         actions={
           <>
             <Link
@@ -102,7 +102,7 @@ export function OverviewPage() {
         <KpiCard
           label="Active Channels"
           value={stats ? `${stats.activeChannels} / ${stats.totalChannels}` : "—"}
-          hint="Open Soroban one-way channels"
+          hint="Open L1 Contract one-way channels"
         />
         <KpiCard
           label="Tokens Metered"
@@ -115,9 +115,9 @@ export function OverviewPage() {
         />
         <KpiCard
           label="Settled Volume"
-          value={stats ? formatUsdFromStroops(totalSettledStroops) : "$0.00"}
+          value={stats ? formatUsdFromUnits(totalSettledUnits) : "$0.00"}
           tone="accent"
-          hint={`${totalSettledStroops.toString()} stroops on-chain`}
+          hint={`${totalSettledUnits.toString()} units on-chain`}
         />
       </div>
 
@@ -129,7 +129,7 @@ export function OverviewPage() {
           title="On-Chain Channel Activity"
           subtitle={
             showingVerifiedFallback
-              ? "Verified Stellar Testnet proofs (live gateway txs appear automatically)."
+              ? "Verified Testnet proofs (live gateway txs appear automatically)."
               : "Live settlements, opens, top-ups, and closes."
           }
           action={
@@ -160,10 +160,10 @@ export function OverviewPage() {
                       </span>
                     </td>
                     <td className="py-2.5 pr-3 text-fg-secondary">
-                      {shortenStellarAddress(tx.channelId, 6, 5)}
+                      {shortenAddress(tx.channelId, 6, 5)}
                     </td>
                     <td className="py-2.5 pr-3 tabular-nums text-fg">
-                      {tx.amountStroops} stroops
+                      {tx.amountUnits} units
                     </td>
                     <td className="py-2.5 text-right">
                       <a

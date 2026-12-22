@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { StellarNetwork } from "@inferenx/shared";
+import type { L1Network } from "@inferenx/shared";
 import {
   Account,
   Contract,
@@ -12,24 +12,24 @@ import {
 
 const SIMULATION_DUMMY_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
-export interface SorobanNetworkConfig {
-  network: StellarNetwork;
+export interface RpcNetworkConfig {
+  network: L1Network;
   rpcUrl: string;
   networkPassphrase: string;
 }
 
-export function getStellarExpertTxUrl(network: StellarNetwork, txHash: string): string {
+export function getL1ExpertTxUrl(network: L1Network, txHash: string): string {
   const seg = network === "mainnet" ? "public" : "testnet";
-  return `https://stellar.expert/explorer/${seg}/tx/${txHash}`;
+  return `https://explorer.inferenx.dev/explorer/${seg}/tx/${txHash}`;
 }
 
-export function getStellarExpertContractUrl(network: StellarNetwork, contractId: string): string {
+export function getL1ExpertContractUrl(network: L1Network, contractId: string): string {
   const seg = network === "mainnet" ? "public" : "testnet";
-  return `https://stellar.expert/explorer/${seg}/contract/${contractId}`;
+  return `https://explorer.inferenx.dev/explorer/${seg}/contract/${contractId}`;
 }
 
-export async function submitSorobanOperation(
-  net: SorobanNetworkConfig,
+export async function submitContractOperation(
+  net: RpcNetworkConfig,
   signer: Keypair,
   operation: ReturnType<Contract["call"]>,
 ): Promise<{ txHash: string; explorerUrl: string; returnValue?: unknown }> {
@@ -48,7 +48,7 @@ export async function submitSorobanOperation(
   prepared.sign(signer);
   const sendRes = await server.sendTransaction(prepared);
   if (sendRes.status === "ERROR") {
-    throw new Error(`Soroban sendTransaction error: ${JSON.stringify(sendRes)}`);
+    throw new Error(`Contract sendTransaction error: ${JSON.stringify(sendRes)}`);
   }
 
   for (let i = 0; i < 30; i += 1) {
@@ -56,17 +56,17 @@ export async function submitSorobanOperation(
     if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
       return {
         txHash: sendRes.hash,
-        explorerUrl: getStellarExpertTxUrl(net.network, sendRes.hash),
+        explorerUrl: getL1ExpertTxUrl(net.network, sendRes.hash),
         returnValue: status.returnValue ? scValToNative(status.returnValue) : undefined,
       };
     }
     if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`Soroban transaction failed on-chain: ${sendRes.hash}`);
+      throw new Error(`Contract transaction failed on-chain: ${sendRes.hash}`);
     }
     await new Promise((r) => setTimeout(r, 1500));
   }
 
-  throw new Error(`Timed out waiting for Soroban tx ${sendRes.hash}`);
+  throw new Error(`Timed out waiting for Contract tx ${sendRes.hash}`);
 }
 
 /**
@@ -74,20 +74,20 @@ export async function submitSorobanOperation(
  * open(salt: BytesN<32>, token: Address, from: Address, commitment_key: BytesN<32>, to: Address, amount: i128, refund_waiting_period: u32) -> Address
  */
 export async function openChannelOnChain(params: {
-  net: SorobanNetworkConfig;
+  net: RpcNetworkConfig;
   factoryContractId: string;
   assetContractId: string;
   funderKeypair: Keypair;
   commitmentKeypair: Keypair;
   recipientPublicKey: string;
-  initialDepositStroops: bigint;
+  initialDepositUnits: bigint;
   refundWaitingPeriodLedgers: number;
   salt?: Buffer;
 }): Promise<{ channelId: string; contractUrl: string; txHash: string; explorerUrl: string }> {
   const factory = new Contract(params.factoryContractId);
   const salt = params.salt ?? randomBytes(32);
 
-  const res = await submitSorobanOperation(
+  const res = await submitContractOperation(
     params.net,
     params.funderKeypair,
     factory.call(
@@ -97,7 +97,7 @@ export async function openChannelOnChain(params: {
       nativeToScVal(params.funderKeypair.publicKey(), { type: "address" }),
       nativeToScVal(params.commitmentKeypair.rawPublicKey(), { type: "bytes" }),
       nativeToScVal(params.recipientPublicKey, { type: "address" }),
-      nativeToScVal(params.initialDepositStroops, { type: "i128" }),
+      nativeToScVal(params.initialDepositUnits, { type: "i128" }),
       nativeToScVal(params.refundWaitingPeriodLedgers, { type: "u32" }),
     ),
   );
@@ -105,34 +105,34 @@ export async function openChannelOnChain(params: {
   const channelId = String(res.returnValue);
   return {
     channelId,
-    contractUrl: getStellarExpertContractUrl(params.net.network, channelId),
+    contractUrl: getL1ExpertContractUrl(params.net.network, channelId),
     txHash: res.txHash,
     explorerUrl: res.explorerUrl,
   };
 }
 
 export async function topUpChannelOnChain(params: {
-  net: SorobanNetworkConfig;
+  net: RpcNetworkConfig;
   channelId: string;
   funderKeypair: Keypair;
-  amountStroops: bigint;
+  amountUnits: bigint;
 }): Promise<{ txHash: string; explorerUrl: string }> {
   const ch = new Contract(params.channelId);
-  const res = await submitSorobanOperation(
+  const res = await submitContractOperation(
     params.net,
     params.funderKeypair,
-    ch.call("top_up", nativeToScVal(params.amountStroops, { type: "i128" })),
+    ch.call("top_up", nativeToScVal(params.amountUnits, { type: "i128" })),
   );
   return { txHash: res.txHash, explorerUrl: res.explorerUrl };
 }
 
 export async function closeStartOnChain(params: {
-  net: SorobanNetworkConfig;
+  net: RpcNetworkConfig;
   channelId: string;
   funderKeypair: Keypair;
 }): Promise<{ txHash: string; explorerUrl: string }> {
   const ch = new Contract(params.channelId);
-  const res = await submitSorobanOperation(
+  const res = await submitContractOperation(
     params.net,
     params.funderKeypair,
     ch.call("close_start"),
@@ -141,12 +141,12 @@ export async function closeStartOnChain(params: {
 }
 
 export async function refundChannelOnChain(params: {
-  net: SorobanNetworkConfig;
+  net: RpcNetworkConfig;
   channelId: string;
   funderKeypair: Keypair;
 }): Promise<{ txHash: string; explorerUrl: string }> {
   const ch = new Contract(params.channelId);
-  const res = await submitSorobanOperation(
+  const res = await submitContractOperation(
     params.net,
     params.funderKeypair,
     ch.call("refund"),
@@ -155,13 +155,13 @@ export async function refundChannelOnChain(params: {
 }
 
 /**
- * Simulates Channel::prepare_commitment(amount) on Soroban RPC and signs the returned
+ * Simulates Channel::prepare_commitment(amount) on Contract RPC and signs the returned
  * XDR commitment bytes with the ed25519 commitmentKeypair.
  */
 export async function signChannelCommitment(params: {
-  net: SorobanNetworkConfig;
+  net: RpcNetworkConfig;
   channelId: string;
-  cumulativeAmountStroops: bigint;
+  cumulativeAmountUnits: bigint;
   commitmentKeypair: Keypair;
 }): Promise<string> {
   const server = new rpc.Server(params.net.rpcUrl);
@@ -175,7 +175,7 @@ export async function signChannelCommitment(params: {
     .addOperation(
       ch.call(
         "prepare_commitment",
-        nativeToScVal(params.cumulativeAmountStroops, { type: "i128" }),
+        nativeToScVal(params.cumulativeAmountUnits, { type: "i128" }),
       ),
     )
     .setTimeout(30)

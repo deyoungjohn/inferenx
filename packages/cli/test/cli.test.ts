@@ -6,7 +6,7 @@ import {
   MockUpstreamProvider,
   createGatewayApp,
   loadGatewayConfig,
-  type StellarChannelService,
+  type ChainChannelService,
 } from "@inferenx/gateway";
 import { InferenxClient } from "@inferenx/sdk-client";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -31,13 +31,13 @@ describe("@inferenx/cli", () => {
     const parsed = parseArgv([
       "chat",
       "Hello",
-      "Stellar",
+      "L1",
       "--model",
       "openai/gpt-4o-mini",
       "--max-tokens=32",
     ]);
     expect(parsed.command).toBe("chat");
-    expect(parsed.positionals).toEqual(["Hello", "Stellar"]);
+    expect(parsed.positionals).toEqual(["Hello", "L1"]);
     expect(parsed.flags.model).toBe("openai/gpt-4o-mini");
     expect(parsed.flags["max-tokens"]).toBe("32");
   });
@@ -53,21 +53,21 @@ describe("@inferenx/cli", () => {
 
       const config = loadGatewayConfig({
         NODE_ENV: "development",
-        STELLAR_NETWORK: "testnet",
+        CHAIN_NETWORK: "testnet",
         GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
         GATEWAY_SIGNER_SECRET_KEY: gatewayKp.secret(),
         UPSTREAM_PROVIDER: "mock",
       });
 
-      const stellar: StellarChannelService = {
+      const chain: ChainChannelService = {
         async getOnChainState() {
           return {
             from: funderKp.publicKey(),
             to: gatewayKp.publicKey(),
             token: ASSET_ID,
-            depositedStroops: 10_000_000n,
-            withdrawnStroops: 0n,
-            balanceStroops: 10_000_000n,
+            depositedUnits: 10_000_000n,
+            withdrawnUnits: 0n,
+            balanceUnits: 10_000_000n,
             refundWaitingPeriodLedgers: 10,
             closeEffectiveAtLedger: null,
           };
@@ -76,17 +76,17 @@ describe("@inferenx/cli", () => {
           return { valid: true, closeEffectiveAtLedger: null };
         },
         async settleChannel() {
-          return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/tx/a" };
+          return { txHash: "a".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/a" };
         },
         async closeChannel() {
-          return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/tx/b" };
+          return { txHash: "b".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/b" };
         },
       };
 
       const app = createGatewayApp({
         config,
         store: new InMemoryChannelStore(),
-        stellar,
+        chain,
         upstream: new MockUpstreamProvider({ chunkDelayMs: 1, promptTokens: 10 }),
         receiptSigner: gatewayKp,
         metering: { checkpointIntervalTokens: 4, checkpointDeadlineMs: 1500, graceTokens: 2 },
@@ -102,7 +102,7 @@ describe("@inferenx/cli", () => {
       await client.registerChannel({
         channelId: CHANNEL_ID,
         commitmentKey: commitmentKp.publicKey(),
-        assetCode: "XLM",
+        assetCode: "NATIVE",
       });
 
       saveSession(
@@ -110,7 +110,7 @@ describe("@inferenx/cli", () => {
           gatewayUrl: "http://inferenx.local",
           network: "testnet",
           channelId: CHANNEL_ID,
-          assetCode: "XLM",
+          assetCode: "NATIVE",
           funderSecret: funderKp.secret(),
           commitmentSecret: commitmentKp.secret(),
           updatedAt: new Date().toISOString(),
@@ -137,7 +137,7 @@ describe("@inferenx/cli", () => {
       err = "";
       expect(
         await runCli(
-          ["chat", "Explain", "Stellar", "--model", "anthropic/claude-sonnet-4", "--session", sessionPath],
+          ["chat", "Explain", "L1", "--model", "anthropic/claude-sonnet-4", "--session", sessionPath],
           io,
         ),
       ).toBe(0);
@@ -148,7 +148,7 @@ describe("@inferenx/cli", () => {
 
       out = "";
       expect(await runCli(["close", "--session", sessionPath], io)).toBe(0);
-      expect(out).toContain("https://stellar.expert/tx/b");
+      expect(out).toContain("https://explorer.inferenx.dev/tx/b");
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

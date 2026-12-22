@@ -2,7 +2,7 @@
   "name": "inferenx",
   "version": "0.1.0",
   "private": true,
-  "description": "Pay-per-token AI inference gateway over Stellar MPP one-way payment channels (Protocol 30 Bell)",
+  "description": "Pay-per-token AI inference gateway over MPP one-way payment channels",
   "packageManager": "pnpm@10.6.5",
   "engines": {
     "node": ">=22.12.0",
@@ -21,7 +21,8 @@
     "dev": "pnpm --parallel --filter @inferenx/gateway --filter @inferenx/web run dev",
     "dev:gateway": "pnpm --filter @inferenx/gateway run dev",
     "dev:web": "pnpm --filter @inferenx/web run dev",
-    "demo:e2e": "pnpm run build && pnpm --filter @inferenx/sdk-client run demo:e2e"
+    "demo:e2e": "pnpm run build && pnpm --filter @inferenx/sdk-client run demo:e2e",
+    "test:stealth": "node scripts/test-stealth.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

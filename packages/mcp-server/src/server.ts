@@ -1,5 +1,5 @@
 import { InferenxClient } from "@inferenx/sdk-client";
-import { parseDecimalToStroops, type StellarNetwork } from "@inferenx/shared";
+import { parseDecimalToUnits, type L1Network } from "@inferenx/shared";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import { z } from "zod";
 export interface InferenxMcpOptions {
   client?: InferenxClient;
   gatewayUrl?: string;
-  network?: StellarNetwork;
+  network?: L1Network;
   defaultFunderSecret?: string;
   defaultCommitmentSecret?: string;
   defaultChannelId?: string;
@@ -56,7 +56,7 @@ function asToolResult(data: unknown) {
 }
 
 /**
- * Creates the Inferenx MCP Server exposing all 6 pay-per-token Stellar MPP tools:
+ * Creates the Inferenx MCP Server exposing all 6 pay-per-token L1 MPP tools:
  *  - inferenx_list_models
  *  - inferenx_open_channel
  *  - inferenx_chat
@@ -69,8 +69,8 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
   handlers: InferenxMcpToolHandlers;
   channelSecrets: Map<string, ManagedChannelSecrets>;
 } {
-  const network: StellarNetwork =
-    options.network ?? (process.env.STELLAR_NETWORK === "mainnet" ? "mainnet" : "testnet");
+  const network: L1Network =
+    options.network ?? (process.env.CHAIN_NETWORK === "mainnet" ? "mainnet" : "testnet");
   const gatewayUrl =
     options.gatewayUrl ?? process.env.INFERENX_GATEWAY_URL ?? "http://localhost:8787";
 
@@ -79,8 +79,8 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
     new InferenxClient({
       gatewayUrl,
       network,
-      rpcUrl: process.env.STELLAR_RPC_URL,
-      networkPassphrase: process.env.STELLAR_NETWORK_PASSPHRASE,
+      rpcUrl: process.env.CHAIN_RPC_URL,
+      networkPassphrase: process.env.CHAIN_NETWORK_PASSPHRASE,
     });
 
   const channelSecrets = new Map<string, ManagedChannelSecrets>();
@@ -147,16 +147,16 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
 
       const funderKeypair = Keypair.fromSecret(funderSecret);
       const commitmentKeypair = Keypair.random();
-      const depositStroops = parseDecimalToStroops(args.depositDecimal);
+      const depositUnits = parseDecimalToUnits(args.depositDecimal);
 
       const opened = await client.openChannel({
         factoryContractId,
         assetContractId,
-        assetCode: args.assetCode ?? (network === "mainnet" ? "USDC" : "XLM"),
+        assetCode: args.assetCode ?? (network === "mainnet" ? "USDC" : "NATIVE"),
         funderKeypair,
         commitmentKeypair,
         recipientPublicKey,
-        initialDepositStroops: depositStroops,
+        initialDepositUnits: depositUnits,
         refundWaitingPeriodLedgers: args.refundWaitingPeriodLedgers,
       });
 
@@ -169,7 +169,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         contractUrl: opened.contractUrl,
         openTxHash: opened.txHash,
         openTxUrl: opened.explorerUrl,
-        depositStroops: depositStroops.toString(),
+        depositUnits: depositUnits.toString(),
       };
     },
 
@@ -238,15 +238,15 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         throw new Error("funderSecret (or INFERENX_FUNDER_SECRET) is required to top up.");
       }
 
-      const amountStroops = parseDecimalToStroops(args.amountDecimal);
+      const amountUnits = parseDecimalToUnits(args.amountDecimal);
       const res = await client.topUpChannel({
         channelId,
         funderKeypair,
-        amountStroops,
+        amountUnits,
       });
       return {
         channelId,
-        amountStroops: amountStroops.toString(),
+        amountUnits: amountUnits.toString(),
         txHash: res.txHash,
         explorerUrl: res.explorerUrl,
       };
@@ -270,7 +270,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
     "inferenx_list_models",
     {
       description:
-        "List available LLM models on the Inferenx gateway with exact 7-decimal Stellar SEP-41 stroop and USD per-1M token pricing.",
+        "List available LLM models on the Inferenx gateway with exact 7-decimal L1 SEP-41 unit and USD per-1M token pricing.",
       inputSchema: {
         limit: z.number().int().positive().max(100).optional(),
       },
@@ -282,11 +282,11 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
     "inferenx_open_channel",
     {
       description:
-        "Open a new Stellar Protocol 30 one-way payment channel via the Inferenx Factory contract and register it with the gateway.",
+        "Open a new L1 Channel Protocol one-way payment channel via the Inferenx Factory contract and register it with the gateway.",
       inputSchema: {
         depositDecimal: z.string().describe("Initial deposit amount in token units, e.g. '1.0'"),
-        funderSecret: z.string().optional().describe("Stellar S... secret key of the funder"),
-        assetCode: z.string().optional().describe("Asset code such as USDC or XLM"),
+        funderSecret: z.string().optional().describe("L1 S... secret key of the funder"),
+        assetCode: z.string().optional().describe("Asset code such as USDC or NATIVE"),
         assetContractId: z.string().optional().describe("Optional SEP-41 token contract ID (C...)"),
         refundWaitingPeriodLedgers: z.number().int().positive().optional(),
       },
@@ -298,7 +298,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
     "inferenx_chat",
     {
       description:
-        "Run a Mode A pay-per-token streaming LLM completion over an open Stellar MPP payment channel with automatic mid-stream checkpoint signing and signed mpp_receipt verification.",
+        "Run a Mode A pay-per-token streaming LLM completion over an open L1 MPP payment channel with automatic mid-stream checkpoint signing and signed mpp_receipt verification.",
       inputSchema: {
         prompt: z.string().min(1),
         model: z.string().default("openai/gpt-4o-mini"),
@@ -315,7 +315,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
     "inferenx_channel_status",
     {
       description:
-        "Inspect live on-chain balance, deposited/withdrawn totals, and off-chain cumulative commitment state for an Inferenx Stellar payment channel.",
+        "Inspect live on-chain balance, deposited/withdrawn totals, and off-chain cumulative commitment state for an Inferenx L1 payment channel.",
       inputSchema: {
         channelId: z.string().optional(),
       },

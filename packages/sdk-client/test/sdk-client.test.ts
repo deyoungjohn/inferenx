@@ -3,7 +3,7 @@ import {
   MockUpstreamProvider,
   createGatewayApp,
   loadGatewayConfig,
-  type StellarChannelService,
+  type ChainChannelService,
 } from "@inferenx/gateway";
 import { Keypair } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
@@ -28,21 +28,21 @@ describe("@inferenx/sdk-client InferenxClient", () => {
 
     const config = loadGatewayConfig({
       NODE_ENV: "development",
-      STELLAR_NETWORK: "testnet",
+      CHAIN_NETWORK: "testnet",
       GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
       GATEWAY_SIGNER_SECRET_KEY: gatewayKp.secret(),
       UPSTREAM_PROVIDER: "mock",
     });
 
-    const stellar: StellarChannelService = {
+    const chain: ChainChannelService = {
       async getOnChainState() {
         return {
           from: funderKp.publicKey(),
           to: gatewayKp.publicKey(),
           token: ASSET_ID,
-          depositedStroops: 10_000_000n,
-          withdrawnStroops: 0n,
-          balanceStroops: 10_000_000n,
+          depositedUnits: 10_000_000n,
+          withdrawnUnits: 0n,
+          balanceUnits: 10_000_000n,
           refundWaitingPeriodLedgers: 10,
           closeEffectiveAtLedger: null,
         };
@@ -51,17 +51,17 @@ describe("@inferenx/sdk-client InferenxClient", () => {
         return { valid: true, closeEffectiveAtLedger: null };
       },
       async settleChannel() {
-        return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/tx/a" };
+        return { txHash: "a".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/a" };
       },
       async closeChannel() {
-        return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/tx/b" };
+        return { txHash: "b".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/b" };
       },
     };
 
     const app = createGatewayApp({
       config,
       store: new InMemoryChannelStore(),
-      stellar,
+      chain,
       upstream: new MockUpstreamProvider({ chunkDelayMs: 1, promptTokens: 15 }),
       receiptSigner: gatewayKp,
       metering: {
@@ -81,7 +81,7 @@ describe("@inferenx/sdk-client InferenxClient", () => {
     await client.registerChannel({
       channelId: CHANNEL_ID,
       commitmentKey: commitmentKp.publicKey(),
-      assetCode: "XLM",
+      assetCode: "NATIVE",
     });
 
     const streamedTokens: string[] = [];
@@ -109,21 +109,21 @@ describe("@inferenx/sdk-client InferenxClient", () => {
 
     const config = loadGatewayConfig({
       NODE_ENV: "development",
-      STELLAR_NETWORK: "testnet",
+      CHAIN_NETWORK: "testnet",
       GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
       GATEWAY_SIGNER_SECRET_KEY: gatewayKp.secret(),
       UPSTREAM_PROVIDER: "mock",
     });
 
-    const stellar: StellarChannelService = {
+    const chain: ChainChannelService = {
       async getOnChainState() {
         return {
           from: funderKp.publicKey(),
           to: gatewayKp.publicKey(),
           token: ASSET_ID,
-          depositedStroops: 10_000_000n,
-          withdrawnStroops: 0n,
-          balanceStroops: 10_000_000n,
+          depositedUnits: 10_000_000n,
+          withdrawnUnits: 0n,
+          balanceUnits: 10_000_000n,
           refundWaitingPeriodLedgers: 10,
           closeEffectiveAtLedger: null,
         };
@@ -132,17 +132,17 @@ describe("@inferenx/sdk-client InferenxClient", () => {
         return { valid: true, closeEffectiveAtLedger: null };
       },
       async settleChannel() {
-        return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/tx/a" };
+        return { txHash: "a".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/a" };
       },
       async closeChannel() {
-        return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/tx/b" };
+        return { txHash: "b".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/b" };
       },
     };
 
     const app = createGatewayApp({
       config,
       store: new InMemoryChannelStore(),
-      stellar,
+      chain,
       upstream: new MockUpstreamProvider({ chunkDelayMs: 0, promptTokens: 10 }),
       receiptSigner: gatewayKp,
     });
@@ -157,7 +157,7 @@ describe("@inferenx/sdk-client InferenxClient", () => {
     await client.registerChannel({
       channelId: CHANNEL_ID,
       commitmentKey: commitmentKp.publicKey(),
-      assetCode: "XLM",
+      assetCode: "NATIVE",
     });
 
     const meteredFetch = client.createMeteredFetch({
@@ -180,9 +180,9 @@ describe("@inferenx/sdk-client InferenxClient", () => {
     expect(res.status).toBe(200);
     const json = (await res.json()) as {
       choices: Array<{ message: { content: string } }>;
-      inferenx_receipt: { costStroops: string };
+      inferenx_receipt: { costUnits: string };
     };
     expect(json.choices[0]?.message.content).toContain("Inferenx meters");
-    expect(BigInt(json.inferenx_receipt.costStroops)).toBeGreaterThan(0n);
+    expect(BigInt(json.inferenx_receipt.costUnits)).toBeGreaterThan(0n);
   });
 });

@@ -13,7 +13,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   type BrowserSession,
   fetchGatewayHealth,
@@ -56,6 +56,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
   const [network, setNetwork] = useState<"testnet" | "mainnet">("testnet");
   const [depositUnits, setDepositUnits] = useState<bigint>(10_000_000n);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const modalRef = useRef<HTMLDivElement>(null);
   const [wallets, setWallets] = useState<WalletOption[]>([
     { id: "extension", name: "Extension Wallet", isAvailable: false, availability: "not-installed" },
     { id: "webwallet", name: "Web Wallet", isAvailable: true, availability: "web-popup" },
@@ -93,6 +94,13 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
       active = false;
     };
   }, [open, session]);
+
+
+  useEffect(() => {
+    if (error || notice) {
+      modalRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }, [error, notice]);
 
   if (!open) return null;
 
@@ -285,6 +293,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
       onClick={onClose}
     >
       <div
+        ref={modalRef}
         className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-[20px] border border-line bg-surface p-6 shadow-card"
         onClick={(e) => e.stopPropagation()}
       >
@@ -307,6 +316,24 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="mt-4 rounded-control border border-[var(--red-7)] bg-[var(--red-3)]/70 px-3.5 py-2.5 text-[12px] leading-relaxed text-danger"
+          >
+            {error}
+          </div>
+        )}
+
+        {notice && (
+          <div
+            role="status"
+            className="mt-4 rounded-control border border-[var(--green-7)] bg-[var(--green-3)]/70 px-3.5 py-2.5 text-[12px] leading-relaxed text-success"
+          >
+            {notice}
+          </div>
+        )}
 
         {/* Active session summary */}
         {session && (
@@ -596,17 +623,6 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
           )}
         </div>
 
-        {notice && (
-          <div className="mt-4 rounded-control border border-[var(--green-7)] bg-[var(--green-3)]/70 px-3.5 py-2.5 text-[12px] text-success">
-            {notice}
-          </div>
-        )}
-
-        {error && (
-          <div className="mt-4 rounded-control border border-[var(--red-7)] bg-[var(--red-3)]/70 px-3.5 py-2.5 text-[12px] text-danger">
-            {error}
-          </div>
-        )}
       </div>
     </div>
   );

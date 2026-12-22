@@ -1,3 +1,4 @@
+import { Keypair } from "@stellar/stellar-sdk";
 import {
   loadAssetRegistryFromEnv,
   type AssetMetadata,
@@ -98,8 +99,20 @@ export function loadGatewayConfig(
     networkPassphrase,
     channelFactoryContract,
     defaultAssetContract,
-    gatewayRecipientPublicKey: env.GATEWAY_RECIPIENT_PUBLIC_KEY ?? "",
-    gatewaySignerSecretKey: env.GATEWAY_SIGNER_SECRET_KEY ?? "",
+    gatewayRecipientPublicKey: (() => {
+      const explicit = env.GATEWAY_RECIPIENT_PUBLIC_KEY?.trim() ?? "";
+      if (explicit) return explicit;
+      const secret = env.GATEWAY_SIGNER_SECRET_KEY?.trim() ?? "";
+      if (secret.startsWith("S")) {
+        try {
+          return Keypair.fromSecret(secret).publicKey();
+        } catch {
+          return "";
+        }
+      }
+      return "";
+    })(),
+    gatewaySignerSecretKey: env.GATEWAY_SIGNER_SECRET_KEY?.trim() ?? "",
     mppSecretKey: env.MPP_SECRET_KEY ?? "dev-insecure-mpp-secret-replace-in-prod",
     maxChannelDepositUnits: BigInt(env.MAX_CHANNEL_DEPOSIT_UNITS ?? "50000000"),
     autoSettleThresholdUnits: BigInt(env.AUTO_SETTLE_THRESHOLD_UNITS ?? "20000000"),

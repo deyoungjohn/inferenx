@@ -172,6 +172,37 @@ export function PlaygroundPage() {
         body: requestBody,
       });
 
+      // If the gateway restarted with an in-memory store, auto-re-register the channel seamlessly.
+      if (res.status === 404 && session?.channelId && session.commitmentSecret) {
+        const notFoundBody = await res.clone().text().catch(() => "");
+        if (notFoundBody.includes("CHANNEL_NOT_FOUND")) {
+          try {
+            const kp = Keypair.fromSecret(session.commitmentSecret);
+            const regRes = await fetch(`${gatewayUrl}/v1/channels/register`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                channelId: session.channelId,
+                commitmentKey: kp.publicKey(),
+              }),
+            });
+            if (regRes.ok) {
+              pushLog(
+                "HTTP",
+                `Re-registered channel ${shortenAddress(session.channelId, 6, 4)} with gateway · retrying`,
+              );
+              res = await fetch(`${gatewayUrl}/v1/chat/completions`, {
+                method: "POST",
+                headers,
+                body: requestBody,
+              });
+            }
+          } catch {
+            // fall through to standard 404 handling
+          }
+        }
+      }
+
       if (res.status === 402) {
         const challenge = res.headers.get("WWW-Authenticate") ?? "";
         const rawBody = await res.text();

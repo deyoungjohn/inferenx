@@ -1,9 +1,13 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
-const repoEnvPath = resolve(import.meta.dirname, "../../../.env");
-if (existsSync(repoEnvPath) && typeof process.loadEnvFile === "function") {
-  process.loadEnvFile(repoEnvPath);
+for (const envPath of [
+  resolve(import.meta.dirname, "../../../.env"),
+  resolve(import.meta.dirname, "../.env"),
+]) {
+  if (existsSync(envPath) && typeof process.loadEnvFile === "function") {
+    process.loadEnvFile(envPath);
+  }
 }
 
 import { serve } from "@hono/node-server";
@@ -22,6 +26,6 @@ const app = createGatewayApp({ config, store, chain });
 
 serve({ fetch: app.fetch, port: config.port }, (info) => {
   console.log(
-    `[inferenx-gateway] Listening on http://localhost:${info.port} (network=${config.network}, factory=${config.channelFactoryContract || "unset"})`,
+    `[inferenx-gateway] Listening on http://localhost:${info.port} (network=${config.network}, factory=${config.channelFactoryContract || "unset"}, recipient=${config.gatewayRecipientPublicKey || "UNSET"})`,
   );
 });

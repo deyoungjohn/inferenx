@@ -7,8 +7,9 @@ set -euo pipefail
 #   ./scripts/inferenx.sh --update
 #   ./scripts/inferenx.sh --backup
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+REPO_ROOT="${INFERENX_REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 SSH_HOST="${DEPLOY_SSH_HOST:-lightsail}"
 DOMAIN="${DEPLOY_DOMAIN:-inferenx.incepture.dev}"
@@ -17,6 +18,7 @@ REMOTE_BACKUP_DIR="${DEPLOY_REMOTE_BACKUP_DIR:-/home/ubuntu/backups/inferenx}"
 LOCAL_BACKUP_DIR="${REPO_ROOT}/backups"
 PM2_APP="${DEPLOY_PM2_APP:-inferenx-gateway}"
 GATEWAY_PORT="${DEPLOY_GATEWAY_PORT:-8787}"
+CADDYFILE_PATH="${DEPLOY_CADDYFILE:-/etc/caddy/Caddyfile}"
 
 log()  { printf "\033[1;36m[inferenx]\033[0m %s\n" "$*"; }
 ok()   { printf "\033[1;32m[ok]\033[0m %s\n" "$*"; }
@@ -28,14 +30,14 @@ usage() {
 Usage: ./scripts/inferenx.sh <command> [options]
 
 Commands (run from WSL; operates on '${SSH_HOST}' -> https://${DOMAIN}):
-  --deploy              Full first-time setup + deploy (Node 22, pnpm, pm2, Caddy HTTPS, build, start)
+  --deploy              Deploy app on server (skips already-installed tools, appends Caddy block safely, starts pm2)
   --update              Sync latest code to server, install/build, reload gateway, verify /health
   --sync-env            Upload local .env to server (chmod 600) and reload gateway
   --backup              Snapshot remote .data/channels.json + .env on server and download to ./backups/
   --restore <file>      Restore a backup .tar.gz archive to server and restart gateway
   --status              Show pm2 status, Caddy status, disk usage, and live /health JSON
   --logs [lines]        Tail live pm2 logs (default: 100 lines)
-  --restart             Restart the gateway process on server
+  --restart             Restart only the inferenx-gateway process on server
   --test                Probe live HTTPS endpoints (/health, /v1/models, /v1/stats, /llms.txt, agent.json)
   --help                Show this help
 
@@ -43,6 +45,7 @@ Environment overrides:
   DEPLOY_SSH_HOST       SSH alias/host (default: lightsail)
   DEPLOY_DOMAIN         Public HTTPS domain (default: inferenx.incepture.dev)
   DEPLOY_REMOTE_DIR     Remote install directory (default: auto-detected \$HOME/inferenx)
+  DEPLOY_CADDYFILE      Remote Caddyfile path (default: /etc/caddy/Caddyfile)
 EOF
 }
 
@@ -99,52 +102,58 @@ sync_env() {
   ok ".env synced (chmod 600)"
 }
 
-install_server_deps() {
-  log "Checking Node 22, pnpm, pm2, and Caddy on ${SSH_HOST}..."
+check_server_deps() {
+  log "Verifying required tools on ${SSH_HOST} (non-destructive; skips anything already installed)..."
   ssh "$SSH_HOST" bash -s <<'REMOTE'
 set -euo pipefail
 
-# Node 22+
 if ! command -v node >/dev/null 2>&1 || [[ "$(node -v | sed 's/^v//' | cut -d. -f1)" -lt 22 ]]; then
-  echo "Installing Node.js 22..."
-  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-  sudo apt-get install -y nodejs
+  echo "ERROR: Node.js 22+ is required on the server (found: $(node -v 2>/dev/null || echo none))." >&2
+  exit 1
 fi
 
-# pnpm 10
 if ! command -v pnpm >/dev/null 2>&1; then
   echo "Installing pnpm..."
-  sudo npm install -g pnpm@10.6.5
+  npm install -g pnpm@10.6.5
 fi
 
-# pm2
 if ! command -v pm2 >/dev/null 2>&1; then
   echo "Installing pm2..."
-  sudo npm install -g pm2
+  npm install -g pm2
 fi
 
-# Caddy
 if ! command -v caddy >/dev/null 2>&1; then
-  echo "Installing Caddy..."
-  sudo apt-get update -y
-  sudo apt-get install -y debian-keyring debian-archive-keyring apt-transport-https curl
-  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
-  sudo apt-get update -y
-  sudo apt-get install -y caddy
+  echo "ERROR: caddy not found on server; install Caddy first so existing reverse proxy configs are preserved." >&2
+  exit 1
 fi
 REMOTE
-  ok "Server runtime dependencies ready"
+  ok "Server runtime dependencies verified"
 }
 
 configure_caddy() {
-  log "Configuring Caddy HTTPS reverse proxy for https://${DOMAIN} -> 127.0.0.1:${GATEWAY_PORT}..."
-  ssh "$SSH_HOST" bash -s -- "$DOMAIN" "$GATEWAY_PORT" <<'REMOTE'
+  log "Appending Caddy site block for https://${DOMAIN} -> 127.0.0.1:${GATEWAY_PORT} (append-only)..."
+  ssh "$SSH_HOST" bash -s -- "$DOMAIN" "$GATEWAY_PORT" "$CADDYFILE_PATH" <<'REMOTE'
 set -euo pipefail
 DOMAIN="$1"
 PORT="$2"
+CADDYFILE="$3"
 
-sudo tee /etc/caddy/Caddyfile >/dev/null <<EOF
+if [[ ! -f "$CADDYFILE" ]]; then
+  echo "ERROR: ${CADDYFILE} not found on server. Set DEPLOY_CADDYFILE if it lives elsewhere." >&2
+  exit 1
+fi
+
+if grep -qE "^[[:space:]]*${DOMAIN}([[:space:]]|\{|$)" "$CADDYFILE"; then
+  echo "Caddyfile already contains a block for ${DOMAIN}; leaving ${CADDYFILE} untouched."
+  exit 0
+fi
+
+BACKUP="${CADDYFILE}.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+sudo cp -p "$CADDYFILE" "$BACKUP"
+
+sudo tee -a "$CADDYFILE" >/dev/null <<EOF
+
+# Added by inferenx.sh (append-only)
 ${DOMAIN} {
     encode zstd gzip
     reverse_proxy 127.0.0.1:${PORT} {
@@ -153,11 +162,15 @@ ${DOMAIN} {
 }
 EOF
 
-sudo caddy validate --config /etc/caddy/Caddyfile
-sudo systemctl enable caddy
-sudo systemctl reload caddy || sudo systemctl restart caddy
+if ! sudo caddy validate --config "$CADDYFILE"; then
+  echo "Caddy validation failed; restoring ${BACKUP}..." >&2
+  sudo cp -p "$BACKUP" "$CADDYFILE"
+  exit 1
+fi
+
+sudo systemctl reload caddy
 REMOTE
-  ok "Caddy configured for https://${DOMAIN}"
+  ok "Caddy updated safely (append-only) for https://${DOMAIN}"
 }
 
 build_and_reload() {
@@ -196,7 +209,7 @@ check_health() {
 
 cmd_deploy() {
   resolve_remote_home
-  install_server_deps
+  check_server_deps
   sync_code
   sync_env
   build_and_reload

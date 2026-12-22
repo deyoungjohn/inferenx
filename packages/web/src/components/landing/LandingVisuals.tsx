@@ -77,14 +77,6 @@ export function HeroStarburst() {
   return (
     <div className="relative flex h-[290px] w-[290px] items-center justify-center sm:h-[320px] sm:w-[320px]">
       <svg viewBox="0 0 300 300" className="absolute inset-0 h-full w-full" aria-hidden="true">
-        <defs>
-          <radialGradient id="heroGlow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.16" />
-            <stop offset="55%" stopColor="#0090ff" stopOpacity="0.06" />
-            <stop offset="100%" stopColor="#0c0d0e" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        <circle cx="150" cy="150" r="145" fill="url(#heroGlow)" />
         {rays.map((r) => (
           <line
             key={r.i}
@@ -110,7 +102,7 @@ export function HeroStarburst() {
           />
         ))}
       </svg>
-      <div className="relative flex h-[108px] w-[108px] items-center justify-center rounded-[26px] border border-white/15 bg-black p-1 shadow-[0_0_70px_rgba(255,255,255,0.16)]">
+      <div className="relative flex h-[108px] w-[108px] items-center justify-center rounded-[26px] border border-white/15 bg-black p-1 shadow-[0_18px_48px_rgba(0,0,0,0.65)]">
         <img
           src={inferenxLogoSvg}
           alt="Inferenx"

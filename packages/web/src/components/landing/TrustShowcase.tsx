@@ -41,7 +41,7 @@ function ApprovalRow({
         <span className="block text-sm font-medium text-fg">{wallet}</span>
         <span className="block truncate text-xs text-muted">{what}</span>
       </span>
-      <span className="shrink-0 rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-ink">
+      <span className="shrink-0 rounded-full border border-line bg-surface-3 px-3 py-1 text-xs font-medium text-fg">
         {actionLabel}
       </span>
     </div>
@@ -116,7 +116,7 @@ function MeteringBreakdownCard() {
       <dl className="flex flex-col gap-2.5 text-[13px]">
         <div className="flex items-center justify-between gap-3">
           <dt className="flex items-center gap-2 text-muted">
-            <span className="size-2 rounded-full bg-accent" aria-hidden="true" />
+            <span className="size-2 rounded-full bg-fg-secondary" aria-hidden="true" />
             OpenRouter upstream rate
           </dt>
           <dd className="font-medium tabular-nums text-fg">$0.0030</dd>
@@ -167,7 +167,7 @@ export function TrustShowcase() {
         <div className="flex w-full max-w-sm flex-col gap-3">
           <ApprovalRow
             logo={
-              <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-[#0090ff]/18 text-[#70b8ff]">
+              <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-fg-secondary">
                 <Wallet className="size-4" aria-hidden="true" />
               </span>
             }
@@ -268,7 +268,7 @@ export function TrustShowcase() {
                           {
                             "--progress-duration": `${ADVANCE_MS}ms`,
                             background:
-                              "linear-gradient(90deg, rgba(0, 144, 255, 0.14) 0%, rgba(0, 144, 255, 0.28) 100%)",
+                              "linear-gradient(90deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.13) 100%)",
                           } as CSSProperties
                         }
                         onAnimationEnd={() => setActive((n) => (n + 1) % points.length)}
@@ -319,7 +319,7 @@ export function TrustShowcase() {
             className="pointer-events-none absolute -bottom-40 left-1/2 -z-10 h-96 w-[130%] -translate-x-1/2 rounded-full blur-2xl"
             style={{
               background:
-                "radial-gradient(closest-side, rgba(0, 144, 255, 0.42), rgba(59, 158, 255, 0.16) 55%, transparent)",
+                "radial-gradient(closest-side, rgba(176, 180, 186, 0.20), rgba(119, 123, 132, 0.08) 55%, transparent)",
             }}
           />
 

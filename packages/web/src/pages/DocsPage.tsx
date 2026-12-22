@@ -42,15 +42,15 @@ export function DocsPage() {
 
       <main className="mx-auto max-w-[920px] space-y-12 px-4 py-12 sm:px-6">
         <section>
-          <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-link">
+          <p className="text-[11px] uppercase tracking-[0.08em] text-link">
             Developer Documentation
           </p>
           <h1 className="mt-2 text-[34px] font-semibold tracking-[-0.03em] text-fg">
             Pay-per-token AI over Stellar MPP Channels
           </h1>
           <p className="mt-3 text-[15px] leading-[1.65] text-fg-secondary">
-            Inferenx exposes an OpenAI-compatible <code className="font-mono">/v1/chat/completions</code>{" "}
-            gateway metered by Soroban <code className="font-mono">one-way-channel</code> payment
+            Inferenx exposes an OpenAI-compatible <code >/v1/chat/completions</code>{" "}
+            gateway metered by Soroban <code >one-way-channel</code> payment
             channels. Clients lock a small deposit once, sign cumulative off-chain ed25519
             vouchers mid-stream, and settle or unilaterally exit on-chain.
           </p>
@@ -65,7 +65,7 @@ export function DocsPage() {
             Run the full lifecycle—open a channel with Friendbot, stream metered chat completions,
             top up, settle, and test unilateral dispute exit:
           </p>
-          <pre className="overflow-x-auto rounded-card border border-line-subtle bg-surface p-5 font-mono text-[12px] leading-relaxed text-fg">
+          <pre className="overflow-x-auto rounded-card border border-line-subtle bg-surface p-5 text-[12px] leading-relaxed text-fg">
 {`# Start the local gateway (loads OPENROUTER_API_KEY from .env)
 pnpm --filter @inferenx/gateway run dev
 
@@ -89,25 +89,25 @@ pnpm --filter @inferenx/cli run start -- dispute --wait`}
           </h2>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="rounded-card border border-line-subtle bg-surface p-5">
-              <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-link">
+              <p className="text-[11px] uppercase tracking-[0.06em] text-link">
                 Step 1 · HTTP 402 Discovery
               </p>
               <p className="mt-2 text-[13px] leading-relaxed text-fg-secondary">
-                Requests without <code className="font-mono">X-MPP-Channel</code> receive{" "}
-                <code className="font-mono">402 Payment Required</code> with a{" "}
-                <code className="font-mono">WWW-Authenticate: Payment</code> challenge carrying
+                Requests without <code >X-MPP-Channel</code> receive{" "}
+                <code >402 Payment Required</code> with a{" "}
+                <code >WWW-Authenticate: Payment</code> challenge carrying
                 the factory contract, gateway recipient key, and asset SAC.
               </p>
             </div>
             <div className="rounded-card border border-line-subtle bg-surface p-5">
-              <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-success">
+              <p className="text-[11px] uppercase tracking-[0.06em] text-success">
                 Step 2 · Mid-Stream Checkpoints
               </p>
               <p className="mt-2 text-[13px] leading-relaxed text-fg-secondary">
                 Every checkpoint interval, the gateway emits{" "}
-                <code className="font-mono">event: mpp_checkpoint</code>. The SDK signs the new
-                cumulative commitment over <code className="font-mono">POST /v1/channels/:id/commit</code>{" "}
-                and receives a signed <code className="font-mono">mpp_receipt</code> on completion.
+                <code >event: mpp_checkpoint</code>. The SDK signs the new
+                cumulative commitment over <code >POST /v1/channels/:id/commit</code>{" "}
+                and receives a signed <code >mpp_receipt</code> on completion.
               </p>
             </div>
           </div>
@@ -120,16 +120,16 @@ pnpm --filter @inferenx/cli run start -- dispute --wait`}
           </h2>
           <p className="text-[14px] text-fg-secondary">
             Autonomous agents can self-configure from{" "}
-            <code className="font-mono">GET /llms.txt</code> and{" "}
-            <code className="font-mono">GET /.well-known/agent.json</code>, or mount{" "}
-            <code className="font-mono">@inferenx/mcp-server</code> over stdio with 5 native tools:{" "}
-            <code className="font-mono">inferenx_discover</code>,{" "}
-            <code className="font-mono">inferenx_list_models</code>,{" "}
-            <code className="font-mono">inferenx_channel_status</code>,{" "}
-            <code className="font-mono">inferenx_chat</code>, and{" "}
-            <code className="font-mono">inferenx_close_channel</code>.
+            <code >GET /llms.txt</code> and{" "}
+            <code >GET /.well-known/agent.json</code>, or mount{" "}
+            <code >@inferenx/mcp-server</code> over stdio with 5 native tools:{" "}
+            <code >inferenx_discover</code>,{" "}
+            <code >inferenx_list_models</code>,{" "}
+            <code >inferenx_channel_status</code>,{" "}
+            <code >inferenx_chat</code>, and{" "}
+            <code >inferenx_close_channel</code>.
           </p>
-          <div className="flex items-center gap-2 rounded-control border border-line-subtle bg-surface px-4 py-3 font-mono text-[12px] text-fg-secondary">
+          <div className="flex items-center gap-2 rounded-control border border-line-subtle bg-surface px-4 py-3 text-[12px] text-fg-secondary">
             <Terminal className="h-4 w-4 text-link" />
             <span>INFERENX_GATEWAY_URL=http://localhost:8787 pnpm --filter @inferenx/mcp-server run start</span>
           </div>
@@ -147,7 +147,7 @@ pnpm --filter @inferenx/cli run start -- dispute --wait`}
                 href={`https://stellar.expert/explorer/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[12px] text-link hover:underline"
+                className="inline-flex items-center gap-1 text-[12px] text-link hover:underline"
               >
                 {VERIFIED_TESTNET_FACTORY}
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -160,10 +160,10 @@ pnpm --filter @inferenx/cli run start -- dispute --wait`}
                   className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[12px]"
                 >
                   <div className="flex items-center gap-2.5">
-                    <span className="rounded-control border border-line-subtle bg-surface-2 px-2 py-0.5 font-mono text-[11px] uppercase text-fg">
+                    <span className="rounded-control border border-line-subtle bg-surface-2 px-2 py-0.5 text-[11px] uppercase text-fg">
                       {tx.type}
                     </span>
-                    <span className="font-mono text-fg-secondary">
+                    <span className="text-fg-secondary">
                       {tx.channelId.slice(0, 8)}…{tx.channelId.slice(-6)}
                     </span>
                   </div>
@@ -171,7 +171,7 @@ pnpm --filter @inferenx/cli run start -- dispute --wait`}
                     href={tx.explorerUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-mono text-link hover:underline"
+                    className="inline-flex items-center gap-1 text-link hover:underline"
                   >
                     {tx.txHash.slice(0, 12)}…
                     <ExternalLink className="h-3 w-3" />

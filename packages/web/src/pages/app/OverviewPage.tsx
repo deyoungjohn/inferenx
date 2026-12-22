@@ -145,14 +145,14 @@ export function OverviewPage() {
                 {recentTxs.map((tx) => (
                   <tr key={`${tx.txHash}-${tx.type}`} className="hover:bg-surface-2/40">
                     <td className="py-2.5 pr-3">
-                      <span className="inline-flex rounded-control border border-line-subtle bg-surface-2 px-2 py-0.5 font-mono text-[11px] uppercase text-fg">
+                      <span className="inline-flex rounded-control border border-line-subtle bg-surface-2 px-2 py-0.5 text-[11px] uppercase text-fg">
                         {tx.type}
                       </span>
                     </td>
-                    <td className="py-2.5 pr-3 font-mono text-fg-secondary">
+                    <td className="py-2.5 pr-3 text-fg-secondary">
                       {shortenStellarAddress(tx.channelId, 6, 5)}
                     </td>
-                    <td className="py-2.5 pr-3 font-mono tabular-nums text-fg">
+                    <td className="py-2.5 pr-3 tabular-nums text-fg">
                       {tx.amountStroops} stroops
                     </td>
                     <td className="py-2.5 text-right">
@@ -160,7 +160,7 @@ export function OverviewPage() {
                         href={tx.explorerUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-mono text-link hover:underline"
+                        className="inline-flex items-center gap-1 text-link hover:underline"
                       >
                         {tx.txHash.slice(0, 10)}…
                         <ExternalLink className="h-3 w-3" />
@@ -188,7 +188,7 @@ export function OverviewPage() {
               {session.channelId && (
                 <div className="rounded-control border border-line-subtle bg-well p-3">
                   <p className="text-[11px] uppercase tracking-[0.05em] text-muted">Channel ID</p>
-                  <p className="mt-1 break-all font-mono text-[11px] text-link">
+                  <p className="mt-1 break-all text-[11px] text-link">
                     {session.channelId}
                   </p>
                 </div>
@@ -196,7 +196,7 @@ export function OverviewPage() {
               {session.funderPublicKey && (
                 <div className="rounded-control border border-line-subtle bg-well p-3">
                   <p className="text-[11px] uppercase tracking-[0.05em] text-muted">Funder Key</p>
-                  <p className="mt-1 break-all font-mono text-[11px] text-fg-secondary">
+                  <p className="mt-1 break-all text-[11px] text-fg-secondary">
                     {session.funderPublicKey}
                   </p>
                 </div>

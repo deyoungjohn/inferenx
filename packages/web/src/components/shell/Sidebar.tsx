@@ -8,7 +8,7 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { cn } from "../../lib/cn";
-import { type BrowserSession, formatStroops, shortenStellarAddress } from "../../lib/gateway";
+import { type BrowserSession, shortenStellarAddress } from "../../lib/gateway";
 import { InferenxLogo } from "../brand/InferenxLogo";
 import { FOOTER_NAV, PRIMARY_NAV, type NavItem, isNavActive } from "./Nav";
 
@@ -70,6 +70,19 @@ function NavList({
   );
 }
 
+function formatUsdBalance(stroops: string | null | undefined): string {
+  if (!stroops) return "$0.00";
+  try {
+    const raw = BigInt(stroops);
+    if (raw <= 0n) return "$0.00";
+    const usd = Number(raw) / 10_000_000;
+    if (usd < 0.01) return `$${usd.toFixed(4)}`;
+    return `$${usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  } catch {
+    return "$0.00";
+  }
+}
+
 function PrepaidBalanceCard({
   session,
   prepaidBalanceStroops,
@@ -81,9 +94,7 @@ function PrepaidBalanceCard({
 }) {
   const hasFunds =
     Boolean(prepaidBalanceStroops && BigInt(prepaidBalanceStroops) > 0n);
-  const formatted = hasFunds
-    ? `${formatStroops(prepaidBalanceStroops ?? "0")} XLM`
-    : "0.00 XLM";
+  const formatted = formatUsdBalance(prepaidBalanceStroops);
 
   return (
     <button
@@ -91,11 +102,11 @@ function PrepaidBalanceCard({
       onClick={onOpenWalletSheet}
       className="mt-4 w-full rounded-[12px] border border-line-subtle bg-well p-3 text-left transition-colors hover:border-line hover:bg-surface-2/60"
     >
-      <p className="text-caption font-mono text-[10px] uppercase tracking-[0.06em] text-muted">
+      <p className="text-caption text-[10px] uppercase tracking-[0.06em] text-muted">
         Prepaid Balance
       </p>
       <div className="mt-1.5 flex items-baseline justify-between gap-2">
-        <span className="font-mono text-[14px] font-semibold tabular-nums text-fg">
+        <span className="text-[14px] font-semibold tabular-nums text-fg">
           {formatted}
         </span>
         <span
@@ -154,7 +165,7 @@ function WalletTrigger({
       </div>
       {!collapsed && (
         <div className="min-w-0 flex-1">
-          <p className="truncate font-mono text-[12px] font-medium text-fg">{label}</p>
+          <p className="truncate text-[12px] font-medium text-fg">{label}</p>
           <p className="text-caption truncate text-[10px] text-muted">{sublabel}</p>
         </div>
       )}
@@ -223,7 +234,7 @@ export function Sidebar({
                 <p className="text-[14px] font-semibold leading-none tracking-[-0.015em] text-fg">
                   Inferenx
                 </p>
-                <p className="text-caption mt-1 font-mono text-[10px] uppercase tracking-[0.06em] text-muted">
+                <p className="text-caption mt-1 text-[10px] uppercase tracking-[0.06em] text-muted">
                   MPP Gateway
                 </p>
               </div>
@@ -300,7 +311,7 @@ export function MobileNav({
           <button
             type="button"
             onClick={onOpenWalletSheet}
-            className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-well px-2.5 py-1.5 font-mono text-[11px] text-fg-secondary"
+            className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-well px-2.5 py-1.5 text-[11px] text-fg-secondary"
           >
             <Wallet className="h-3.5 w-3.5 text-link" />
             {session?.channelId

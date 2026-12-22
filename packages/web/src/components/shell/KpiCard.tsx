@@ -40,7 +40,7 @@ export function KpiCard({
         </span>
         {chip ?? (Icon ? <Icon className="h-3.5 w-3.5 text-muted" /> : null)}
       </div>
-      <p className={cn("mt-2 font-mono text-[22px] font-semibold tabular-nums leading-tight", toneClass)}>
+      <p className={cn("mt-2 text-[22px] font-semibold tabular-nums leading-tight", toneClass)}>
         {value}
       </p>
       {sub && <p className="mt-1 truncate text-[11px] text-muted">{sub}</p>}

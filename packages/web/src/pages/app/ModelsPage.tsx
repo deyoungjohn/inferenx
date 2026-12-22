@@ -80,13 +80,13 @@ export function ModelsPage() {
               onChange={(e) => setOnlyFree(e.target.checked)}
               className="h-3.5 w-3.5 accent-[var(--blue-9)]"
             />
-            Show <code className="font-mono">:free</code> relay models only
+            Show <code >:free</code> relay models only
           </label>
         </div>
 
         {error && (
           <div className="mb-4 rounded-control border border-[var(--amber-7)] bg-[var(--amber-3)]/60 px-3.5 py-2.5 text-[12px] text-warning">
-            Could not load models from <code className="font-mono">{gatewayUrl}/v1/models</code>:{" "}
+            Could not load models from <code >{gatewayUrl}/v1/models</code>:{" "}
             {error}
           </div>
         )}
@@ -105,14 +105,14 @@ export function ModelsPage() {
             <tbody className="divide-y divide-line-subtle">
               {filtered.slice(0, 120).map((m) => (
                 <tr key={m.id} className="hover:bg-surface-2/40">
-                  <td className="py-2.5 pr-3 font-mono text-fg">{m.id}</td>
-                  <td className="py-2.5 pr-3 font-mono tabular-nums text-fg-secondary">
+                  <td className="py-2.5 pr-3 text-fg">{m.id}</td>
+                  <td className="py-2.5 pr-3 tabular-nums text-fg-secondary">
                     {m.contextWindow ? `${Math.round(m.contextWindow / 1000)}k` : "—"}
                   </td>
-                  <td className="py-2.5 pr-3 font-mono tabular-nums text-fg-secondary">
+                  <td className="py-2.5 pr-3 tabular-nums text-fg-secondary">
                     {Number(m.inputPriceStroopsPer1M).toLocaleString()} str
                   </td>
-                  <td className="py-2.5 pr-3 font-mono tabular-nums text-fg-secondary">
+                  <td className="py-2.5 pr-3 tabular-nums text-fg-secondary">
                     {Number(m.outputPriceStroopsPer1M).toLocaleString()} str
                   </td>
                   <td className="py-2.5 text-right">

@@ -201,7 +201,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
             <div className="flex items-center justify-between rounded-control border border-line-subtle bg-well px-3.5 py-2.5 text-[12px]">
               <div className="min-w-0">
                 <p className="font-medium text-fg">{session.walletName ?? "Active Session"}</p>
-                <p className="mt-0.5 truncate font-mono text-[11px] text-muted">
+                <p className="mt-0.5 truncate text-[11px] text-muted">
                   {session.channelId
                     ? `Channel ${shortenStellarAddress(session.channelId, 6, 6)}`
                     : session.funderPublicKey
@@ -295,19 +295,19 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
             </div>
             <div>
               <label className="mb-1 block text-[11px] text-fg-secondary">
-                Channel Contract ID (<code className="font-mono">C...</code>)
+                Channel Contract ID (<code >C...</code>)
               </label>
               <input
                 type="text"
                 value={channelInput}
                 onChange={(e) => setChannelInput(e.target.value)}
                 placeholder="CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL"
-                className="w-full rounded-control border border-line bg-well px-3 py-2 font-mono text-[12px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
+                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
               />
             </div>
             <div>
               <label className="mb-1 block text-[11px] text-fg-secondary">
-                Commitment Secret Key (<code className="font-mono">S...</code>, optional for
+                Commitment Secret Key (<code >S...</code>, optional for
                 read-only inspection)
               </label>
               <input
@@ -315,7 +315,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
                 value={commitSecretInput}
                 onChange={(e) => setCommitSecretInput(e.target.value)}
                 placeholder="S... (stays in localStorage; signs off-chain ed25519 checkpoints)"
-                className="w-full rounded-control border border-line bg-well px-3 py-2 font-mono text-[12px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
+                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
               />
             </div>
             <button

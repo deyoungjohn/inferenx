@@ -103,7 +103,7 @@ export function ChannelsPage() {
               value={channelId}
               onChange={(e) => setChannelId(e.target.value)}
               placeholder="Enter 56-character Soroban channel ID (C...)"
-              className="w-full rounded-control border border-line bg-well py-2 pr-3 pl-9 font-mono text-[12px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
+              className="w-full rounded-control border border-line bg-well py-2 pr-3 pl-9 text-[12px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
             />
           </div>
           <button
@@ -165,7 +165,7 @@ export function ChannelsPage() {
                 href={`${explorerPrefix}/contract/${status.channelId}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[12px] text-link hover:underline"
+                className="inline-flex items-center gap-1 text-[12px] text-link hover:underline"
               >
                 Stellar Explorer
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -176,7 +176,7 @@ export function ChannelsPage() {
             <div className="mb-5">
               <div className="mb-1.5 flex items-center justify-between text-[12px]">
                 <span className="text-fg-secondary">Channel Utilization</span>
-                <span className="font-mono tabular-nums text-fg">{pctUsed.toFixed(4)}%</span>
+                <span className="tabular-nums text-fg">{pctUsed.toFixed(4)}%</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-well">
                 <div
@@ -211,7 +211,7 @@ export function ChannelsPage() {
                 If a gateway becomes unresponsive, execute unilateral exit directly against Soroban
                 using your funder key:
               </p>
-              <code className="mt-2 block font-mono text-[11px] text-link">
+              <code className="mt-2 block text-[11px] text-link">
                 pnpm --filter @inferenx/cli run start -- dispute --channel {status.channelId} --wait
               </code>
             </div>

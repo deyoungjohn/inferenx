@@ -20,9 +20,10 @@ PM2_APP="${DEPLOY_PM2_APP:-inferenx-gateway}"
 GATEWAY_PORT="${DEPLOY_GATEWAY_PORT:-8787}"
 CADDYFILE_PATH="${DEPLOY_CADDYFILE:-/etc/caddy/Caddyfile}"
 
-# Non-interactive SSH shells skip ~/.bashrc, so hydrate PATH for fnm/nvm/pnpm/pm2.
+# Non-interactive SSH shells skip ~/.bashrc, so hydrate PATH for fnm/pnpm/pm2
+# and prefer our isolated user-local pnpm 10 binary without touching global pnpm.
 REMOTE_ENV_INIT='
-export PATH="$HOME/.local/bin:$HOME/.local/share/pnpm:$HOME/.npm-global/bin:/usr/local/bin:$PATH"
+export PATH="$HOME/.inferenx-tools/node_modules/.bin:$HOME/.local/bin:$HOME/.local/share/pnpm:$HOME/.npm-global/bin:/usr/local/bin:$PATH"
 for fnm_dir in /opt/fnm "$HOME/.local/share/fnm" "$HOME/.fnm"; do
   if [[ -d "$fnm_dir" ]]; then
     export FNM_DIR="$fnm_dir"
@@ -36,7 +37,7 @@ if command -v fnm >/dev/null 2>&1; then
   eval "$(fnm env --shell bash 2>/dev/null)" || true
 fi
 if command -v node >/dev/null 2>&1; then
-  export PATH="$(dirname "$(command -v node)"):$PATH"
+  export PATH="$HOME/.inferenx-tools/node_modules/.bin:$(dirname "$(command -v node)"):$PATH"
 fi
 '
 
@@ -123,7 +124,7 @@ sync_env() {
 }
 
 check_server_deps() {
-  log "Verifying required tools on ${SSH_HOST} (non-destructive; skips anything already installed)..."
+  log "Verifying required tools on ${SSH_HOST} (non-destructive; isolates pnpm 10 locally if needed)..."
   ssh "$SSH_HOST" bash -s <<REMOTE
 set -euo pipefail
 ${REMOTE_ENV_INIT}
@@ -133,9 +134,15 @@ if ! command -v node >/dev/null 2>&1 || [[ "\$(node -v | sed 's/^v//' | cut -d. 
   exit 1
 fi
 
-if ! command -v pnpm >/dev/null 2>&1; then
-  echo "ERROR: pnpm not found in PATH on server (\$PATH). Install pnpm or expose it in PATH." >&2
-  exit 1
+PNPM_MAJOR=0
+if command -v pnpm >/dev/null 2>&1; then
+  PNPM_MAJOR="\$(pnpm -v | cut -d. -f1)"
+fi
+if [[ "\$PNPM_MAJOR" -lt 10 ]]; then
+  echo "Installing isolated pnpm@10.6.5 into \$HOME/.inferenx-tools (leaving global pnpm untouched)..."
+  mkdir -p "\$HOME/.inferenx-tools"
+  npm install --prefix "\$HOME/.inferenx-tools" --no-save pnpm@10.6.5
+  export PATH="\$HOME/.inferenx-tools/node_modules/.bin:\$PATH"
 fi
 
 if ! command -v pm2 >/dev/null 2>&1; then
@@ -211,7 +218,7 @@ pnpm run build
 if pm2 describe "\$PM2_APP" >/dev/null 2>&1; then
   NODE_ENV=production pm2 reload "\$PM2_APP" --update-env || NODE_ENV=production pm2 restart "\$PM2_APP" --update-env
 else
-  NODE_ENV=production pm2 start "pnpm --filter @inferenx/gateway start" --name "\$PM2_APP" --cwd "\$REMOTE_DIR"
+  NODE_ENV=production pm2 start packages/gateway/dist/server.js --name "\$PM2_APP" --cwd "\$REMOTE_DIR"
 fi
 pm2 save
 REMOTE
@@ -243,6 +250,7 @@ cmd_deploy() {
 
 cmd_update() {
   resolve_remote_home
+  check_server_deps
   sync_code
   build_and_reload
   check_health

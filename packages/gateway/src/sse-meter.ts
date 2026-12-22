@@ -182,7 +182,11 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         )) {
           if (chunk.type === "delta") {
             emittedTokens += chunk.tokensDelta;
-            enqueue(formatOpenAiChunk(requestId, ctx.model.id, chunk.content, null));
+            if (chunk.content.length > 0) {
+              enqueue(formatOpenAiChunk(requestId, ctx.model.id, chunk.content, null));
+            } else if (chunk.reasoning) {
+              enqueue(formatNamedSseEvent("mpp_thinking", { streamId, tokensEmitted: emittedTokens }));
+            }
 
             // Mode A: enforce mid-stream checkpoints every checkpointIntervalTokens
             if (ctx.mode === "stream-checkpoint" && emittedTokens >= nextCheckpointAt) {

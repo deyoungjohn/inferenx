@@ -160,37 +160,106 @@ export function PlaygroundPage() {
     );
 
     try {
-      const res = await fetch(`${gatewayUrl}/v1/chat/completions`, {
+      const requestBody = JSON.stringify({
+        model,
+        stream: true,
+        messages: [{ role: "user", content: prompt }],
+      });
+
+      let res = await fetch(`${gatewayUrl}/v1/chat/completions`, {
         method: "POST",
         headers,
-        body: JSON.stringify({
-          model,
-          stream: true,
-          messages: [{ role: "user", content: prompt }],
-        }),
+        body: requestBody,
       });
 
       if (res.status === 402) {
         const challenge = res.headers.get("WWW-Authenticate") ?? "";
         const rawBody = await res.text();
         let estimatedUsd = "$0.0002";
+        let requiredCumulativeUnits: string | undefined;
+        let depositedUnits: string | undefined;
         try {
-          const parsed = JSON.parse(rawBody) as { requiredDeltaUnits?: string };
+          const parsed = JSON.parse(rawBody) as {
+            requiredDeltaUnits?: string;
+            requiredCumulativeUnits?: string;
+            depositedUnits?: string;
+          };
           if (parsed.requiredDeltaUnits) {
             estimatedUsd = formatUsdFromUnits(parsed.requiredDeltaUnits);
           }
+          requiredCumulativeUnits = parsed.requiredCumulativeUnits;
+          depositedUnits = parsed.depositedUnits;
         } catch {
           // keep default estimate
         }
         pushLog("402", `HTTP 402 Payment Required · ${challenge.slice(0, 120)}`);
-        setPaymentRequired({
-          estimatedUsd,
-          network: isTestnet ? "Testnet" : "Mainnet",
-          reason: session?.channelId
-            ? "Your attached channel needs additional funds or a valid commitment key to continue."
-            : "Connect a L1 wallet or attach a funded payment channel to stream tokens.",
-        });
-        return;
+
+        const depositExhausted =
+          requiredCumulativeUnits !== undefined &&
+          depositedUnits !== undefined &&
+          BigInt(requiredCumulativeUnits) > BigInt(depositedUnits);
+
+        if (
+          session?.channelId &&
+          session.commitmentSecret &&
+          requiredCumulativeUnits &&
+          !depositExhausted
+        ) {
+          try {
+            const kp = Keypair.fromSecret(session.commitmentSecret);
+            const signatureHex = await signCommitmentBrowser({
+              channelId: session.channelId,
+              cumulativeAmountUnits: BigInt(requiredCumulativeUnits),
+              network,
+              commitmentKeypair: kp,
+            });
+            const commitRes = await fetch(
+              `${gatewayUrl}/v1/channels/${encodeURIComponent(session.channelId)}/commit`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  cumulativeAmountUnits: requiredCumulativeUnits,
+                  signatureHex,
+                }),
+              },
+            );
+            if (!commitRes.ok) {
+              const commitErr = await commitRes.text().catch(() => "");
+              pushLog("ERROR", `Initial commit rejected (${commitRes.status}): ${commitErr}`);
+              setError(`Channel commitment rejected (${commitRes.status}): ${commitErr}`);
+              return;
+            }
+            pushLog(
+              "COMMIT",
+              `Auto-signed & accepted ${requiredCumulativeUnits} units · retrying stream`,
+            );
+            res = await fetch(`${gatewayUrl}/v1/chat/completions`, {
+              method: "POST",
+              headers,
+              body: requestBody,
+            });
+          } catch (commitErr) {
+            const msg =
+              commitErr instanceof Error ? commitErr.message : String(commitErr);
+            pushLog("ERROR", `Initial commitment signing failed: ${msg}`);
+            setError(`Could not sign initial channel commitment: ${msg}`);
+            return;
+          }
+        }
+
+        if (res.status === 402) {
+          setPaymentRequired({
+            estimatedUsd,
+            network: isTestnet ? "Testnet" : "Mainnet",
+            reason: depositExhausted
+              ? "Your channel deposit is exhausted. Top up or open a new channel to continue."
+              : session?.channelId
+                ? "Your attached channel needs additional funds or a valid commitment key to continue."
+                : "Connect a L1 wallet or attach a funded payment channel to stream tokens.",
+          });
+          return;
+        }
       }
 
       if (!res.ok || !res.body) {

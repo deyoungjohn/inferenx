@@ -16,6 +16,7 @@ export type UpstreamChunk =
   | {
       type: "delta";
       content: string;
+      reasoning?: string;
       tokensDelta: number;
     }
   | {
@@ -69,6 +70,7 @@ async function* parseOpenAiSseStream(
   let finalPromptTokens: number | null = null;
   let finalCompletionTokens: number | null = null;
   let finishReason = "stop";
+  let inThinkBlock = false;
 
   try {
     while (true) {
@@ -133,14 +135,50 @@ async function* parseOpenAiSseStream(
         if (first?.finish_reason) {
           finishReason = first.finish_reason;
         }
-        const textChunk =
-          first?.delta?.content ||
-          first?.delta?.reasoning ||
-          first?.delta?.reasoning_content;
-        if (typeof textChunk === "string" && textChunk.length > 0) {
-          const tokensDelta = estimateTextTokens(textChunk);
+        const rawContent = typeof first?.delta?.content === "string" ? first.delta.content : "";
+        const rawReasoning =
+          (typeof first?.delta?.reasoning === "string" ? first.delta.reasoning : "") ||
+          (typeof first?.delta?.reasoning_content === "string" ? first.delta.reasoning_content : "");
+
+        // Strip inline <think>...</think> blocks if a model embeds reasoning inside delta.content
+        let visibleContent = "";
+        let extractedReasoning = rawReasoning;
+        if (rawContent.length > 0) {
+          let rem = rawContent;
+          while (rem.length > 0) {
+            if (inThinkBlock) {
+              const endIdx = rem.indexOf("</think>");
+              if (endIdx === -1) {
+                extractedReasoning += rem;
+                rem = "";
+              } else {
+                extractedReasoning += rem.slice(0, endIdx);
+                inThinkBlock = false;
+                rem = rem.slice(endIdx + "</think>".length);
+              }
+            } else {
+              const startIdx = rem.indexOf("<think>");
+              if (startIdx === -1) {
+                visibleContent += rem;
+                rem = "";
+              } else {
+                visibleContent += rem.slice(0, startIdx);
+                inThinkBlock = true;
+                rem = rem.slice(startIdx + "<think>".length);
+              }
+            }
+          }
+        }
+
+        if (visibleContent.length > 0 || extractedReasoning.length > 0) {
+          const tokensDelta = estimateTextTokens(visibleContent || extractedReasoning);
           estimatedCompletionTokens += tokensDelta;
-          yield { type: "delta", content: textChunk, tokensDelta };
+          yield {
+            type: "delta",
+            content: visibleContent,
+            ...(extractedReasoning.length > 0 ? { reasoning: extractedReasoning } : {}),
+            tokensDelta,
+          };
         }
       }
     }
@@ -188,6 +226,7 @@ export class OpenRouterUpstreamProvider implements UpstreamProvider {
         temperature: req.temperature,
         stream: true,
         stream_options: { include_usage: true },
+        reasoning: { exclude: true },
       }),
       signal,
     });

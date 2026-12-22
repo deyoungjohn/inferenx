@@ -71,6 +71,7 @@ export function PlaygroundPage() {
     "Explain in two sentences how L1 Settlement one-way payment channels enable pay-per-token AI.",
   );
   const [streaming, setStreaming] = useState(false);
+  const [thinking, setThinking] = useState(false);
   const [output, setOutput] = useState("");
   const [wireLog, setWireLog] = useState<WireEntry[]>([]);
   const [receipt, setReceipt] = useState<ReceiptSummary | null>(null);
@@ -139,6 +140,7 @@ export function PlaygroundPage() {
 
   async function handleSend() {
     setStreaming(true);
+    setThinking(false);
     setOutput("");
     setReceipt(null);
     setPaymentRequired(null);
@@ -387,6 +389,11 @@ export function PlaygroundPage() {
             continue;
           }
 
+          if (currentEvent === "mpp_thinking") {
+            setThinking(true);
+            continue;
+          }
+
           if (currentEvent === "error") {
             let msg = "Upstream provider returned an error while streaming.";
             try {
@@ -444,6 +451,7 @@ export function PlaygroundPage() {
           : `Could not reach the Inferenx gateway at ${gatewayUrl}. Check your gateway URL in Settings.`,
       );
     } finally {
+      setThinking(false);
       setStreaming(false);
     }
   }
@@ -634,7 +642,7 @@ export function PlaygroundPage() {
                 </p>
               ) : (
                 <p className="text-[13px] text-muted">
-                  Response tokens will stream here as chunks arrive…
+                  {thinking ? "Thinking…" : "Response tokens will stream here as chunks arrive…"}
                 </p>
               )}
             </div>

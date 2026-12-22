@@ -9,3 +9,4 @@ bundles/
 .cloud-mode-freeze
 .DS_Store
 contracts/one-way-channel/
+.data/

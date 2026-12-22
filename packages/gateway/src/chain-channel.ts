@@ -86,7 +86,24 @@ export class RpcChainChannelService implements ChainChannelService {
       .setTimeout(30)
       .build();
 
-    const sim = await this.server.simulateTransaction(tx);
+    let sim: Awaited<ReturnType<typeof this.server.simulateTransaction>> | undefined;
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        sim = await this.server.simulateTransaction(tx);
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+        }
+      }
+    }
+    if (!sim) {
+      throw lastErr instanceof Error
+        ? lastErr
+        : new Error(`RPC request failed for ${method} on ${channelId}`);
+    }
     if (rpc.Api.isSimulationError(sim)) {
       throw new Error(`Contract simulation failed for ${method} on ${channelId}: ${sim.error}`);
     }
@@ -97,16 +114,18 @@ export class RpcChainChannelService implements ChainChannelService {
   }
 
   async getOnChainState(channelId: string): Promise<OnChainChannelSnapshot> {
-    const [from, to, token, deposited, withdrawn, balance, refundWaitingPeriod] =
-      await Promise.all([
-        this.simulateGetter<string>(channelId, "from"),
-        this.simulateGetter<string>(channelId, "to"),
-        this.simulateGetter<string>(channelId, "token"),
-        this.simulateGetter<bigint>(channelId, "deposited"),
-        this.simulateGetter<bigint>(channelId, "withdrawn"),
-        this.simulateGetter<bigint>(channelId, "balance"),
-        this.simulateGetter<number | bigint>(channelId, "refund_waiting_period"),
-      ]);
+    // Batch RPC reads in small groups to avoid dropping sockets on public RPC endpoints
+    const [from, to, token] = await Promise.all([
+      this.simulateGetter<string>(channelId, "from"),
+      this.simulateGetter<string>(channelId, "to"),
+      this.simulateGetter<string>(channelId, "token"),
+    ]);
+    const [deposited, withdrawn, balance, refundWaitingPeriod] = await Promise.all([
+      this.simulateGetter<bigint>(channelId, "deposited"),
+      this.simulateGetter<bigint>(channelId, "withdrawn"),
+      this.simulateGetter<bigint>(channelId, "balance"),
+      this.simulateGetter<number | bigint>(channelId, "refund_waiting_period"),
+    ]);
 
     // Check optional close_effective_at_ledger if exposed; otherwise null when open
     let closeEffectiveAtLedger: number | null = null;

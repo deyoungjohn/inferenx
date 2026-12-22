@@ -134,8 +134,8 @@ async function* parseOpenAiSseStream(
           finishReason = first.finish_reason;
         }
         const textChunk =
-          first?.delta?.content ??
-          first?.delta?.reasoning ??
+          first?.delta?.content ||
+          first?.delta?.reasoning ||
           first?.delta?.reasoning_content;
         if (typeof textChunk === "string" && textChunk.length > 0) {
           const tokensDelta = estimateTextTokens(textChunk);

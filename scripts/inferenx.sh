@@ -85,8 +85,6 @@ sync_code() {
   log "Bundling local HEAD and syncing to ${SSH_HOST}:${REMOTE_DIR}..."
   local tmp_bundle
   tmp_bundle="$(mktemp /tmp/inferenx-deploy-XXXXXX.bundle)"
-  trap 'rm -f "$tmp_bundle"' RETURN
-
   git -C "$REPO_ROOT" bundle create "$tmp_bundle" HEAD >/dev/null
   ssh "$SSH_HOST" "mkdir -p '${REMOTE_DIR}'"
   scp -q "$tmp_bundle" "${SSH_HOST}:/tmp/inferenx-deploy.bundle"
@@ -103,6 +101,7 @@ else
 fi
 rm -f /tmp/inferenx-deploy.bundle
 REMOTE
+  rm -f "$tmp_bundle"
   ok "Code synced to ${SSH_HOST}:${REMOTE_DIR}"
 }
 

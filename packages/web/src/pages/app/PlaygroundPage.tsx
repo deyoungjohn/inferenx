@@ -387,6 +387,27 @@ export function PlaygroundPage() {
             continue;
           }
 
+          if (currentEvent === "error") {
+            let msg = "Upstream provider returned an error while streaming.";
+            try {
+              const eObj = JSON.parse(dataStr) as { message?: string; error?: string };
+              if (eObj.message) {
+                if (eObj.message.includes("(429)")) {
+                  msg = "This free model is temporarily rate-limited upstream (HTTP 429). Try another model or Free Models Router.";
+                } else if (eObj.message.includes("(503)")) {
+                  msg = "This model is temporarily experiencing high demand upstream (HTTP 503). Please retry or pick another model.";
+                } else {
+                  msg = eObj.message;
+                }
+              }
+            } catch {
+              if (dataStr && dataStr.length < 200) msg = dataStr;
+            }
+            pushLog("ERROR", msg);
+            setError(msg);
+            continue;
+          }
+
           if (currentEvent === "mpp_receipt") {
             const r = JSON.parse(dataStr) as ReceiptSummary;
             setReceipt(r);

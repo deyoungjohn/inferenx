@@ -582,6 +582,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const isFreeModel =
+      model.id === "openrouter/free" ||
       model.id.endsWith(":free") ||
       (model.inputPriceUnitsPer1M === 0n && model.outputPriceUnitsPer1M === 0n);
     if (config.network === "testnet" && Boolean(config.openRouterApiKey) && !isFreeModel) {

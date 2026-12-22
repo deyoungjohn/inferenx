@@ -2,10 +2,10 @@
 set -euo pipefail
 
 # Inferenx WSL -> Lightsail deployment & operations CLI
-# Run from WSL inside the inferenx repository:
-#   ./scripts/inferenx.sh --deploy
-#   ./scripts/inferenx.sh --update
-#   ./scripts/inferenx.sh --backup
+# Run from WSL anywhere once symlinked into ~/bin/inferenx.sh:
+#   inferenx.sh --deploy
+#   inferenx.sh --update
+#   inferenx.sh --backup
 
 SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
@@ -20,6 +20,26 @@ PM2_APP="${DEPLOY_PM2_APP:-inferenx-gateway}"
 GATEWAY_PORT="${DEPLOY_GATEWAY_PORT:-8787}"
 CADDYFILE_PATH="${DEPLOY_CADDYFILE:-/etc/caddy/Caddyfile}"
 
+# Non-interactive SSH shells skip ~/.bashrc, so hydrate PATH for fnm/nvm/pnpm/pm2.
+REMOTE_ENV_INIT='
+export PATH="$HOME/.local/bin:$HOME/.local/share/pnpm:$HOME/.npm-global/bin:/usr/local/bin:$PATH"
+for fnm_dir in /opt/fnm "$HOME/.local/share/fnm" "$HOME/.fnm"; do
+  if [[ -d "$fnm_dir" ]]; then
+    export FNM_DIR="$fnm_dir"
+    export PATH="$fnm_dir:$PATH"
+    for bin_dir in "$fnm_dir"/aliases/default/bin "$fnm_dir"/node-versions/*/installation/bin; do
+      [[ -d "$bin_dir" ]] && export PATH="$bin_dir:$PATH"
+    done
+  fi
+done
+if command -v fnm >/dev/null 2>&1; then
+  eval "$(fnm env --shell bash 2>/dev/null)" || true
+fi
+if command -v node >/dev/null 2>&1; then
+  export PATH="$(dirname "$(command -v node)"):$PATH"
+fi
+'
+
 log()  { printf "\033[1;36m[inferenx]\033[0m %s\n" "$*"; }
 ok()   { printf "\033[1;32m[ok]\033[0m %s\n" "$*"; }
 warn() { printf "\033[1;33m[warn]\033[0m %s\n" "$*"; }
@@ -27,7 +47,7 @@ err()  { printf "\033[1;31m[error]\033[0m %s\n" "$*" >&2; exit 1; }
 
 usage() {
   cat <<EOF
-Usage: ./scripts/inferenx.sh <command> [options]
+Usage: inferenx.sh <command> [options]
 
 Commands (run from WSL; operates on '${SSH_HOST}' -> https://${DOMAIN}):
   --deploy              Deploy app on server (skips already-installed tools, appends Caddy block safely, starts pm2)
@@ -104,28 +124,31 @@ sync_env() {
 
 check_server_deps() {
   log "Verifying required tools on ${SSH_HOST} (non-destructive; skips anything already installed)..."
-  ssh "$SSH_HOST" bash -s <<'REMOTE'
+  ssh "$SSH_HOST" bash -s <<REMOTE
 set -euo pipefail
+${REMOTE_ENV_INIT}
 
-if ! command -v node >/dev/null 2>&1 || [[ "$(node -v | sed 's/^v//' | cut -d. -f1)" -lt 22 ]]; then
-  echo "ERROR: Node.js 22+ is required on the server (found: $(node -v 2>/dev/null || echo none))." >&2
+if ! command -v node >/dev/null 2>&1 || [[ "\$(node -v | sed 's/^v//' | cut -d. -f1)" -lt 22 ]]; then
+  echo "ERROR: Node.js 22+ is required on the server (found: \$(node -v 2>/dev/null || echo none))." >&2
   exit 1
 fi
 
 if ! command -v pnpm >/dev/null 2>&1; then
-  echo "Installing pnpm..."
-  npm install -g pnpm@10.6.5
+  echo "ERROR: pnpm not found in PATH on server (\$PATH). Install pnpm or expose it in PATH." >&2
+  exit 1
 fi
 
 if ! command -v pm2 >/dev/null 2>&1; then
-  echo "Installing pm2..."
-  npm install -g pm2
+  echo "ERROR: pm2 not found in PATH on server (\$PATH). Install pm2 or expose it in PATH." >&2
+  exit 1
 fi
 
 if ! command -v caddy >/dev/null 2>&1; then
   echo "ERROR: caddy not found on server; install Caddy first so existing reverse proxy configs are preserved." >&2
   exit 1
 fi
+
+echo "Found: node=\$(node -v), pnpm=\$(pnpm -v), pm2=\$(pm2 -v), caddy=\$(caddy version | head -n1)"
 REMOTE
   ok "Server runtime dependencies verified"
 }
@@ -175,19 +198,20 @@ REMOTE
 
 build_and_reload() {
   log "Installing packages, building monorepo, and reloading ${PM2_APP} on ${SSH_HOST}..."
-  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" <<'REMOTE'
+  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" <<REMOTE
 set -euo pipefail
-REMOTE_DIR="$1"
-PM2_APP="$2"
+${REMOTE_ENV_INIT}
+REMOTE_DIR="\$1"
+PM2_APP="\$2"
 
-cd "$REMOTE_DIR"
+cd "\$REMOTE_DIR"
 pnpm install --frozen-lockfile || pnpm install
 pnpm run build
 
-if pm2 describe "$PM2_APP" >/dev/null 2>&1; then
-  NODE_ENV=production pm2 reload "$PM2_APP" --update-env || NODE_ENV=production pm2 restart "$PM2_APP" --update-env
+if pm2 describe "\$PM2_APP" >/dev/null 2>&1; then
+  NODE_ENV=production pm2 reload "\$PM2_APP" --update-env || NODE_ENV=production pm2 restart "\$PM2_APP" --update-env
 else
-  NODE_ENV=production pm2 start "pnpm --filter @inferenx/gateway start" --name "$PM2_APP" --cwd "$REMOTE_DIR"
+  NODE_ENV=production pm2 start "pnpm --filter @inferenx/gateway start" --name "\$PM2_APP" --cwd "\$REMOTE_DIR"
 fi
 pm2 save
 REMOTE
@@ -227,7 +251,11 @@ cmd_update() {
 cmd_sync_env() {
   resolve_remote_home
   sync_env
-  ssh "$SSH_HOST" "NODE_ENV=production pm2 restart '${PM2_APP}' --update-env"
+  ssh "$SSH_HOST" bash -s -- "$PM2_APP" <<REMOTE
+set -euo pipefail
+${REMOTE_ENV_INIT}
+NODE_ENV=production pm2 restart "\$1" --update-env
+REMOTE
   check_health
 }
 
@@ -262,20 +290,21 @@ REMOTE
 
 cmd_restore() {
   local archive="${1:-}"
-  [[ -n "$archive" && -f "$archive" ]] || err "Provide a valid local backup .tar.gz file: ./scripts/inferenx.sh --restore backups/<file>.tar.gz"
+  [[ -n "$archive" && -f "$archive" ]] || err "Provide a valid local backup .tar.gz file: inferenx.sh --restore backups/<file>.tar.gz"
   resolve_remote_home
 
   log "Uploading and restoring ${archive} to ${SSH_HOST}:${REMOTE_DIR}..."
   scp -q "$archive" "${SSH_HOST}:/tmp/inferenx-restore.tar.gz"
-  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" <<'REMOTE'
+  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" <<REMOTE
 set -euo pipefail
-REMOTE_DIR="$1"
-PM2_APP="$2"
-mkdir -p "$REMOTE_DIR"
-tar -xzf /tmp/inferenx-restore.tar.gz -C "$REMOTE_DIR"
-[[ -f "$REMOTE_DIR/.env" ]] && chmod 600 "$REMOTE_DIR/.env"
+${REMOTE_ENV_INIT}
+REMOTE_DIR="\$1"
+PM2_APP="\$2"
+mkdir -p "\$REMOTE_DIR"
+tar -xzf /tmp/inferenx-restore.tar.gz -C "\$REMOTE_DIR"
+[[ -f "\$REMOTE_DIR/.env" ]] && chmod 600 "\$REMOTE_DIR/.env"
 rm -f /tmp/inferenx-restore.tar.gz
-NODE_ENV=production pm2 restart "$PM2_APP" --update-env
+NODE_ENV=production pm2 restart "\$PM2_APP" --update-env
 REMOTE
   ok "Restore complete"
   check_health
@@ -283,7 +312,15 @@ REMOTE
 
 cmd_status() {
   resolve_remote_home
-  ssh "$SSH_HOST" "pm2 status && echo '--- Caddy ---' && sudo systemctl is-active caddy && echo '--- Disk ---' && df -h /"
+  ssh "$SSH_HOST" bash -s <<REMOTE
+set -euo pipefail
+${REMOTE_ENV_INIT}
+pm2 status
+echo '--- Caddy ---'
+sudo systemctl is-active caddy
+echo '--- Disk ---'
+df -h /
+REMOTE
   echo "--- Live /health ---"
   curl -fsS "https://${DOMAIN}/health" || ssh "$SSH_HOST" "curl -fsS http://127.0.0.1:${GATEWAY_PORT}/health"
   printf "\n"
@@ -291,12 +328,16 @@ cmd_status() {
 
 cmd_logs() {
   local lines="${1:-100}"
-  ssh -t "$SSH_HOST" "pm2 logs '${PM2_APP}' --lines '${lines}'"
+  ssh -t "$SSH_HOST" "bash -lc \"pm2 logs '${PM2_APP}' --lines '${lines}'\""
 }
 
 cmd_restart() {
   resolve_remote_home
-  ssh "$SSH_HOST" "NODE_ENV=production pm2 restart '${PM2_APP}' --update-env"
+  ssh "$SSH_HOST" bash -s -- "$PM2_APP" <<REMOTE
+set -euo pipefail
+${REMOTE_ENV_INIT}
+NODE_ENV=production pm2 restart "\$1" --update-env
+REMOTE
   check_health
 }
 
@@ -321,5 +362,5 @@ case "${1:-}" in
   --restart)  cmd_restart ;;
   --test)     cmd_test ;;
   --help|-h|"") usage ;;
-  *) err "Unknown command: $1. Run './scripts/inferenx.sh --help'." ;;
+  *) err "Unknown command: $1. Run 'inferenx.sh --help'." ;;
 esac

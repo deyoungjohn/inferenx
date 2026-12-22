@@ -10,3 +10,4 @@ bundles/
 .DS_Store
 contracts/one-way-channel/
 .data/
+backups/

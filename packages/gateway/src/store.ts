@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import type { GatewayStats, L1Network } from "@inferenx/shared";
 import { Redis } from "ioredis";
 
@@ -93,16 +95,21 @@ export interface ChannelStore {
  * Zero-config in-memory atomic store for unit tests and local judge E2E runs.
  */
 export class InMemoryChannelStore implements ChannelStore {
-  private readonly channels = new Map<string, StoredChannelRecord>();
-  private readonly recentTxs: RecentTxRecord[] = [];
-  private totalRequests = 0;
-  private totalPromptTokens = 0;
-  private totalCompletionTokens = 0;
-  private readonly settledByAsset = new Map<string, bigint>();
+  protected readonly channels = new Map<string, StoredChannelRecord>();
+  protected readonly recentTxs: RecentTxRecord[] = [];
+  protected totalRequests = 0;
+  protected totalPromptTokens = 0;
+  protected totalCompletionTokens = 0;
+  protected readonly settledByAsset = new Map<string, bigint>();
+
+  protected persist(): void {
+    // No-op for pure in-memory store
+  }
 
   async registerChannel(record: StoredChannelRecord): Promise<StoredChannelRecord> {
     const copy = { ...record, billedUnits: record.billedUnits ?? "0" };
     this.channels.set(record.channelId, copy);
+    this.persist();
     return copy;
   }
 
@@ -132,6 +139,7 @@ export class InMemoryChannelStore implements ChannelStore {
       updatedAt: new Date().toISOString(),
     };
     this.channels.set(channelId, updated);
+    this.persist();
     return { ...updated };
   }
 
@@ -179,6 +187,7 @@ export class InMemoryChannelStore implements ChannelStore {
       updatedAt: new Date().toISOString(),
     };
     this.channels.set(channelId, updated);
+    this.persist();
     return { ok: true, record: { ...updated } };
   }
 
@@ -188,6 +197,7 @@ export class InMemoryChannelStore implements ChannelStore {
     if (rec.status === "OPEN") {
       rec.status = "CLOSING";
       rec.updatedAt = new Date().toISOString();
+      this.persist();
     }
     return { ...rec };
   }
@@ -204,6 +214,7 @@ export class InMemoryChannelStore implements ChannelStore {
     }
     rec.closeSends += 1;
     rec.updatedAt = new Date().toISOString();
+    this.persist();
     return rec.closeSends;
   }
 
@@ -225,6 +236,7 @@ export class InMemoryChannelStore implements ChannelStore {
       (this.settledByAsset.get(rec.assetCode) ?? 0n) + delta,
     );
     this.pushTx(tx);
+    this.persist();
     return { ...rec };
   }
 
@@ -247,6 +259,7 @@ export class InMemoryChannelStore implements ChannelStore {
       (this.settledByAsset.get(rec.assetCode) ?? 0n) + delta,
     );
     this.pushTx(tx);
+    this.persist();
     return { ...rec };
   }
 
@@ -263,6 +276,7 @@ export class InMemoryChannelStore implements ChannelStore {
     rec.billedUnits = (prevBilled + costUnits).toString();
     rec.tokensMetered += promptTokens + completionTokens;
     rec.updatedAt = new Date().toISOString();
+    this.persist();
     return { ...rec };
   }
 
@@ -270,6 +284,7 @@ export class InMemoryChannelStore implements ChannelStore {
     this.totalRequests += 1;
     this.totalPromptTokens += promptTokens;
     this.totalCompletionTokens += completionTokens;
+    this.persist();
   }
 
   async getStats(network: L1Network): Promise<GatewayStats> {
@@ -302,6 +317,80 @@ export class InMemoryChannelStore implements ChannelStore {
     this.recentTxs.unshift(tx);
     if (this.recentTxs.length > 100) {
       this.recentTxs.length = 100;
+    }
+  }
+}
+
+
+
+/**
+ * Local file-backed persistent store so channels, commitments, and stats survive
+ * local gateway restarts without requiring a Redis daemon.
+ */
+export class FileBackedChannelStore extends InMemoryChannelStore {
+  constructor(private readonly filePath: string) {
+    super();
+    this.loadFromDisk();
+  }
+
+  private loadFromDisk(): void {
+    if (!existsSync(this.filePath)) return;
+    try {
+      const raw = JSON.parse(readFileSync(this.filePath, "utf8")) as {
+        channels?: StoredChannelRecord[];
+        recentTxs?: RecentTxRecord[];
+        totalRequests?: number;
+        totalPromptTokens?: number;
+        totalCompletionTokens?: number;
+        settledByAsset?: Record<string, string>;
+      };
+      for (const ch of raw.channels ?? []) {
+        this.channels.set(ch.channelId, ch);
+      }
+      if (Array.isArray(raw.recentTxs)) {
+        this.recentTxs.push(...raw.recentTxs.slice(0, 100));
+      }
+      this.totalRequests = raw.totalRequests ?? 0;
+      this.totalPromptTokens = raw.totalPromptTokens ?? 0;
+      this.totalCompletionTokens = raw.totalCompletionTokens ?? 0;
+      for (const [asset, amt] of Object.entries(raw.settledByAsset ?? {})) {
+        this.settledByAsset.set(asset, BigInt(amt));
+      }
+    } catch (err) {
+      console.warn(
+        `[inferenx-gateway] Could not load local DB ${this.filePath}; starting fresh:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+
+  protected override persist(): void {
+    try {
+      mkdirSync(dirname(this.filePath), { recursive: true });
+      const settledByAsset: Record<string, string> = {};
+      for (const [asset, amt] of this.settledByAsset.entries()) {
+        settledByAsset[asset] = amt.toString();
+      }
+      const payload = JSON.stringify(
+        {
+          channels: Array.from(this.channels.values()),
+          recentTxs: this.recentTxs,
+          totalRequests: this.totalRequests,
+          totalPromptTokens: this.totalPromptTokens,
+          totalCompletionTokens: this.totalCompletionTokens,
+          settledByAsset,
+        },
+        null,
+        2,
+      );
+      const tmp = `${this.filePath}.tmp`;
+      writeFileSync(tmp, payload, "utf8");
+      renameSync(tmp, this.filePath);
+    } catch (err) {
+      console.warn(
+        `[inferenx-gateway] Could not persist local DB ${this.filePath}:`,
+        err instanceof Error ? err.message : String(err),
+      );
     }
   }
 }

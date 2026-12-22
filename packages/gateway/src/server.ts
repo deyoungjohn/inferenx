@@ -14,12 +14,15 @@ import { serve } from "@hono/node-server";
 import { createGatewayApp } from "./app.js";
 import { loadGatewayConfig } from "./config.js";
 import { RpcChainChannelService } from "./chain-channel.js";
-import { InMemoryChannelStore, RedisChannelStore } from "./store.js";
+import { FileBackedChannelStore, RedisChannelStore } from "./store.js";
 
 const config = loadGatewayConfig();
+const localDbPath =
+  process.env.LOCAL_DB_PATH?.trim() ||
+  resolve(import.meta.dirname, "../.data/channels.json");
 const store = config.redisUrl
   ? new RedisChannelStore(config.redisUrl)
-  : new InMemoryChannelStore();
+  : new FileBackedChannelStore(localDbPath);
 const chain = new RpcChainChannelService(config);
 
 const app = createGatewayApp({ config, store, chain });

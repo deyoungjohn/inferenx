@@ -1,4 +1,4 @@
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import {
   loadAssetRegistryFromEnv,
   type AssetMetadata,
@@ -101,7 +101,12 @@ export function loadGatewayConfig(
     defaultAssetContract,
     gatewayRecipientPublicKey: (() => {
       const explicit = env.GATEWAY_RECIPIENT_PUBLIC_KEY?.trim() ?? "";
-      if (explicit) return explicit;
+      if (explicit && StrKey.isValidEd25519PublicKey(explicit)) return explicit;
+      if (explicit) {
+        console.warn(
+          `[inferenx-gateway] Ignoring invalid GATEWAY_RECIPIENT_PUBLIC_KEY (${explicit.length} chars); falling back to GATEWAY_SIGNER_SECRET_KEY.`,
+        );
+      }
       const secret = env.GATEWAY_SIGNER_SECRET_KEY?.trim() ?? "";
       if (secret.startsWith("S")) {
         try {

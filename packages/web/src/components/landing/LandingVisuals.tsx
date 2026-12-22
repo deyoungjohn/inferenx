@@ -182,7 +182,7 @@ export function ModelMarquee50() {
                   <img
                     src={icon.src}
                     alt={icon.label}
-                    loading="lazy"
+                   
                     className="h-8 w-8 object-contain"
                   />
                 </div>
@@ -229,7 +229,7 @@ export function StablecoinArcMarquee() {
                   alt={coin.code}
                   className="h-9 w-9 rounded-full object-contain"
                 />
-                <span className="font-mono text-[10px] font-semibold tracking-[0.03em] text-white">
+                <span className="text-[10px] font-semibold tracking-[0.03em] text-white">
                   {coin.code}
                 </span>
               </div>
@@ -439,7 +439,7 @@ export function HubSpokeGraphic() {
             className="flex h-[78px] w-[78px] flex-col items-center justify-center gap-1.5 rounded-[20px] bg-[#1e2023]"
           >
             <Icon className="h-6 w-6 text-[#b0b4ba]" />
-            <span className="text-caption font-mono text-[10.5px] tracking-[0.04em] text-[#8b9098]">
+            <span className="text-caption text-[10.5px] tracking-[0.04em] text-[#8b9098]">
               {label}
             </span>
           </div>
@@ -459,7 +459,7 @@ export function StackedSettlementCard() {
         <div className="flex items-center gap-2 text-[12.5px]">
           <GitBranch className="h-3.5 w-3.5 text-[#777b84]" />
           <span className="font-medium text-[#b0b4ba]">Channel settles</span>
-          <span className="text-caption font-mono text-[#696e77]">#124</span>
+          <span className="text-caption text-[#696e77]">#124</span>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-caption text-[11px] text-[#696e77]">4s ago</span>
@@ -524,10 +524,10 @@ export function LatencyAreaChart() {
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="text-caption text-[12px] text-muted">Checkpoint signing latency</p>
-          <p className="mt-1 font-mono text-[24px] font-semibold tabular-nums text-fg">0.82ms</p>
+          <p className="mt-1 text-[24px] font-semibold tabular-nums text-fg">0.82ms</p>
           <p className="text-caption text-[11.5px] text-success">-0.18ms since last session</p>
         </div>
-        <span className="text-caption inline-flex items-center gap-1.5 rounded-full border border-line-subtle bg-surface px-2.5 py-0.5 font-mono text-[10.5px] text-muted">
+        <span className="text-caption inline-flex items-center gap-1.5 rounded-full border border-line-subtle bg-surface px-2.5 py-0.5 text-[10.5px] text-muted">
           <span className="h-1.5 w-1.5 rounded-full bg-success" />
           3.8K checkpoints
         </span>
@@ -564,7 +564,7 @@ export function LatencyAreaChart() {
           />
           <circle cx="380" cy="26" r="3.5" fill="#3dd68c" />
         </svg>
-        <div className="text-caption mt-1 flex justify-between font-mono text-[10.5px] text-muted">
+        <div className="text-caption mt-1 flex justify-between text-[10.5px] text-muted">
           <span>Turn 1</span>
           <span>Turn 4</span>
           <span>Turn 8</span>
@@ -583,7 +583,7 @@ export function LatencyAreaChart() {
         ].map((m) => (
           <div key={m.k}>
             <p className="text-caption text-[10.5px] text-muted">{m.k}</p>
-            <p className="mt-0.5 font-mono text-[12.5px] font-semibold tabular-nums text-fg">
+            <p className="mt-0.5 text-[12.5px] font-semibold tabular-nums text-fg">
               {m.v}
             </p>
           </div>
@@ -604,11 +604,11 @@ export function ConsoleWorkflowMockup() {
           <span className="h-2.5 w-2.5 rounded-full bg-surface-3" />
           <span className="h-2.5 w-2.5 rounded-full bg-surface-3" />
           <span className="h-2.5 w-2.5 rounded-full bg-surface-3" />
-          <span className="text-caption ml-2 font-mono text-[11.5px] text-muted">
+          <span className="text-caption ml-2 text-[11.5px] text-muted">
             inferenx / channels / CBPJE3…6XL
           </span>
         </div>
-        <span className="text-caption inline-flex items-center gap-1.5 rounded-full border border-[var(--green-7)] bg-[var(--green-3)] px-2.5 py-0.5 font-mono text-[10.5px] text-success">
+        <span className="text-caption inline-flex items-center gap-1.5 rounded-full border border-[var(--green-7)] bg-[var(--green-3)] px-2.5 py-0.5 text-[10.5px] text-success">
           <CheckCircle2 className="h-3 w-3" />
           Verified on Stellar Testnet
         </span>
@@ -616,7 +616,7 @@ export function ConsoleWorkflowMockup() {
 
       <div className="grid grid-cols-1 md:grid-cols-12">
         <div className="hidden border-r border-line-subtle bg-well/60 p-5 md:col-span-3 md:block">
-          <p className="text-caption mb-2.5 font-mono text-[10.5px] uppercase tracking-[0.06em] text-muted">
+          <p className="text-caption mb-2.5 text-[10.5px] uppercase tracking-[0.06em] text-muted">
             Console
           </p>
           <div className="space-y-1.5 text-[13px]">
@@ -648,7 +648,7 @@ export function ConsoleWorkflowMockup() {
                 One on-chain open, unlimited off-chain token vouchers, incremental settlement
               </p>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-well px-3 py-1 font-mono text-[11.5px] font-medium text-link">
+            <span className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-well px-3 py-1 text-[11.5px] font-medium text-link">
               <Zap className="h-3.5 w-3.5" />
               0 gas per token
             </span>
@@ -667,10 +667,10 @@ export function ConsoleWorkflowMockup() {
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
                     {node.title}
                   </span>
-                  <p className="text-caption mt-2 font-mono text-[11.5px] text-muted">
+                  <p className="text-caption mt-2 text-[11.5px] text-muted">
                     {node.sub}
                   </p>
-                  <p className="text-caption mt-2 font-mono text-[10.5px] text-link">{node.time}</p>
+                  <p className="text-caption mt-2 text-[10.5px] text-link">{node.time}</p>
                 </div>
                 {idx < 3 && (
                   <div

@@ -42,7 +42,7 @@ export function SettingsPage() {
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 placeholder="http://localhost:8787"
-                className="w-full rounded-control border border-line bg-well px-3 py-2 font-mono text-[12px] text-fg focus:border-accent focus:outline-none"
+                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg focus:border-accent focus:outline-none"
               />
             </div>
             <div className="flex items-center gap-3">
@@ -53,7 +53,7 @@ export function SettingsPage() {
                 {saved ? <Check className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5" />}
                 {saved ? "Saved & Probed" : "Save & Test Connection"}
               </button>
-              <span className="font-mono text-[11px] text-muted">
+              <span className="text-[11px] text-muted">
                 {health ? `Connected (${health.network})` : "Not connected"}
               </span>
             </div>
@@ -70,7 +70,7 @@ export function SettingsPage() {
                   href={`${gatewayUrl}${ep}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-control border border-line-subtle bg-well px-2.5 py-1 font-mono text-[11px] text-link hover:border-line"
+                  className="inline-flex items-center gap-1 rounded-control border border-line-subtle bg-well px-2.5 py-1 text-[11px] text-link hover:border-line"
                 >
                   {ep}
                   <ExternalLink className="h-3 w-3" />

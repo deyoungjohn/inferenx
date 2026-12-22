@@ -246,7 +246,7 @@ export function PlaygroundPage() {
           <button
             type="button"
             onClick={openWalletSheet}
-            className="inline-flex items-center gap-1.5 rounded-control border border-line bg-surface-2 px-3 py-1.5 font-mono text-[12px] text-fg transition-colors hover:bg-surface-3"
+            className="inline-flex items-center gap-1.5 rounded-control border border-line bg-surface-2 px-3 py-1.5 text-[12px] text-fg transition-colors hover:bg-surface-3"
           >
             <Wallet className="h-3.5 w-3.5 text-link" />
             {session?.channelId
@@ -272,7 +272,7 @@ export function PlaygroundPage() {
                 list="inferenx-models-datalist"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                className="w-full rounded-control border border-line bg-well px-3 py-2 font-mono text-[12px] text-fg focus:border-accent focus:outline-none"
+                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg focus:border-accent focus:outline-none"
               />
               <datalist id="inferenx-models-datalist">
                 {models.slice(0, 100).map((m) => (
@@ -319,11 +319,11 @@ export function PlaygroundPage() {
 
             <div className="rounded-control border border-line-subtle bg-well p-4">
               <div className="mb-2 flex items-center justify-between">
-                <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-muted">
+                <span className="text-[10px] uppercase tracking-[0.06em] text-muted">
                   Streamed Response
                 </span>
                 {receipt && (
-                  <span className="inline-flex items-center gap-1 font-mono text-[11px] text-success">
+                  <span className="inline-flex items-center gap-1 text-[11px] text-success">
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     {receipt.costStroops} stroops
                   </span>
@@ -346,7 +346,7 @@ export function PlaygroundPage() {
             title="Protocol Wire Inspector"
             subtitle="Live HTTP 402, SSE mpp_checkpoint, ed25519 commit, and mpp_receipt events."
           >
-            <div className="max-h-[300px] space-y-2 overflow-y-auto rounded-control border border-line-subtle bg-well p-3 font-mono text-[11px]">
+            <div className="max-h-[300px] space-y-2 overflow-y-auto rounded-control border border-line-subtle bg-well p-3 text-[11px]">
               {wireLog.length === 0 ? (
                 <p className="text-muted">Run a prompt to inspect live protocol frames.</p>
               ) : (
@@ -378,7 +378,7 @@ export function PlaygroundPage() {
             subtitle="Gateway ed25519 receipt attached at stream end."
           >
             {receipt ? (
-              <div className="space-y-2 font-mono text-[11px]">
+              <div className="space-y-2 text-[11px]">
                 <div className="flex justify-between">
                   <span className="text-muted">Model</span>
                   <span className="text-fg">{receipt.model}</span>

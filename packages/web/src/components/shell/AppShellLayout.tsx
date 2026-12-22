@@ -107,7 +107,7 @@ export function AppShellLayout() {
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />
                 <span>
                   <strong className="font-medium text-fg">Unaudited Soroban Channel:</strong>{" "}
-                  <code className="font-mono text-[11px]">one-way-channel</code> is unaudited.
+                  <code className="text-[11px]">one-way-channel</code> is unaudited.
                   Deposits are capped per channel; use small balances.
                 </span>
               </div>
@@ -115,7 +115,7 @@ export function AppShellLayout() {
                 href={`${explorerPrefix}/contract/${factoryId}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[11px] text-link underline-offset-2 hover:underline"
+                className="inline-flex items-center gap-1 text-[11px] text-link underline-offset-2 hover:underline"
               >
                 Factory {factoryId.slice(0, 6)}…{factoryId.slice(-4)}
                 <ExternalLink className="h-3 w-3" />

@@ -4,11 +4,9 @@ import {
   ChevronRight,
   ExternalLink,
   GitBranch,
-  Pause,
-  Play,
   ShieldCheck,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import inferenxLogoSvg from "../assets/inferenx.svg";
 import mcpPng from "../assets/logos/stack/mcp.png";
@@ -21,40 +19,13 @@ import {
   ConsoleWorkflowMockup,
   HeroStarburst,
   HubSpokeGraphic,
-  IsometricWorkflowGraphic,
   LatencyAreaChart,
   ModelMarquee50,
   StablecoinArcMarquee,
   StackedSettlementCard,
 } from "../components/landing/LandingVisuals";
+import { TrustShowcase } from "../components/landing/TrustShowcase";
 import { VERIFIED_TESTNET_FACTORY } from "../lib/gateway";
-
-const WORKFLOW_STEPS = [
-  {
-    id: "open",
-    title: "Open",
-    summary:
-      "Lock XLM or USDC once in a Soroban one-way payment channel. Your commitment key authorizes streaming spend without accounts or credit cards.",
-  },
-  {
-    id: "stream",
-    title: "Stream",
-    summary:
-      "Stream from 480+ models over standard SSE. Mid-stream checkpoints advance your cumulative off-chain ed25519 voucher in under a millisecond.",
-  },
-  {
-    id: "settle",
-    title: "Settle",
-    summary:
-      "Claim accrued stroops incrementally on-chain while the channel stays open, or top up live without interrupting active agent sessions.",
-  },
-  {
-    id: "dispute",
-    title: "Dispute",
-    summary:
-      "Non-custodial by design. Trigger unilateral close at any time and recover every unspent stroop directly from Soroban after the exit window.",
-  },
-] as const;
 
 const INFRA_STACK = [
   { name: "Stellar", icon: stellarSvg },
@@ -65,18 +36,7 @@ const INFRA_STACK = [
 ];
 
 export function LandingPage() {
-  const [activeStep, setActiveStep] = useState<string>("open");
-  const [autoCycle, setAutoCycle] = useState<boolean>(true);
   const [inspectorTab, setInspectorTab] = useState<"checkpoints" | "settlements">("checkpoints");
-
-  useEffect(() => {
-    if (!autoCycle) return;
-    const ids = WORKFLOW_STEPS.map((s) => s.id);
-    const t = setInterval(() => {
-      setActiveStep((prev) => ids[(ids.indexOf(prev as (typeof ids)[number]) + 1) % ids.length]);
-    }, 5500);
-    return () => clearInterval(t);
-  }, [autoCycle]);
 
   return (
     <div className="min-h-dvh bg-bg text-fg selection:bg-[var(--blue-3)] selection:text-link">
@@ -183,70 +143,8 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 2. Big Curved 4-Step Workflow Section (matching expo.dev image_17660c.png) */}
-        <section className="mx-auto max-w-[1240px] px-4 py-16 sm:px-6">
-          <div className="rounded-[32px] border border-white/[0.04] bg-[#141517] px-8 py-14 sm:px-14 sm:py-16">
-            <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12">
-              <div className="flex flex-col justify-between lg:col-span-5">
-                <h2 className="text-[36px] font-bold leading-[1.08] tracking-[-0.03em] text-[#edeef0] sm:text-[44px]">
-                  Building blocks
-                  <br />
-                  for pay-per-token
-                  <br />
-                  workflows
-                </h2>
-
-                <div className="mt-12 space-y-5">
-                  {WORKFLOW_STEPS.map((step) => {
-                    const active = step.id === activeStep;
-                    return (
-                      <div key={step.id}>
-                        <div className="flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => setActiveStep(step.id)}
-                            className={`text-left text-[24px] tracking-[-0.02em] transition-colors ${
-                              active
-                                ? "font-semibold text-white"
-                                : "font-medium text-[#8b9098] hover:text-[#c5c9d0]"
-                            }`}
-                          >
-                            {step.title}
-                          </button>
-                          {active && (
-                            <button
-                              type="button"
-                              onClick={() => setAutoCycle((p) => !p)}
-                              aria-label={
-                                autoCycle ? "Pause workflow cycle" : "Resume workflow cycle"
-                              }
-                              className="flex h-6 w-6 items-center justify-center rounded-full border-[1.5px] border-[#3b9eff] text-[#3b9eff] transition-colors hover:bg-[#0d2847]"
-                            >
-                              {autoCycle ? (
-                                <Pause className="h-3 w-3 fill-current" />
-                              ) : (
-                                <Play className="h-3 w-3 fill-current" />
-                              )}
-                            </button>
-                          )}
-                        </div>
-                        {active && (
-                          <p className="mt-3 max-w-[400px] text-[16px] font-[450] leading-[1.6] text-[#9ea3ab]">
-                            {step.summary}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="lg:col-span-7">
-                <IsometricWorkflowGraphic activeStage={activeStep} />
-              </div>
-            </div>
-          </div>
-        </section>
+        {/* 2. Temper TrustShowcase Section (ported from ui.incepture.dev/features/temper-trust-showcase) */}
+        <TrustShowcase />
 
         {/* 3. Expo-Scale Bento Grid (matching image_88ff67.png 1:1) */}
         <section className="mx-auto max-w-[1240px] px-4 py-4 sm:px-6">
@@ -337,7 +235,7 @@ export function LandingPage() {
                       <br />
                       supported
                     </h4>
-                    <p className="text-caption mt-1.5 font-mono text-[11.5px] text-muted">
+                    <p className="text-caption mt-1.5 text-[11.5px] text-muted">
                       USDC · EURC · PYUSD · USDT0 · USDe
                     </p>
                   </div>
@@ -440,23 +338,23 @@ export function LandingPage() {
               <div className="rounded-[16px] border border-line-subtle bg-well p-4">
                 <div className="flex items-center justify-between">
                   <p className="text-[14px] font-semibold text-fg">MPP Channel Session</p>
-                  <span className="text-caption rounded-full bg-[var(--green-3)] px-2.5 py-0.5 font-mono text-[10.5px] text-success">
+                  <span className="text-caption rounded-full bg-[var(--green-3)] px-2.5 py-0.5 text-[10.5px] text-success">
                     OPEN
                   </span>
                 </div>
-                <p className="text-caption mt-1 font-mono text-[11.5px] text-muted">
+                <p className="text-caption mt-1 text-[11.5px] text-muted">
                   CBPJE3PS…2ZAH6XL
                 </p>
                 <div className="mt-4 grid grid-cols-2 gap-3 border-t border-line-subtle pt-3">
                   <div>
                     <p className="text-caption text-[10.5px] text-muted">Deposited</p>
-                    <p className="font-mono text-[14px] font-semibold tabular-nums text-fg">
+                    <p className="text-[14px] font-semibold tabular-nums text-fg">
                       1.50 XLM
                     </p>
                   </div>
                   <div>
                     <p className="text-caption text-[10.5px] text-muted">Committed</p>
-                    <p className="font-mono text-[14px] font-semibold tabular-nums text-link">
+                    <p className="text-[14px] font-semibold tabular-nums text-link">
                       24 stroops
                     </p>
                   </div>
@@ -464,12 +362,12 @@ export function LandingPage() {
               </div>
               <div className="grid grid-cols-2 gap-3.5">
                 <div className="rounded-[14px] border border-line-subtle bg-well p-3.5">
-                  <p className="text-caption font-mono text-[10.5px] text-success">ed25519 ✓</p>
+                  <p className="text-caption text-[10.5px] text-success">ed25519 ✓</p>
                   <p className="mt-1 text-[13px] font-semibold text-fg">Signed Receipt</p>
                   <p className="text-caption text-[11px] text-muted">96 tokens · 17 str</p>
                 </div>
                 <div className="rounded-[14px] border border-line-subtle bg-well p-3.5">
-                  <p className="text-caption font-mono text-[10.5px] text-link">Soroban ✓</p>
+                  <p className="text-caption text-[10.5px] text-link">Soroban ✓</p>
                   <p className="mt-1 text-[13px] font-semibold text-fg">Settle Proof</p>
                   <p className="text-caption text-[11px] text-muted">tx 831117…47e1</p>
                 </div>
@@ -481,7 +379,7 @@ export function LandingPage() {
                 <div className="mx-auto mb-4 h-1.5 w-16 rounded-full bg-surface-3" />
                 <div className="flex items-center justify-between text-[12px]">
                   <span className="font-semibold text-fg">Live Stream</span>
-                  <span className="inline-flex items-center gap-1.5 font-mono text-success">
+                  <span className="inline-flex items-center gap-1.5 text-success">
                     <span className="h-1.5 w-1.5 rounded-full bg-success" />
                     Mode A
                   </span>
@@ -493,7 +391,7 @@ export function LandingPage() {
                   </p>
                 </div>
                 <div className="mt-4 space-y-2">
-                  <div className="flex justify-between font-mono text-[11.5px]">
+                  <div className="flex justify-between text-[11.5px]">
                     <span className="text-caption text-muted">Metered spend</span>
                     <span className="font-semibold text-fg">17 stroops</span>
                   </div>
@@ -549,12 +447,12 @@ export function LandingPage() {
                     className="flex items-center justify-between border-b border-line-subtle/60 pb-2.5 last:border-0 last:pb-0"
                   >
                     <div>
-                      <span className="text-caption mr-2 font-mono text-[10.5px] text-muted">
+                      <span className="text-caption mr-2 text-[10.5px] text-muted">
                         {row.t}
                       </span>
                       <span className="font-medium text-fg">{row.label}</span>
                     </div>
-                    <span className="font-mono text-[11.5px] font-medium text-link">{row.val}</span>
+                    <span className="text-[11.5px] font-medium text-link">{row.val}</span>
                   </div>
                 ))}
               </div>
@@ -582,7 +480,7 @@ export function LandingPage() {
             </div>
 
             <div className="mx-auto mt-8 w-full max-w-[350px] rounded-[20px] border border-line bg-well p-5 text-left">
-              <p className="text-caption text-center font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted">
+              <p className="text-caption text-center text-[10.5px] uppercase tracking-[0.08em] text-muted">
                 Unilateral Dispute Flow
               </p>
               <div className="mt-4 space-y-2.5">
@@ -648,7 +546,7 @@ export function LandingPage() {
           <div className="mx-auto max-w-[1240px] space-y-5 px-4 text-center sm:px-6">
             <p className="text-[34px] font-bold tracking-[-0.035em] text-fg sm:text-[50px]">
               480+ live{" "}
-              <span className="inline-flex rounded-xl bg-[#182b24] px-3 py-0.5 align-middle font-mono text-[22px] text-success sm:text-[28px]">
+              <span className="inline-flex rounded-xl bg-[#182b24] px-3 py-0.5 align-middle text-[22px] text-success sm:text-[28px]">
                 OpenRouter
               </span>{" "}
               models
@@ -658,7 +556,7 @@ export function LandingPage() {
             </p>
             <p className="text-[34px] font-bold tracking-[-0.035em] text-fg sm:text-[50px]">
               7-decimal{" "}
-              <span className="inline-flex rounded-xl bg-[#0d2847] px-3 py-0.5 align-middle font-mono text-[22px] text-link sm:text-[28px]">
+              <span className="inline-flex rounded-xl bg-[#0d2847] px-3 py-0.5 align-middle text-[22px] text-link sm:text-[28px]">
                 stroop
               </span>{" "}
               precision
@@ -776,7 +674,7 @@ export function LandingPage() {
                 </a>
               </li>
               <li>
-                <span className="text-caption font-mono text-[11.5px] text-muted">
+                <span className="text-caption text-[11.5px] text-muted">
                   MIT License · Full Orbit
                 </span>
               </li>

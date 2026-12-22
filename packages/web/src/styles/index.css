@@ -141,3 +141,48 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* 3-column vertical model marquee animations */
+@keyframes marqueeUp {
+  0% {
+    transform: translateY(0%);
+  }
+  100% {
+    transform: translateY(-50%);
+  }
+}
+
+@keyframes marqueeDown {
+  0% {
+    transform: translateY(-50%);
+  }
+  100% {
+    transform: translateY(0%);
+  }
+}
+
+.animate-marquee-up {
+  animation: marqueeUp 26s linear infinite;
+}
+
+.animate-marquee-down {
+  animation: marqueeDown 28s linear infinite;
+}
+
+.animate-marquee-up-slow {
+  animation: marqueeUp 30s linear infinite;
+}
+
+/* Rotating circular arc marquee for Stellar stablecoins */
+@keyframes arcOrbit {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-arc-orbit {
+  animation: arcOrbit 28s linear infinite;
+}

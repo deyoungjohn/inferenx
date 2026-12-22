@@ -169,6 +169,7 @@ export async function fetchLiveOpenRouterModels(onlyFree: boolean): Promise<Open
       const rows = (json.data ?? [])
         .filter((m) => {
           if (!m.id || m.id.startsWith("~")) return false;
+          if (m.id.startsWith("scaledown/toolcall")) return false;
           // Keep only models that can output text (excludes audio-only / image-only / embedding models)
           const outMods = m.architecture?.output_modalities;
           if (Array.isArray(outMods) && outMods.length > 0 && !outMods.includes("text")) {

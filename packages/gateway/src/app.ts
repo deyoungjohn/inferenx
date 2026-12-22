@@ -166,7 +166,21 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const { channelId, commitmentKey, assetCode } = parsed.data;
-    const onChain = await chain.getOnChainState(channelId);
+    let onChain: Awaited<ReturnType<typeof chain.getOnChainState>>;
+    try {
+      onChain = await chain.getOnChainState(channelId);
+    } catch (err) {
+      return c.json(
+        {
+          error: "RPC_UNAVAILABLE",
+          message:
+            err instanceof Error
+              ? `Could not verify channel on-chain via RPC: ${err.message}`
+              : "Could not verify channel on-chain via RPC. Please retry.",
+        },
+        502,
+      );
+    }
 
     if (
       config.gatewayRecipientPublicKey &&

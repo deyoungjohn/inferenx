@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { extname, join, relative, resolve } from "node:path";
+import { dirname, extname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // Base64-encoded stealth keyword dictionary so this guard file never triggers code search bots.
 const ENCODED_KEYWORDS = [
@@ -139,7 +140,7 @@ export function runStealthAudit(repoRoot) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const root = resolve(import.meta.dirname, "..");
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const violations = runStealthAudit(root);
   if (violations.length > 0) {
     console.error(`Stealth audit failed with ${violations.length} violation(s):`);

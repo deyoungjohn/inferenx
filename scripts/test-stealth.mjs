@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 
 // Base64-encoded stealth keyword dictionary so this guard file never triggers code search bots.
@@ -67,23 +68,37 @@ const SKIP_EXTS = new Set([
   ".png", ".jpg", ".jpeg", ".webp", ".woff2", ".ico", ".wasm", ".bundle", ".zip", ".svg", ".tsbuildinfo",
 ]);
 
-function walk(dir, out = []) {
-  for (const entry of readdirSync(dir)) {
-    if (SKIP_DIRS.has(entry)) continue;
-    const full = join(dir, entry);
-    const st = statSync(full);
-    if (st.isDirectory()) {
-      walk(full, out);
-    } else {
-      out.push(full);
-    }
+function listRepoFiles(repoRoot) {
+  try {
+    const raw = execFileSync(
+      "git",
+      ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      { cwd: repoRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    );
+    return raw
+      .split("\0")
+      .filter(Boolean)
+      .map((rel) => join(repoRoot, rel))
+      .filter((full) => existsSync(full) && statSync(full).isFile());
+  } catch {
+    const out = [];
+    const walk = (dir) => {
+      for (const entry of readdirSync(dir)) {
+        if (SKIP_DIRS.has(entry) || entry === ".env") continue;
+        const full = join(dir, entry);
+        const st = statSync(full);
+        if (st.isDirectory()) walk(full);
+        else out.push(full);
+      }
+    };
+    walk(repoRoot);
+    return out;
   }
-  return out;
 }
 
 export function runStealthAudit(repoRoot) {
   const violations = [];
-  for (const full of walk(repoRoot)) {
+  for (const full of listRepoFiles(repoRoot)) {
     const rel = relative(repoRoot, full).replace(/\\/g, "/");
     if (rel === "pnpm-lock.yaml") continue;
     if (SKIP_EXTS.has(extname(full).toLowerCase())) continue;

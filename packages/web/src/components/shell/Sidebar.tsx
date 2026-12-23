@@ -44,12 +44,7 @@ function NetworkToggle({
         title={`Network: ${network === "mainnet" ? "Mainnet" : "Testnet"} (click to switch to ${next})`}
         className="mb-3 flex h-8 w-full items-center justify-center rounded-control border border-line-subtle bg-well text-[10px] font-semibold uppercase text-fg-secondary transition-colors hover:border-line hover:text-fg"
       >
-        <span
-          className={cn(
-            "h-2 w-2 rounded-full",
-            network === "mainnet" ? "bg-success" : "bg-warning",
-          )}
-        />
+        <span>{network === "mainnet" ? "M" : "T"}</span>
       </button>
     );
   }
@@ -74,16 +69,6 @@ function NetworkToggle({
                 : "border border-transparent text-muted hover:text-fg-secondary",
             )}
           >
-            <span
-              className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                active
-                  ? mode === "mainnet"
-                    ? "bg-success"
-                    : "bg-warning"
-                  : "bg-muted/50",
-              )}
-            />
             {mode === "mainnet" ? "Mainnet" : "Testnet"}
           </button>
         );
@@ -214,12 +199,6 @@ function WalletTrigger({
     >
       <div className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line bg-surface-2">
         <Wallet className="h-3.5 w-3.5 text-fg-secondary" />
-        <span
-          className={cn(
-            "absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full border border-well",
-            connected ? "bg-success" : "bg-muted",
-          )}
-        />
       </div>
       {!collapsed && (
         <div className="min-w-0 flex-1">
@@ -384,12 +363,6 @@ export function MobileNav({
             onClick={() => onSwitchNetwork(network === "mainnet" ? "testnet" : "mainnet")}
             className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-well px-2 py-1.5 text-[11px] font-medium text-fg-secondary"
           >
-            <span
-              className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                network === "mainnet" ? "bg-success" : "bg-warning",
-              )}
-            />
             {network === "mainnet" ? "Mainnet" : "Testnet"}
           </button>
           <button

@@ -1,8 +1,12 @@
-import { ArrowRight, ExternalLink, Lock, Search } from "lucide-react";
+import { ArrowRight, ExternalLink, Lock } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
+import {
+  type GlassSearchItem,
+  LiquidGlassSearch,
+} from "../../components/ui/LiquidGlassSearch";
 import { Pagination } from "../../components/ui/Pagination";
 import {
   FALLBACK_FREE_MODELS,
@@ -55,6 +59,29 @@ export function ModelsPage() {
   useEffect(() => {
     void loadModels();
   }, [isTestnet]);
+
+  const providerLayers = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of models) {
+      counts.set(m.provider, (counts.get(m.provider) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([p]) => p);
+  }, [models]);
+
+  const searchItems: GlassSearchItem[] = useMemo(
+    () =>
+      models.map((m) => ({
+        value: m.id,
+        label: m.name,
+        description: `${m.provider}  ${formatContextWindow(m.contextLength)}`,
+        layer: m.provider,
+        badge: m.isFree ? "Free" : `$${m.inputPriceUsdPer1M}/1M`,
+        keywords: [m.id, m.provider],
+      })),
+    [models],
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -111,18 +138,17 @@ export function ModelsPage() {
       )}
 
       <div className="space-y-4">
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={
-              isTestnet ? "Search free OpenRouter models…" : "Search OpenRouter models…"
-            }
-            className="w-full rounded-[12px] border border-line-subtle bg-surface py-2.5 pr-4 pl-10 text-[13px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
-          />
-        </div>
+        <LiquidGlassSearch
+          items={searchItems}
+          layers={providerLayers}
+          placeholder={
+            isTestnet ? "Search free OpenRouter models…" : "Search OpenRouter models…"
+          }
+          onQueryChange={setQuery}
+          onSelect={(item) =>
+            navigate(`/app/playground?model=${encodeURIComponent(item.value)}`)
+          }
+        />
 
         <div className="overflow-x-auto rounded-[12px] border border-line-subtle bg-surface px-5 py-3">
           <table className="w-full text-left text-[12.5px]">

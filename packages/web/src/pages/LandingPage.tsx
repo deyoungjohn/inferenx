@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Check,
   CheckCircle2,
   ChevronRight,
   ExternalLink,
@@ -333,6 +334,73 @@ export function LandingPage() {
           >
             Read Architecture Docs
           </Link>
+        </section>
+
+        {/* 4b. Standard x402 vs Inferenx Comparison (flat monochrome cards, no gradient) */}
+        <section className="mx-auto max-w-[1040px] px-4 pb-20 sm:px-6">
+          <div className="text-center">
+            <span className="inline-flex items-center rounded-full border border-line-subtle bg-surface px-4 py-1.5 text-[12px] font-medium text-fg-secondary">
+              Comparison
+            </span>
+            <h2 className="mt-5 text-[36px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[48px]">
+              Why pay per token
+              <br />
+              <span className="text-[#52a8ff]">through Inferenx?</span>
+            </h2>
+          </div>
+
+          <div className="mt-12 grid grid-cols-1 gap-6 md:grid-cols-2">
+            {/* Left: Standard x402 */}
+            <div>
+              <h3 className="mb-4 text-center text-[20px] font-semibold tracking-[-0.01em] text-muted">
+                Standard x402
+              </h3>
+              <div className="rounded-[16px] border border-line-subtle bg-[#111214] p-7 sm:p-8">
+                <ul className="space-y-5 text-[15px] text-muted">
+                  {[
+                    "Flat fee per request regardless of output length",
+                    "On-chain transfer and latency on every API call",
+                    "Single-asset payment lock-in",
+                    "No mid-stream spend cap or halt guard",
+                    "Overspend on short replies or retries",
+                  ].map((item) => (
+                    <li key={item} className="flex items-start gap-3.5">
+                      <X className="mt-0.5 h-4 w-4 shrink-0 text-muted/70" />
+                      <span className="line-through decoration-muted/60">{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            {/* Right: Inferenx (no gradient) */}
+            <div>
+              <div className="mb-4 flex items-center justify-center gap-2.5">
+                <InferenxLogo size={24} />
+                <h3 className="text-[20px] font-semibold tracking-[-0.01em] text-fg">
+                  Inferenx
+                </h3>
+              </div>
+              <div className="rounded-[16px] border border-line bg-[#141517] p-7 sm:p-8">
+                <ul className="space-y-5 text-[15px] font-medium text-fg">
+                  {[
+                    "Exact per-token metering down to fractions of a cent",
+                    "Zero per-token gas via off-chain ed25519 checkpoints",
+                    "Multi-stablecoin SEP-41 (USDC, PYUSD, EURC, USDT0)",
+                    "Mid-stream checkpoint guard halts before overspending",
+                    "Non-custodial Soroban channel with unilateral exit",
+                  ].map((item) => (
+                    <li key={item} className="flex items-start gap-3.5">
+                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-fg">
+                        <Check className="h-3 w-3" />
+                      </span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
         </section>
 
         {/* 5. 2-Column Feature Cards — 1:1 replication of image_17d365.png */}

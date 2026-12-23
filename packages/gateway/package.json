@@ -20,14 +20,14 @@
     "demo:e2e": "tsx ../../scripts/demo-e2e.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^1.14.1",
+    "@hono/node-server": "^2.1.13",
     "@inferenx/shared": "workspace:*",
     "@stellar/mpp": "^0.7.1",
     "@stellar/stellar-sdk": "^17.4.0",
     "hono": "^4.7.7",
     "ioredis": "^5.6.1",
     "mppx": "^0.23.5",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

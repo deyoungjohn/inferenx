@@ -1,9 +1,12 @@
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
 
 for (const envPath of [
-  resolve(import.meta.dirname, "../../../.env"),
-  resolve(import.meta.dirname, "../.env"),
+  resolve(__dirname, "../../../.env"),
+  resolve(__dirname, "../.env"),
 ]) {
   if (existsSync(envPath) && typeof process.loadEnvFile === "function") {
     process.loadEnvFile(envPath);
@@ -19,7 +22,7 @@ import { FileBackedChannelStore, RedisChannelStore } from "./store.js";
 const config = loadGatewayConfig();
 const localDbPath =
   process.env.LOCAL_DB_PATH?.trim() ||
-  resolve(import.meta.dirname, "../.data/channels.json");
+  resolve(__dirname, "../.data/channels.json");
 const store = config.redisUrl
   ? new RedisChannelStore(config.redisUrl)
   : new FileBackedChannelStore(localDbPath);

@@ -11,6 +11,7 @@ import { cors } from "hono/cors";
 import { z } from "zod";
 import type { GatewayConfig } from "./config.js";
 import { buildAgentCard, renderLlmsTxt } from "./discovery.js";
+import { registerMcpHttpRoutes } from "./mcp-http.js";
 import { DEFAULT_MODELS, ModelCatalog, serializeModelPricing } from "./models.js";
 import { buildMppChallengeHeader } from "./mpp.js";
 import {
@@ -89,8 +90,10 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         "X-MPP-Channel-Id",
         "X-MPP-Mode",
         "X-Inferenx-Channel-Id",
+        "Mcp-Session-Id",
       ],
       exposeHeaders: [
+        "Mcp-Session-Id",
         "WWW-Authenticate",
         "X-MPP-Channel",
         "X-MPP-Mode",
@@ -751,6 +754,15 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       ...stats,
       recentTxs,
     });
+  });
+
+  registerMcpHttpRoutes(app, {
+    config,
+    store,
+    chain,
+    upstream,
+    modelCatalog,
+    receiptSigner,
   });
 
   return app;

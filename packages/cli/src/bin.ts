@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
 import { runCli } from "./cli.js";
 
-const repoEnvPath = resolve(import.meta.dirname, "../../../.env");
+const repoEnvPath = resolve(__dirname, "../../../.env");
 if (existsSync(repoEnvPath) && typeof process.loadEnvFile === "function") {
   process.loadEnvFile(repoEnvPath);
 }

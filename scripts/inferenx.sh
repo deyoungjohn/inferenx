@@ -235,17 +235,32 @@ REMOTE
 }
 
 build_and_reload() {
-  log "Installing packages, building monorepo, and reloading ${PM2_APP} (${ENV_FILE_NAME}) on ${SSH_HOST}..."
-  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" "$ENV_FILE_NAME" <<REMOTE
+  log "Building (if needed) and reloading ${PM2_APP} (${ENV_FILE_NAME}) on ${SSH_HOST}..."
+  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" "$ENV_FILE_NAME" "${FORCE_BUILD:-0}" <<REMOTE
 set -euo pipefail
 ${REMOTE_ENV_INIT}
 REMOTE_DIR="\$1"
 PM2_APP="\$2"
 ENV_FILE_NAME="\$3"
+FORCE_BUILD="\$4"
 
 cd "\$REMOTE_DIR"
-pnpm install --frozen-lockfile
-pnpm run build
+CURRENT_SHA="\$(git rev-parse HEAD 2>/dev/null || echo '')"
+BUILT_SHA_FILE="\${REMOTE_DIR}/.inferenx-built-sha"
+LAST_BUILT_SHA=""
+if [[ -f "\$BUILT_SHA_FILE" ]]; then
+  LAST_BUILT_SHA="\$(cat "\$BUILT_SHA_FILE" 2>/dev/null || echo '')"
+fi
+
+if [[ "\$FORCE_BUILD" != "1" && -n "\$CURRENT_SHA" && "\$CURRENT_SHA" == "\$LAST_BUILT_SHA" && -f "packages/gateway/dist/server.js" ]]; then
+  echo "Build already up-to-date for \${CURRENT_SHA:0:7}; skipping pnpm install & build."
+else
+  pnpm install --frozen-lockfile
+  pnpm run build
+  if [[ -n "\$CURRENT_SHA" ]]; then
+    printf '%s\n' "\$CURRENT_SHA" > "\$BUILT_SHA_FILE"
+  fi
+fi
 
 if pm2 describe "\$PM2_APP" >/dev/null 2>&1; then
   INFERENX_ENV_FILE="\$ENV_FILE_NAME" NODE_ENV=production pm2 reload "\$PM2_APP" --update-env || \

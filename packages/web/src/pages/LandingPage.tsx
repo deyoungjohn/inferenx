@@ -63,7 +63,7 @@ export function LandingPage() {
                 Channels
               </Link>
               <a
-                href={`https://explorer.inferenx.dev/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
+                href={`https://stellar.expert/explorer/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 transition-colors hover:text-fg"
@@ -661,7 +661,7 @@ export function LandingPage() {
             <ul className="mt-3 space-y-2.5 text-[13px] font-medium text-fg-secondary">
               <li>
                 <a
-                  href={`https://explorer.inferenx.dev/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
+                  href={`https://stellar.expert/explorer/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
                   target="_blank"
                   rel="noreferrer"
                   className="hover:text-fg"

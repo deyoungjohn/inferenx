@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 export function PageHeader({
-  eyebrow,
+  eyebrow: _eyebrow,
   title,
   description,
   subtitle,
@@ -22,11 +22,6 @@ export function PageHeader({
     <div className="border-b border-line-subtle pb-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          {eyebrow && (
-            <p className="mb-1 text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
-              {eyebrow}
-            </p>
-          )}
           <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em] text-fg sm:text-[24px]">
             {title}
           </h1>

@@ -1,4 +1,4 @@
-import { AlertTriangle, ExternalLink } from "lucide-react";
+import { AlertTriangle, ExternalLink, X } from "lucide-react";
 import { createContext, useContext, useEffect, useState } from "react";
 import { Outlet } from "react-router-dom";
 import {
@@ -43,6 +43,7 @@ export function AppShellLayout() {
     loadBrowserSession(getActiveNetwork()),
   );
   const [walletOpen, setWalletOpen] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
   const [health, setHealth] = useState<GatewayHealth | null>(null);
   const [gatewayUrl, setGatewayUrlState] = useState(() => getGatewayUrl(getActiveNetwork()));
   const [prepaidBalanceUnits, setPrepaidBalanceUnits] = useState<string | null>(null);
@@ -140,33 +141,40 @@ export function AppShellLayout() {
             onSwitchNetwork={switchNetwork}
             onOpenWalletSheet={() => setWalletOpen(true)}
           />
-          <div className="flex min-w-0 flex-1 flex-col bg-bg md:rounded-[12px] md:border md:border-line-subtle">
+          <div className="flex min-w-0 flex-1 flex-col bg-bg md:rounded-[12px]">
           <main className="mx-auto w-full min-w-0 max-w-[1240px] flex-1 px-4 py-5 sm:px-6 md:px-8 md:py-7">
-            {/* Unaudited Contract Safety Banner */}
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-control border border-line-subtle bg-well/90 px-3.5 py-2 text-[12px] text-fg-secondary">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />
-                <span>
-                  <strong className="font-medium text-fg">
+            {/* Compact Dismissible Contract Safety Banner */}
+            {!bannerDismissed && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-control bg-well/90 px-3.5 py-2 text-[12px] text-fg-secondary">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />
+                  <span>
                     {network === "mainnet"
-                      ? "Stellar Mainnet (Unaudited Channel Contract):"
-                      : "Stellar Testnet Sandbox:"}
-                  </strong>{" "}
-                  {network === "mainnet"
-                    ? "Payment channel contracts are unaudited. Deposits are capped per channel; use small balances."
-                    : "Free sandbox models & 1-click Testnet faucet enabled. Switch to Mainnet for all production models."}
-                </span>
+                      ? "Unaudited mainnet contract — deposits are capped."
+                      : "Testnet sandbox — free models and faucet enabled."}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <a
+                    href={`${explorerPrefix}/contract/${factoryId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11.5px] text-fg-secondary underline-offset-2 hover:text-fg hover:underline"
+                  >
+                    Factory {factoryId.slice(0, 6)}…{factoryId.slice(-4)}
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setBannerDismissed(true)}
+                    aria-label="Dismiss notice"
+                    className="text-muted transition-colors hover:text-fg"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-              <a
-                href={`${explorerPrefix}/contract/${factoryId}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[11px] text-link underline-offset-2 hover:underline"
-              >
-                Factory {factoryId.slice(0, 6)}…{factoryId.slice(-4)}
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
+            )}
 
             <Outlet />
           </main>

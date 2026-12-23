@@ -160,8 +160,8 @@ function PrepaidBalanceCard({
       onClick={onOpenWalletSheet}
       className="mt-4 w-full rounded-[12px] border border-line-subtle bg-well p-3 text-left transition-colors hover:border-line hover:bg-surface-2/60"
     >
-      <p className="text-caption text-[10px] uppercase tracking-[0.06em] text-muted">
-        Prepaid Balance
+      <p className="text-[11px] font-medium text-muted">
+        Prepaid balance
       </p>
       <div className="mt-1.5 flex items-baseline justify-between gap-2">
         <span className="text-[14px] font-semibold tabular-nums text-fg">
@@ -294,8 +294,8 @@ export function Sidebar({
                 <p className="text-[14px] font-semibold leading-none tracking-[-0.015em] text-fg">
                   Inferenx
                 </p>
-                <p className="text-caption mt-1 text-[10px] uppercase tracking-[0.06em] text-muted">
-                  MPP Gateway
+                <p className="mt-0.5 text-[11px] text-muted">
+                  MPP gateway
                 </p>
               </div>
             )}
@@ -331,7 +331,7 @@ export function Sidebar({
           </div>
         )}
 
-        {/* Primary nav + Prepaid Balance card */}
+        {/* Primary nav + Prepaid balance card */}
         <nav className="flex-1 overflow-y-auto">
           <NavList items={filteredPrimary} pathname={pathname} collapsed={collapsed} />
           {!collapsed && (

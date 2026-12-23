@@ -1,9 +1,10 @@
 import {
   Activity,
+  BookOpen,
   Cpu,
   Layers,
+  Play,
   Settings,
-  Terminal,
   Zap,
   type LucideIcon,
 } from "lucide-react";
@@ -16,14 +17,14 @@ export interface NavItem {
 
 export const PRIMARY_NAV: NavItem[] = [
   { label: "Overview", href: "/app", icon: Activity },
-  { label: "Playground", href: "/app/playground", icon: Terminal },
+  { label: "Playground", href: "/app/playground", icon: Play },
   { label: "Channels", href: "/app/channels", icon: Layers },
   { label: "Models", href: "/app/models", icon: Cpu },
 ];
 
 export const FOOTER_NAV: NavItem[] = [
   { label: "Connect MCP", href: "/docs#agents", icon: Zap },
-  { label: "CLI & Docs", href: "/docs", icon: Terminal },
+  { label: "CLI & Docs", href: "/docs", icon: BookOpen },
   { label: "Settings", href: "/app/settings", icon: Settings },
 ];
 

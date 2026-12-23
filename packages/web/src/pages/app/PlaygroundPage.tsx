@@ -4,7 +4,6 @@ import {
   ExternalLink,
   Lock,
   ShieldAlert,
-  Sparkles,
   Wallet,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -12,10 +11,6 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
-import {
-  type GlassSearchItem,
-  LiquidGlassSearch,
-} from "../../components/ui/LiquidGlassSearch";
 import { MorphSelect, type MorphSelectOption } from "../../components/ui/MorphSelect";
 import {
   type NetworkMode,
@@ -196,16 +191,6 @@ export function PlaygroundPage() {
     };
   }, [isTestnet, requestedModelParam]);
 
-  const providerLayers = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const m of models) {
-      counts.set(m.provider, (counts.get(m.provider) ?? 0) + 1);
-    }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([p]) => p);
-  }, [models]);
-
   const selectOptions: MorphSelectOption[] = useMemo(
     () =>
       models.map((m) => ({
@@ -214,19 +199,6 @@ export function PlaygroundPage() {
         provider: m.provider,
         meta: formatContextWindow(m.contextLength),
         badge: m.isFree ? "Free" : `$${m.inputPriceUsdPer1M}/1M`,
-      })),
-    [models],
-  );
-
-  const searchItems: GlassSearchItem[] = useMemo(
-    () =>
-      models.map((m) => ({
-        value: m.id,
-        label: m.name,
-        description: `${m.provider} · ${formatContextWindow(m.contextLength)}`,
-        layer: m.provider,
-        badge: m.isFree ? "Free" : `$${m.inputPriceUsdPer1M}/1M`,
-        keywords: [m.id, m.provider],
       })),
     [models],
   );
@@ -626,9 +598,7 @@ export function PlaygroundPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow={`Stellar ${network} · Streaming Metering`}
         title="Playground"
-        subtitle="Stream tokens from OpenRouter models and watch mid-stream channel commitments sign live."
         actions={
           <button
             type="button"
@@ -638,7 +608,7 @@ export function PlaygroundPage() {
             {session?.channelId
               ? `Channel ${shortenAddress(session.channelId, 5, 4)}`
               : session?.funderPublicKey
-                ? `${session.walletName ?? "Wallet"} · ${shortenAddress(session.funderPublicKey, 4, 4)}`
+                ? `${session.walletName ?? "Wallet"} ${shortenAddress(session.funderPublicKey, 4, 4)}`
                 : "Connect Wallet"}
           </button>
         }
@@ -675,38 +645,25 @@ export function PlaygroundPage() {
           subtitle="Send a metered prompt through your active payment channel."
         >
           <div className="space-y-4">
-            {/* Liquid Glass Search + Morph Select for Free OpenRouter Models */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <label className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
-                  Model ({isTestnet ? `${models.length} Free Models` : `${models.length} Models`})
-                </label>
-                <span className="text-caption text-[11px] text-muted">
-                  Search by provider or select below
-                </span>
-              </div>
-
-              <LiquidGlassSearch
-                items={searchItems}
-                layers={providerLayers}
-                placeholder={
-                  isTestnet
-                    ? "Search all free OpenRouter models…"
-                    : "Search all OpenRouter models…"
-                }
-                onSelect={(item) => setModel(item.value)}
-              />
-
+            {/* Single searchable model selector */}
+            <div className="space-y-1.5">
+              <label className="block text-[12px] font-medium text-fg-secondary">
+                Model
+              </label>
               <MorphSelect
                 options={selectOptions}
                 value={model}
                 onChange={setModel}
+                searchable
+                searchPlaceholder={
+                  isTestnet ? "Search free OpenRouter models…" : "Search OpenRouter models…"
+                }
                 placeholder="Choose a model"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
+              <label className="mb-1.5 block text-[12px] font-medium text-fg-secondary">
                 Prompt
               </label>
               <textarea
@@ -796,9 +753,9 @@ export function PlaygroundPage() {
             )}
 
             {/* Streamed response */}
-            <div className="min-h-[140px] rounded-control border border-line-subtle bg-well p-4">
-              <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
-                Streamed Response
+            <div className="min-h-[140px] rounded-control bg-well p-4">
+              <p className="mb-2 text-[12px] font-medium text-muted">
+                Streamed response
               </p>
               {output ? (
                 <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg">
@@ -884,10 +841,9 @@ export function PlaygroundPage() {
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-2 text-[12px] text-muted">
-                <Sparkles className="h-3.5 w-3.5" />
+              <p className="text-[12px] text-muted">
                 Complete a metered stream to inspect the signed receipt.
-              </div>
+              </p>
             )}
           </SectionCard>
         </div>

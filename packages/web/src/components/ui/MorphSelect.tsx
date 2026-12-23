@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
 import { Pagination } from "./Pagination";
@@ -19,6 +19,8 @@ interface MorphSelectProps {
   onChange: (value: string) => void;
   placeholder?: string;
   emptyLabel?: string;
+  searchable?: boolean;
+  searchPlaceholder?: string;
   className?: string;
 }
 
@@ -32,20 +34,33 @@ export function MorphSelect({
   onChange,
   placeholder = "Select a model",
   emptyLabel = "No models available",
+  searchable = false,
+  searchPlaceholder = "Search…",
   className,
 }: MorphSelectProps) {
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [searchQuery, setSearchQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
 
   const selected = options.find((o) => o.value === value);
-  const totalPages = Math.max(1, Math.ceil(options.length / SELECT_PAGE_SIZE));
+  const filteredOptions = useMemo(() => {
+    if (!searchable || !searchQuery.trim()) return options;
+    const q = searchQuery.trim().toLowerCase();
+    return options.filter(
+      (o) =>
+        o.label.toLowerCase().includes(q) ||
+        o.provider.toLowerCase().includes(q) ||
+        o.value.toLowerCase().includes(q),
+    );
+  }, [options, searchable, searchQuery]);
+  const totalPages = Math.max(1, Math.ceil(filteredOptions.length / SELECT_PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const pageOptions = useMemo(() => {
     const start = (safePage - 1) * SELECT_PAGE_SIZE;
-    return options.slice(start, start + SELECT_PAGE_SIZE);
-  }, [options, safePage]);
+    return filteredOptions.slice(start, start + SELECT_PAGE_SIZE);
+  }, [filteredOptions, safePage]);
 
   useEffect(() => {
     if (!open) return;
@@ -122,25 +137,22 @@ export function MorphSelect({
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line-subtle bg-surface-2 text-fg-secondary">
-            <Sparkles className="h-3.5 w-3.5" />
-          </span>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="truncate text-[13px] font-medium text-fg">
                 {selected ? selected.label : placeholder}
               </span>
               {selected?.badge && (
-                <span className="shrink-0 rounded-full border border-[var(--green-7)] bg-[var(--green-3)] px-2 py-0.5 text-[10px] font-medium text-success">
+                <span className="shrink-0 text-[11px] font-medium text-muted">
                   {selected.badge}
                 </span>
               )}
             </div>
             {selected && (
-              <p className="text-caption truncate text-[11px] text-muted">
-                {selected.provider}
-                {selected.meta ? ` · ${selected.meta}` : ""}
-              </p>
+              <div className="flex items-center gap-3 truncate text-[11px] text-muted">
+                <span>{selected.provider}</span>
+                {selected.meta && <span className="tabular-nums">{selected.meta}</span>}
+              </div>
             )}
           </div>
         </div>
@@ -163,6 +175,23 @@ export function MorphSelect({
             : "pointer-events-none -translate-y-1.5 scale-[0.98] opacity-0",
         )}
       >
+        {searchable && (
+          <div className="border-b border-white/[0.08] px-3 py-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder={searchPlaceholder}
+                className="w-full rounded-control bg-well py-1.5 pr-3 pl-8 text-[12px] text-fg placeholder:text-muted focus:outline-none"
+              />
+            </div>
+          </div>
+        )}
         <ul role="listbox" className="max-h-72 overflow-y-auto p-1.5">
           {pageOptions.length === 0 ? (
             <li className="px-3 py-4 text-center text-[12px] text-muted">{emptyLabel}</li>
@@ -194,15 +223,15 @@ export function MorphSelect({
                           {opt.label}
                         </span>
                         {opt.badge && (
-                          <span className="shrink-0 rounded-full border border-[var(--green-7)]/70 bg-[var(--green-3)]/80 px-1.5 py-0.5 text-[10px] font-medium text-success">
+                          <span className="shrink-0 text-[11px] font-medium text-muted">
                             {opt.badge}
                           </span>
                         )}
                       </div>
-                      <p className="text-caption truncate text-[11px] text-muted">
-                        {opt.provider}
-                        {opt.meta ? ` · ${opt.meta}` : ""}
-                      </p>
+                      <div className="flex items-center gap-3 truncate text-[11px] text-muted">
+                        <span>{opt.provider}</span>
+                        {opt.meta && <span className="tabular-nums">{opt.meta}</span>}
+                      </div>
                     </div>
                     {isSelected && <Check className="h-4 w-4 shrink-0 text-fg" />}
                   </button>

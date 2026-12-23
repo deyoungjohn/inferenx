@@ -24,22 +24,14 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        eyebrow="Gateway & Session Configuration"
-        title="Settings"
-        subtitle="Configure the Inferenx gateway endpoint, verify discovery routes, and manage local browser keys."
-      />
+      <PageHeader title="Settings" />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <SectionCard
-          className="lg:col-span-7"
-          title={`Gateway Endpoint (${activeNetwork === "mainnet" ? "Mainnet" : "Testnet"})`}
-          subtitle="Point the console at your local dev gateway or hosted deployment for the selected network."
-        >
+        <SectionCard className="lg:col-span-7" title="Gateway endpoint">
           <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
             <div>
-              <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.05em] text-muted">
-                Gateway Base URL
+              <label className="mb-1.5 block text-[12px] font-medium text-fg-secondary">
+                Gateway URL
               </label>
               <input
                 type="url"
@@ -50,65 +42,59 @@ export function SettingsPage() {
                     ? "https://api.inferenx.incepture.dev"
                     : "https://testnet-api.inferenx.incepture.dev"
                 }
-                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg focus:border-accent focus:outline-none"
+                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12.5px] text-fg focus:border-fg focus:outline-none"
               />
             </div>
             <div className="flex items-center gap-3">
               <button
                 type="submit"
-                className="inline-flex items-center rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
               >
-                {saved ? "Saved & Probed" : "Save & Test Connection"}
+                {saved ? "Saved" : "Save endpoint"}
               </button>
-              <span className="text-[11px] text-muted">
-                {health ? `Connected (${health.network})` : "Not connected"}
-              </span>
+              {!health && (
+                <span className="text-[12px] text-warning">Gateway unreachable</span>
+              )}
             </div>
           </form>
 
           <div className="mt-6 border-t border-line-subtle pt-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.05em] text-muted">
-              Machine-Readable Discovery Endpoints
-            </p>
-            <div className="mt-2.5 flex flex-wrap gap-2">
+            <p className="text-[12px] font-medium text-fg-secondary">Discovery endpoints</p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
               {["/health", "/v1/models", "/llms.txt", "/.well-known/agent.json"].map((ep) => (
                 <a
                   key={ep}
                   href={`${gatewayUrl}${ep}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-control border border-line-subtle bg-well px-2.5 py-1 text-[11px] text-link hover:border-line"
+                  className="inline-flex items-center gap-1 text-[12px] text-fg-secondary hover:text-fg hover:underline"
                 >
                   {ep}
-                  <ExternalLink className="h-3 w-3" />
+                  <ExternalLink className="h-3 w-3 text-muted" />
                 </a>
               ))}
             </div>
           </div>
         </SectionCard>
 
-        <SectionCard
-          className="lg:col-span-5"
-          title="Browser Session Storage"
-          subtitle="Keys remain strictly in your browser storage and are never sent to Inferenx."
-        >
+        <SectionCard className="lg:col-span-5" title="Browser session storage">
           {session ? (
-            <div className="space-y-3 text-[12px]">
+            <div className="space-y-4 text-[12.5px]">
               <p className="text-fg-secondary">
-                Active session ({activeNetwork}):{" "}
-                <strong className="text-fg">{session.walletName ?? session.mode}</strong>
+                Connected wallet:{" "}
+                <strong className="font-medium text-fg">{session.walletName ?? session.mode}</strong>
               </p>
               <button
                 type="button"
                 onClick={() => setSession(null)}
-                className="inline-flex items-center rounded-control border border-[var(--red-7)] bg-[var(--red-3)]/70 px-3.5 py-2 text-[12px] font-medium text-danger transition-colors hover:bg-[var(--red-3)]"
+                className="inline-flex h-8 items-center rounded-full bg-[var(--red-3)] px-4 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821]"
               >
-                Clear Stored Session
+                Clear stored session
               </button>
             </div>
           ) : (
-            <p className="text-[12px] text-muted">
-              No {activeNetwork} session currently stored in this browser.
+            <p className="text-[12.5px] text-muted">
+              No session currently stored in this browser.
             </p>
           )}
         </SectionCard>

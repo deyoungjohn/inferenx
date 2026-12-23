@@ -9,11 +9,13 @@ import {
   scValToNative,
 } from "@stellar/stellar-sdk";
 
+export type NetworkMode = "mainnet" | "testnet";
+
 export interface GatewayHealth {
   status: string;
   service: string;
   protocol: string;
-  network: "testnet" | "mainnet";
+  network: NetworkMode;
   channelFactoryContract: string;
   defaultAssetContract: string;
   gatewayRecipientPublicKey?: string;
@@ -44,7 +46,7 @@ export interface RecentTx {
 }
 
 export interface GatewayStatsResponse {
-  network: "testnet" | "mainnet";
+  network: NetworkMode;
   totalChannels: number;
   activeChannels: number;
   totalRequests: number;
@@ -56,7 +58,7 @@ export interface GatewayStatsResponse {
 
 export interface ChannelStatusResponse {
   channelId: string;
-  network: "testnet" | "mainnet";
+  network: NetworkMode;
   status: "OPEN" | "CLOSING" | "CLOSED";
   from: string;
   to: string;
@@ -81,7 +83,7 @@ export interface BrowserSession {
   commitmentPublicKey?: string;
   commitmentSecret?: string;
   channelId?: string;
-  network: "testnet" | "mainnet";
+  network: NetworkMode;
 }
 
 export interface OpenChannelInBrowserParams {
@@ -93,7 +95,7 @@ export interface OpenChannelInBrowserParams {
   refundWaitingPeriodLedgers?: number;
   signTransaction?: (params: {
     xdr: string;
-    network: "testnet" | "mainnet";
+    network: NetworkMode;
     publicKey?: string;
   }) => Promise<string>;
 }
@@ -103,11 +105,23 @@ export interface OpenChannelInBrowserResult {
   txHash: string;
   commitmentPublicKey: string;
   commitmentSecret: string;
-  network: "testnet" | "mainnet";
+  network: NetworkMode;
 }
 
-const GATEWAY_URL_KEY = "inferenx.gatewayUrl";
-const SESSION_KEY = "inferenx.browserSession";
+const ACTIVE_NETWORK_KEY = "inferenx.activeNetwork";
+const LEGACY_GATEWAY_URL_KEY = "inferenx.gatewayUrl";
+const LEGACY_SESSION_KEY = "inferenx.browserSession";
+
+function gatewayUrlKeyFor(network: NetworkMode): string {
+  return `inferenx.gatewayUrl.${network}`;
+}
+
+function sessionKeyFor(network: NetworkMode): string {
+  return `inferenx.browserSession.${network}`;
+}
+
+export const VERIFIED_MAINNET_FACTORY =
+  "CB6EPALRD6YWCPQCY7DYP7VTTIHOH6ZT3E4OLZD3GD3XNLIUJ5LFBJUO";
 
 export const VERIFIED_TESTNET_FACTORY =
   "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
@@ -120,7 +134,7 @@ export const VERIFIED_TESTNET_TXS: RecentTx[] = [
     amountUnits: "10000000",
     txHash: "30f75110f76dee4cf80948f8e28751fd1bc08ba148288d6fdd77fdb952e04636",
     explorerUrl:
-      "https://explorer.inferenx.dev/testnet/tx/30f75110f76dee4cf80948f8e28751fd1bc08ba148288d6fdd77fdb952e04636",
+      "https://stellar.expert/explorer/testnet/tx/30f75110f76dee4cf80948f8e28751fd1bc08ba148288d6fdd77fdb952e04636",
     timestamp: "2026-12-21T15:04:00.000Z",
   },
   {
@@ -130,7 +144,7 @@ export const VERIFIED_TESTNET_TXS: RecentTx[] = [
     amountUnits: "5000000",
     txHash: "5dad8b8b25a553653ee1a37d773fde82f047bfada5617d875f59919d5c705fbc",
     explorerUrl:
-      "https://explorer.inferenx.dev/testnet/tx/5dad8b8b25a553653ee1a37d773fde82f047bfada5617d875f59919d5c705fbc",
+      "https://stellar.expert/explorer/testnet/tx/5dad8b8b25a553653ee1a37d773fde82f047bfada5617d875f59919d5c705fbc",
     timestamp: "2026-12-21T15:04:20.000Z",
   },
   {
@@ -140,7 +154,7 @@ export const VERIFIED_TESTNET_TXS: RecentTx[] = [
     amountUnits: "17",
     txHash: "83111715644d62721673994fc8960d4cda32b95ab4baad52549be8d33b8d47e1",
     explorerUrl:
-      "https://explorer.inferenx.dev/testnet/tx/83111715644d62721673994fc8960d4cda32b95ab4baad52549be8d33b8d47e1",
+      "https://stellar.expert/explorer/testnet/tx/83111715644d62721673994fc8960d4cda32b95ab4baad52549be8d33b8d47e1",
     timestamp: "2026-12-21T15:04:35.000Z",
   },
   {
@@ -150,7 +164,7 @@ export const VERIFIED_TESTNET_TXS: RecentTx[] = [
     amountUnits: "24",
     txHash: "c68b1900728cdc13a9518f87a351d2c4556911219807dadad80efb81d336261d",
     explorerUrl:
-      "https://explorer.inferenx.dev/testnet/tx/c68b1900728cdc13a9518f87a351d2c4556911219807dadad80efb81d336261d",
+      "https://stellar.expert/explorer/testnet/tx/c68b1900728cdc13a9518f87a351d2c4556911219807dadad80efb81d336261d",
     timestamp: "2026-12-21T15:04:50.000Z",
   },
   {
@@ -160,7 +174,7 @@ export const VERIFIED_TESTNET_TXS: RecentTx[] = [
     amountUnits: "14999984",
     txHash: "38be2260f3c234ad72ee587555cf28096919f95b5cd1059ee1c820a0d7e3cf63",
     explorerUrl:
-      "https://explorer.inferenx.dev/testnet/tx/38be2260f3c234ad72ee587555cf28096919f95b5cd1059ee1c820a0d7e3cf63",
+      "https://stellar.expert/explorer/testnet/tx/38be2260f3c234ad72ee587555cf28096919f95b5cd1059ee1c820a0d7e3cf63",
     timestamp: "2026-12-21T15:40:15.000Z",
   },
 ];
@@ -175,49 +189,110 @@ function sanitizeHttpUrl(raw: string): string | null {
   }
 }
 
-export function getGatewayUrl(): string {
-  const saved = typeof window !== "undefined" ? localStorage.getItem(GATEWAY_URL_KEY) : null;
-  if (saved) {
-    const clean = sanitizeHttpUrl(saved);
-    if (clean) return clean;
+export function getActiveNetwork(): NetworkMode {
+  if (typeof window === "undefined") return "mainnet";
+  try {
+    const saved = localStorage.getItem(ACTIVE_NETWORK_KEY);
+    if (saved === "testnet" || saved === "mainnet") return saved;
+  } catch {
+    // ignore storage errors
   }
-  const envUrl = (import.meta.env.VITE_GATEWAY_URL as string | undefined) ?? "http://localhost:8787";
-  return sanitizeHttpUrl(envUrl) ?? "http://localhost:8787";
+  return "mainnet";
 }
 
-export function setGatewayUrl(url: string): void {
+export function setActiveNetwork(network: NetworkMode): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(ACTIVE_NETWORK_KEY, network);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getDefaultGatewayUrl(network: NetworkMode = getActiveNetwork()): string {
+  const isLocalHost =
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
+  if (network === "testnet") {
+    const envTestnet = (import.meta.env.VITE_TESTNET_GATEWAY_URL as string | undefined)?.trim();
+    if (envTestnet) {
+      const clean = sanitizeHttpUrl(envTestnet);
+      if (clean) return clean;
+    }
+    return isLocalHost ? "http://localhost:8788" : "https://testnet-api.inferenx.incepture.dev";
+  }
+
+  const envMainnet = (import.meta.env.VITE_GATEWAY_URL as string | undefined)?.trim();
+  if (envMainnet) {
+    const clean = sanitizeHttpUrl(envMainnet);
+    if (clean) return clean;
+  }
+  return isLocalHost ? "http://localhost:8787" : "https://api.inferenx.incepture.dev";
+}
+
+export function getGatewayUrl(network: NetworkMode = getActiveNetwork()): string {
+  if (typeof window !== "undefined") {
+    try {
+      const saved = localStorage.getItem(gatewayUrlKeyFor(network));
+      if (saved) {
+        const clean = sanitizeHttpUrl(saved);
+        if (clean) return clean;
+      }
+      // Clear legacy single-network override key once migrated
+      if (localStorage.getItem(LEGACY_GATEWAY_URL_KEY)) {
+        localStorage.removeItem(LEGACY_GATEWAY_URL_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return getDefaultGatewayUrl(network);
+}
+
+export function setGatewayUrl(url: string, network: NetworkMode = getActiveNetwork()): void {
   const clean = sanitizeHttpUrl(url);
   if (!clean) {
     throw new Error("Gateway URL must start with http:// or https://");
   }
-  localStorage.setItem(GATEWAY_URL_KEY, clean);
+  localStorage.setItem(gatewayUrlKeyFor(network), clean);
 }
 
-export function getChainRpcUrl(network: "testnet" | "mainnet"): string {
-  const envUrl = (import.meta.env.VITE_CHAIN_RPC_URL as string | undefined)?.trim();
-  if (envUrl) return envUrl.replace(/\/+$/, "");
-  throw new Error(
-    `Missing VITE_CHAIN_RPC_URL for ${network}. Set VITE_CHAIN_RPC_URL in packages/web/.env to open payment channels or sign commitments in the browser.`,
-  );
+export function getChainRpcUrl(network: NetworkMode): string {
+  if (network === "mainnet") {
+    const envMainnet = (
+      (import.meta.env.VITE_MAINNET_RPC_URL as string | undefined) ??
+      (import.meta.env.VITE_CHAIN_RPC_URL as string | undefined)
+    )?.trim();
+    if (envMainnet && !envMainnet.includes("testnet")) return envMainnet.replace(/\/+$/, "");
+    return "https://mainnet.sorobanrpc.com";
+  }
+  const envTestnet = (import.meta.env.VITE_TESTNET_RPC_URL as string | undefined)?.trim();
+  if (envTestnet) return envTestnet.replace(/\/+$/, "");
+  return "https://soroban-testnet.stellar.org";
 }
 
-let inMemoryFunderSecret: string | undefined;
-let inMemoryCommitmentSecret: string | undefined;
+const inMemorySecrets: Record<NetworkMode, { funderSecret?: string; commitmentSecret?: string }> = {
+  mainnet: {},
+  testnet: {},
+};
 
-export function loadBrowserSession(): BrowserSession | null {
+export function loadBrowserSession(network: NetworkMode = getActiveNetwork()): BrowserSession | null {
   try {
     // Clear any legacy localStorage session so secrets are never persisted across browser restarts
-    if (typeof localStorage !== "undefined" && localStorage.getItem(SESSION_KEY)) {
-      localStorage.removeItem(SESSION_KEY);
+    if (typeof localStorage !== "undefined" && localStorage.getItem(LEGACY_SESSION_KEY)) {
+      localStorage.removeItem(LEGACY_SESSION_KEY);
     }
-    const raw = typeof sessionStorage !== "undefined" ? sessionStorage.getItem(SESSION_KEY) : null;
+    const key = sessionKeyFor(network);
+    const raw = typeof sessionStorage !== "undefined" ? sessionStorage.getItem(key) : null;
     if (!raw) return null;
     const parsed = JSON.parse(raw) as BrowserSession;
-    if (!parsed.funderSecret && inMemoryFunderSecret) {
-      parsed.funderSecret = inMemoryFunderSecret;
+    const mem = inMemorySecrets[network];
+    if (!parsed.funderSecret && mem.funderSecret) {
+      parsed.funderSecret = mem.funderSecret;
     }
-    if (!parsed.commitmentSecret && inMemoryCommitmentSecret) {
-      parsed.commitmentSecret = inMemoryCommitmentSecret;
+    if (!parsed.commitmentSecret && mem.commitmentSecret) {
+      parsed.commitmentSecret = mem.commitmentSecret;
     }
     return parsed;
   } catch {
@@ -225,25 +300,30 @@ export function loadBrowserSession(): BrowserSession | null {
   }
 }
 
-export function saveBrowserSession(session: BrowserSession | null): void {
+export function saveBrowserSession(
+  session: BrowserSession | null,
+  network: NetworkMode = session?.network ?? getActiveNetwork(),
+): void {
   if (typeof localStorage !== "undefined") {
-    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(LEGACY_SESSION_KEY);
   }
+  const key = sessionKeyFor(network);
   if (!session) {
-    inMemoryFunderSecret = undefined;
-    inMemoryCommitmentSecret = undefined;
-    if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(SESSION_KEY);
+    inMemorySecrets[network] = {};
+    if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(key);
     return;
   }
-  inMemoryFunderSecret = session.funderSecret;
-  inMemoryCommitmentSecret = session.commitmentSecret;
+  inMemorySecrets[network] = {
+    funderSecret: session.funderSecret,
+    commitmentSecret: session.commitmentSecret,
+  };
   // Never persist private secrets to Web Storage on Mainnet
   const toPersist: BrowserSession =
-    session.network === "mainnet"
-      ? { ...session, funderSecret: undefined, commitmentSecret: undefined }
-      : { ...session };
+    network === "mainnet"
+      ? { ...session, network, funderSecret: undefined, commitmentSecret: undefined }
+      : { ...session, network };
   if (typeof sessionStorage !== "undefined") {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(toPersist));
+    sessionStorage.setItem(key, JSON.stringify(toPersist));
   }
 }
 
@@ -537,7 +617,7 @@ const SIMULATION_DUMMY_ACCOUNT =
 export async function signCommitmentBrowser(params: {
   channelId: string;
   cumulativeAmountUnits: bigint;
-  network: "testnet" | "mainnet";
+  network: NetworkMode;
   commitmentKeypair: Keypair;
 }): Promise<string> {
   const rpcUrl = getChainRpcUrl(params.network);

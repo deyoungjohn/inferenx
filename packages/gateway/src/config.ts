@@ -36,16 +36,19 @@ export interface GatewayConfig {
 const DEV_PLACEHOLDER_MPP_SECRET = "dev-insecure-mpp-secret-replace-in-prod";
 
 export const TESTNET_DEFAULTS = {
-  rpcUrl: "",
+  rpcUrl: "https://soroban-testnet.stellar.org",
   networkPassphrase: "Test SDF Network ; September 2015",
   channelFactoryContract: "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN",
-  // Native SAC on Testnet (override with Testnet USDC SAC in .env)
+  // Native XLM SAC on Testnet (override with Testnet USDC SAC in .env if desired)
   defaultAssetContract: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
 } as const;
 
 export const MAINNET_DEFAULTS = {
-  rpcUrl: "",
-  networkPassphrase: "",
+  rpcUrl: "https://mainnet.sorobanrpc.com",
+  networkPassphrase: "Public Global Stellar Network ; September 2015",
+  channelFactoryContract: "CB6EPALRD6YWCPQCY7DYP7VTTIHOH6ZT3E4OLZD3GD3XNLIUJ5LFBJUO",
+  // Official Circle Mainnet USDC SAC
+  defaultAssetContract: "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
 } as const;
 
 /**
@@ -86,12 +89,16 @@ export function loadGatewayConfig(
 
   const channelFactoryContract = (
     env.CHANNEL_FACTORY_CONTRACT ??
-    (network === "testnet" ? TESTNET_DEFAULTS.channelFactoryContract : "")
+    (network === "mainnet"
+      ? MAINNET_DEFAULTS.channelFactoryContract
+      : TESTNET_DEFAULTS.channelFactoryContract)
   ).trim();
 
   const defaultAssetContract = (
     env.DEFAULT_ASSET_CONTRACT ??
-    (network === "testnet" ? TESTNET_DEFAULTS.defaultAssetContract : "")
+    (network === "mainnet"
+      ? MAINNET_DEFAULTS.defaultAssetContract
+      : TESTNET_DEFAULTS.defaultAssetContract)
   ).trim();
 
   const assets = loadAssetRegistryFromEnv({

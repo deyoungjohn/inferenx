@@ -1,19 +1,23 @@
 import { Check, ExternalLink, RefreshCw, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
 import { setGatewayUrl } from "../../lib/gateway";
 
 export function SettingsPage() {
-  const { gatewayUrl, health, refreshHealth, session, setSession } = useAppShell();
+  const { gatewayUrl, activeNetwork, health, refreshHealth, session, setSession } = useAppShell();
   const [urlInput, setUrlInput] = useState(gatewayUrl);
   const [saved, setSaved] = useState(false);
 
+  useEffect(() => {
+    setUrlInput(gatewayUrl);
+  }, [gatewayUrl]);
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    setGatewayUrl(urlInput);
-    await refreshHealth();
+    setGatewayUrl(urlInput, activeNetwork);
+    await refreshHealth(activeNetwork);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   }
@@ -29,8 +33,8 @@ export function SettingsPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <SectionCard
           className="lg:col-span-7"
-          title="Gateway Endpoint"
-          subtitle="Point the console at your local dev gateway or hosted Mainnet deployment."
+          title={`Gateway Endpoint (${activeNetwork === "mainnet" ? "Mainnet" : "Testnet"})`}
+          subtitle="Point the console at your local dev gateway or hosted deployment for the selected network."
         >
           <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
             <div>
@@ -41,7 +45,11 @@ export function SettingsPage() {
                 type="url"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="http://localhost:8787"
+                placeholder={
+                  activeNetwork === "mainnet"
+                    ? "https://api.inferenx.incepture.dev"
+                    : "https://testnet-api.inferenx.incepture.dev"
+                }
                 className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg focus:border-accent focus:outline-none"
               />
             </div>
@@ -88,7 +96,8 @@ export function SettingsPage() {
           {session ? (
             <div className="space-y-3 text-[12px]">
               <p className="text-fg-secondary">
-                Active session: <strong className="text-fg">{session.walletName ?? session.mode}</strong>
+                Active session ({activeNetwork}):{" "}
+                <strong className="text-fg">{session.walletName ?? session.mode}</strong>
               </p>
               <button
                 type="button"
@@ -100,7 +109,9 @@ export function SettingsPage() {
               </button>
             </div>
           ) : (
-            <p className="text-[12px] text-muted">No session currently stored in this browser.</p>
+            <p className="text-[12px] text-muted">
+              No {activeNetwork} session currently stored in this browser.
+            </p>
           )}
         </SectionCard>
       </div>

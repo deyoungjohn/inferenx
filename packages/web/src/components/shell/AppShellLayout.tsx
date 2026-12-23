@@ -4,12 +4,16 @@ import { Outlet } from "react-router-dom";
 import {
   type BrowserSession,
   type GatewayHealth,
+  type NetworkMode,
+  VERIFIED_MAINNET_FACTORY,
   VERIFIED_TESTNET_FACTORY,
   fetchChannelStatus,
   fetchGatewayHealth,
+  getActiveNetwork,
   getGatewayUrl,
   loadBrowserSession,
   saveBrowserSession,
+  setActiveNetwork,
 } from "../../lib/gateway";
 import { MobileNav, Sidebar } from "./Sidebar";
 import { WalletSheet } from "./WalletSheet";
@@ -20,7 +24,9 @@ interface AppShellContextValue {
   openWalletSheet: () => void;
   health: GatewayHealth | null;
   gatewayUrl: string;
-  refreshHealth: () => Promise<void>;
+  activeNetwork: NetworkMode;
+  switchNetwork: (next: NetworkMode) => void;
+  refreshHealth: (overrideNetwork?: NetworkMode) => Promise<void>;
 }
 
 const AppShellContext = createContext<AppShellContextValue | null>(null);
@@ -32,14 +38,18 @@ export function useAppShell(): AppShellContextValue {
 }
 
 export function AppShellLayout() {
-  const [session, setSessionState] = useState<BrowserSession | null>(() => loadBrowserSession());
+  const [activeNetwork, setActiveNetworkState] = useState<NetworkMode>(() => getActiveNetwork());
+  const [session, setSessionState] = useState<BrowserSession | null>(() =>
+    loadBrowserSession(getActiveNetwork()),
+  );
   const [walletOpen, setWalletOpen] = useState(false);
   const [health, setHealth] = useState<GatewayHealth | null>(null);
-  const [gatewayUrl, setGatewayUrlState] = useState(() => getGatewayUrl());
+  const [gatewayUrl, setGatewayUrlState] = useState(() => getGatewayUrl(getActiveNetwork()));
   const [prepaidBalanceUnits, setPrepaidBalanceUnits] = useState<string | null>(null);
 
-  async function refreshHealth() {
-    const url = getGatewayUrl();
+  async function refreshHealth(overrideNetwork?: NetworkMode) {
+    const net = overrideNetwork ?? activeNetwork;
+    const url = getGatewayUrl(net);
     setGatewayUrlState(url);
     try {
       const h = await fetchGatewayHealth(url);
@@ -49,8 +59,21 @@ export function AppShellLayout() {
     }
   }
 
+  function switchNetwork(next: NetworkMode) {
+    if (next === activeNetwork) return;
+    setActiveNetwork(next);
+    setActiveNetworkState(next);
+    setSessionState(loadBrowserSession(next));
+    setPrepaidBalanceUnits(null);
+    setHealth(null);
+    const nextUrl = getGatewayUrl(next);
+    setGatewayUrlState(nextUrl);
+    void refreshHealth(next);
+  }
+
   useEffect(() => {
-    void refreshHealth();
+    void refreshHealth(activeNetwork);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -65,15 +88,17 @@ export function AppShellLayout() {
 
   function setSession(next: BrowserSession | null) {
     setSessionState(next);
-    saveBrowserSession(next);
+    saveBrowserSession(next, activeNetwork);
   }
 
-  const network = health?.network ?? session?.network ?? "testnet";
-  const factoryId = health?.channelFactoryContract ?? VERIFIED_TESTNET_FACTORY;
+  const network = health?.network ?? activeNetwork;
+  const factoryId =
+    health?.channelFactoryContract ??
+    (network === "mainnet" ? VERIFIED_MAINNET_FACTORY : VERIFIED_TESTNET_FACTORY);
   const explorerPrefix =
     network === "mainnet"
-      ? "https://explorer.inferenx.dev/explorer/public"
-      : "https://explorer.inferenx.dev/explorer/testnet";
+      ? "https://stellar.expert/explorer/public"
+      : "https://stellar.expert/explorer/testnet";
 
   return (
     <AppShellContext.Provider
@@ -83,21 +108,25 @@ export function AppShellLayout() {
         openWalletSheet: () => setWalletOpen(true),
         health,
         gatewayUrl,
+        activeNetwork,
+        switchNetwork,
         refreshHealth,
       }}
     >
       <div className="min-h-dvh overflow-x-clip bg-bg text-fg md:flex">
         <Sidebar
           session={session}
-          network={network}
+          network={activeNetwork}
           prepaidBalanceUnits={prepaidBalanceUnits}
+          onSwitchNetwork={switchNetwork}
           onOpenWalletSheet={() => setWalletOpen(true)}
         />
         <div className="flex min-w-0 flex-1 flex-col">
           <MobileNav
             session={session}
-            network={network}
+            network={activeNetwork}
             prepaidBalanceUnits={prepaidBalanceUnits}
+            onSwitchNetwork={switchNetwork}
             onOpenWalletSheet={() => setWalletOpen(true)}
           />
           <main className="mx-auto w-full min-w-0 max-w-[1280px] flex-1 px-4 py-5 sm:px-6 md:px-7 md:py-6">
@@ -106,9 +135,14 @@ export function AppShellLayout() {
               <div className="flex items-center gap-2">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />
                 <span>
-                  <strong className="font-medium text-fg">Unaudited L1 Contract Channel:</strong>{" "}
-                  Payment channel contracts are unaudited.
-                  Deposits are capped per channel; use small balances.
+                  <strong className="font-medium text-fg">
+                    {network === "mainnet"
+                      ? "Stellar Mainnet (Unaudited Channel Contract):"
+                      : "Stellar Testnet Sandbox:"}
+                  </strong>{" "}
+                  {network === "mainnet"
+                    ? "Payment channel contracts are unaudited. Deposits are capped per channel; use small balances."
+                    : "Free sandbox models & 1-click Testnet faucet enabled. Switch to Mainnet for all production models."}
                 </span>
               </div>
               <a

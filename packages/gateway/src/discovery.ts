@@ -336,7 +336,7 @@ export function handleA2aRpc(
         .filter(
           (m) =>
             m.id.toLowerCase().includes(q) ||
-            m.displayName.toLowerCase().includes(q) ||
+            m.provider.toLowerCase().includes(q) ||
             q.split(/\s+/).some((tok) => tok.length >= 3 && m.id.toLowerCase().includes(tok)),
         )
         .slice(0, 8)

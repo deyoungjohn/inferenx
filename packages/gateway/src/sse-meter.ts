@@ -163,7 +163,8 @@ async function waitForCommitmentThreshold(
 
 /**
  * Creates a metered Web ReadableStream (text/event-stream) implementing Mode A
- * mid-stream `mpp_checkpoint` verification, grace-window abort on missed commitment,
+ * mid-stream `mpp_checkpoint` verification with atomic incremental budget reservation,
+ * disconnect-safe token billing, grace-window abort on missed commitment,
  * exact BigInt usage reconciliation, roll-forward prepaid credit, and signed `mpp_receipt`.
  */
 export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<Uint8Array> {
@@ -171,27 +172,37 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
   const requestId = `req_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const streamId = `str_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const abortController = new AbortController();
-  const reservedUnits = ctx.reservedUnits ?? 0n;
+  let totalReservedUnits = ctx.reservedUnits ?? 0n;
+  let streamClosed = false;
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       const enqueue = (chunk: string) => {
-        controller.enqueue(encoder.encode(chunk));
+        if (streamClosed) return;
+        try {
+          controller.enqueue(encoder.encode(chunk));
+        } catch {
+          streamClosed = true;
+        }
+      };
+
+      const safeClose = () => {
+        if (streamClosed) return;
+        streamClosed = true;
+        try {
+          controller.close();
+        } catch {
+          // Controller already closed or cancelled by client
+        }
       };
 
       let emittedTokens = 0;
       let finalPromptTokens = ctx.promptTokensEstimate;
       let finalCompletionTokens = 0;
+      let receivedDone = false;
       let paymentAborted = false;
       let reconciled = false;
       let nextCheckpointAt = ctx.metering.checkpointIntervalTokens;
-
-      const initialChannel = await ctx.store.getChannel(ctx.channelId);
-      const baseBilledUnits = BigInt(initialChannel?.billedUnits ?? "0");
-      const otherReservedUnits =
-        BigInt(initialChannel?.reservedUnits ?? "0") > reservedUnits
-          ? BigInt(initialChannel?.reservedUnits ?? "0") - reservedUnits
-          : 0n;
 
       try {
         for await (const chunk of ctx.upstream.streamChatCompletion(
@@ -208,7 +219,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
               );
             }
 
-            // Mode A: enforce mid-stream checkpoints every checkpointIntervalTokens
+            // Mode A: enforce mid-stream checkpoints with atomic incremental reservation (R4-4)
             if (ctx.mode === "stream-checkpoint" && emittedTokens >= nextCheckpointAt) {
               const targetOutputTokens = emittedTokens + ctx.metering.checkpointIntervalTokens;
               const projectedTurnCost = calculateTokenCostUnits(
@@ -217,45 +228,75 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                 ctx.model.inputPriceUnitsPer1M,
                 ctx.model.outputPriceUnitsPer1M,
               );
-              const requiredCumulative = baseBilledUnits + otherReservedUnits + projectedTurnCost;
+              const additionalReserveNeeded =
+                projectedTurnCost > totalReservedUnits
+                  ? projectedTurnCost - totalReservedUnits
+                  : 0n;
 
-              const currentRec = await ctx.store.getChannel(ctx.channelId);
-              const currentCommitted = BigInt(currentRec?.latestCommittedUnits ?? "0");
-
-              if (!currentRec || currentRec.status !== "OPEN") {
-                paymentAborted = true;
-                abortController.abort();
-                break;
-              }
-
-              if (currentCommitted < requiredCumulative) {
-                const checkpointEvent: MppCheckpointEvent = {
-                  streamId,
-                  channelId: ctx.channelId,
-                  tokensEmitted: emittedTokens,
-                  requiredCumulativeUnits: requiredCumulative.toString(),
-                  deadlineMs: ctx.metering.checkpointDeadlineMs,
-                };
-                enqueue(formatNamedSseEvent("mpp_checkpoint", checkpointEvent));
-
-                const waited = await waitForCommitmentThreshold(
-                  ctx.store,
-                  ctx.commitNotifier,
+              if (additionalReserveNeeded > 0n) {
+                let stepReservation = await ctx.store.reserveBudget(
                   ctx.channelId,
-                  requiredCumulative,
-                  ctx.metering.checkpointDeadlineMs,
+                  additionalReserveNeeded,
                 );
 
-                if (!waited.ok) {
+                if (
+                  !stepReservation.ok &&
+                  stepReservation.reason === "INSUFFICIENT_COMMITTED_CREDIT"
+                ) {
+                  const rec = stepReservation.record ?? (await ctx.store.getChannel(ctx.channelId));
+                  if (!rec || rec.status !== "OPEN") {
+                    paymentAborted = true;
+                    abortController.abort();
+                    break;
+                  }
+                  const requiredCumulative =
+                    BigInt(rec.billedUnits ?? "0") +
+                    BigInt(rec.reservedUnits ?? "0") +
+                    additionalReserveNeeded;
+
+                  const checkpointEvent: MppCheckpointEvent = {
+                    streamId,
+                    channelId: ctx.channelId,
+                    tokensEmitted: emittedTokens,
+                    requiredCumulativeUnits: requiredCumulative.toString(),
+                    deadlineMs: ctx.metering.checkpointDeadlineMs,
+                  };
+                  enqueue(formatNamedSseEvent("mpp_checkpoint", checkpointEvent));
+
+                  const waited = await waitForCommitmentThreshold(
+                    ctx.store,
+                    ctx.commitNotifier,
+                    ctx.channelId,
+                    requiredCumulative,
+                    ctx.metering.checkpointDeadlineMs,
+                  );
+
+                  if (!waited.ok) {
+                    paymentAborted = true;
+                    abortController.abort();
+                    break;
+                  }
+
+                  // Re-attempt atomic reservation after fresh commitment arrives
+                  stepReservation = await ctx.store.reserveBudget(
+                    ctx.channelId,
+                    additionalReserveNeeded,
+                  );
+                }
+
+                if (!stepReservation.ok) {
                   paymentAborted = true;
                   abortController.abort();
                   break;
                 }
+
+                totalReservedUnits += additionalReserveNeeded;
               }
 
               nextCheckpointAt = emittedTokens + ctx.metering.checkpointIntervalTokens;
             }
           } else if (chunk.type === "done") {
+            receivedDone = true;
             finalPromptTokens = chunk.promptTokens;
             finalCompletionTokens = chunk.completionTokens;
             enqueue(formatOpenAiChunk(requestId, ctx.model.id, null, chunk.finishReason));
@@ -263,8 +304,11 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         }
 
         if (paymentAborted) {
-          finalCompletionTokens = emittedTokens;
+          finalCompletionTokens = Math.max(finalCompletionTokens, emittedTokens);
           enqueue(formatOpenAiChunk(requestId, ctx.model.id, null, "payment_required"));
+        } else if (!receivedDone) {
+          // R4-1: Client disconnected/cancelled before [DONE] — bill all emitted output tokens
+          finalCompletionTokens = Math.max(finalCompletionTokens, emittedTokens);
         }
 
         // Exact BigInt reconciliation
@@ -277,7 +321,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
 
         const updatedChannel = await ctx.store.reconcileBudget(
           ctx.channelId,
-          reservedUnits,
+          totalReservedUnits,
           exactCostUnits,
           finalPromptTokens,
           finalCompletionTokens,
@@ -302,8 +346,29 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         enqueue("data: [DONE]\n\n");
       } catch (err) {
         console.error("[inferenx-gateway] Upstream stream error:", err);
-        if (!reconciled && reservedUnits > 0n) {
-          await ctx.store.reconcileBudget(ctx.channelId, reservedUnits, 0n, 0, 0).catch(() => {});
+        if (!reconciled) {
+          // R4-1: If tokens were already emitted before error/abort, still bill emitted tokens
+          const billedCompletion = receivedDone
+            ? finalCompletionTokens
+            : Math.max(finalCompletionTokens, emittedTokens);
+          const partialCost =
+            billedCompletion > 0
+              ? calculateTokenCostUnits(
+                  finalPromptTokens,
+                  billedCompletion,
+                  ctx.model.inputPriceUnitsPer1M,
+                  ctx.model.outputPriceUnitsPer1M,
+                )
+              : 0n;
+          await ctx.store
+            .reconcileBudget(
+              ctx.channelId,
+              totalReservedUnits,
+              partialCost,
+              billedCompletion > 0 ? finalPromptTokens : 0,
+              billedCompletion,
+            )
+            .catch(() => {});
           reconciled = true;
         }
         enqueue(
@@ -314,13 +379,34 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         );
         enqueue("data: [DONE]\n\n");
       } finally {
-        if (!reconciled && reservedUnits > 0n) {
-          await ctx.store.reconcileBudget(ctx.channelId, reservedUnits, 0n, 0, 0).catch(() => {});
+        if (!reconciled && totalReservedUnits > 0n) {
+          const billedCompletion = receivedDone
+            ? finalCompletionTokens
+            : Math.max(finalCompletionTokens, emittedTokens);
+          const partialCost =
+            billedCompletion > 0
+              ? calculateTokenCostUnits(
+                  finalPromptTokens,
+                  billedCompletion,
+                  ctx.model.inputPriceUnitsPer1M,
+                  ctx.model.outputPriceUnitsPer1M,
+                )
+              : 0n;
+          await ctx.store
+            .reconcileBudget(
+              ctx.channelId,
+              totalReservedUnits,
+              partialCost,
+              billedCompletion > 0 ? finalPromptTokens : 0,
+              billedCompletion,
+            )
+            .catch(() => {});
         }
-        controller.close();
+        safeClose();
       }
     },
     cancel() {
+      streamClosed = true;
       abortController.abort();
     },
   });

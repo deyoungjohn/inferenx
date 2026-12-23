@@ -90,6 +90,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     deps.modelCatalog ??
     new ModelCatalog({
       enableLiveOpenRouter: config.upstreamProvider === "openrouter",
+      markupBps: config.priceMarkupBps,
     });
   const upstream: UpstreamProvider = deps.upstream ?? createUpstreamProvider(config);
 
@@ -199,6 +200,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       gatewayRecipientPublicKey: config.gatewayRecipientPublicKey,
       experimentalUnauditedContract: true,
       maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
+      minRefundWaitingPeriodLedgers: config.minRefundWaitingPeriodLedgers,
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
     });
   });
@@ -357,6 +359,18 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
+    if (onChain.refundWaitingPeriodLedgers < config.minRefundWaitingPeriodLedgers) {
+      return c.json(
+        {
+          error: "REFUND_WAITING_PERIOD_TOO_SHORT",
+          actualLedgers: onChain.refundWaitingPeriodLedgers,
+          minRequiredLedgers: config.minRefundWaitingPeriodLedgers,
+          message: `Channel refund waiting period (${onChain.refundWaitingPeriodLedgers} ledgers) is below gateway minimum (${config.minRefundWaitingPeriodLedgers} ledgers).`,
+        },
+        400,
+      );
+    }
+
     if (onChain.closeEffectiveAtLedger !== null) {
       return c.json(
         {
@@ -410,7 +424,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const stored = await store.getChannel(channelId);
-    if (!stored) {
+    if (!stored || stored.network !== config.network) {
       return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
     }
 
@@ -485,7 +499,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const stored = await store.getChannel(channelId);
-    if (!stored) {
+    if (!stored || stored.network !== config.network) {
       return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
     }
     if (stored.status !== "OPEN") {
@@ -532,11 +546,26 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     );
 
     // If deposit looks exceeded, refresh on-chain balance in case funder just called top_up()
+    // R4-8: Enforce maxChannelDepositUnits cap on top_up() refresh as well
     if (!cas.ok && cas.reason === "EXCEEDS_DEPOSIT") {
       const freshOnChain = await chain.getOnChainState(channelId);
-      if (freshOnChain.depositedUnits > BigInt(stored.depositedUnits)) {
+      if (amount > config.maxChannelDepositUnits) {
+        return c.json(
+          {
+            error: "DEPOSIT_EXCEEDS_CAP",
+            maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
+            message: "Commitment exceeds gateway maximum channel deposit cap.",
+          },
+          400,
+        );
+      }
+      const cappedDeposit =
+        freshOnChain.depositedUnits > config.maxChannelDepositUnits
+          ? config.maxChannelDepositUnits
+          : freshOnChain.depositedUnits;
+      if (cappedDeposit > BigInt(stored.depositedUnits)) {
         await store.updateOnChainSnapshot(channelId, {
-          depositedUnits: freshOnChain.depositedUnits.toString(),
+          depositedUnits: cappedDeposit.toString(),
           withdrawnUnits: freshOnChain.withdrawnUnits.toString(),
         });
         cas = await store.compareAndSwapCommitment(
@@ -600,7 +629,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const stored = await store.getChannel(channelId);
-    if (!stored) {
+    if (!stored || stored.network !== config.network) {
       return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
     }
 
@@ -701,7 +730,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const existing = await store.getChannel(channelId);
-    if (!existing) {
+    if (!existing || existing.network !== config.network) {
       return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
     }
 
@@ -883,7 +912,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const stored = await store.getChannel(channelId);
-    if (!stored) {
+    if (!stored || stored.network !== config.network) {
       return c.json(
         {
           error: "CHANNEL_NOT_FOUND",

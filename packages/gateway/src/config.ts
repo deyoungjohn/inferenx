@@ -23,6 +23,8 @@ export interface GatewayConfig {
   trustProxy: "caddy" | "cloudflare" | "none";
   rateLimitMaxPerMinute: number;
   maxChannelDepositUnits: bigint;
+  minRefundWaitingPeriodLedgers: number;
+  priceMarkupBps: bigint;
   autoSettleThresholdUnits: bigint;
   maxFeeBumpUnits: bigint;
   maxCloseSends: number;
@@ -157,6 +159,18 @@ export function loadGatewayConfig(
     .map((s) => s.trim())
     .filter(Boolean);
 
+  // R4-3: Default to 17,280 ledgers (~24h at 5s/ledger) on Mainnet, 10 ledgers on Testnet
+  const defaultMinRefundLedgers = network === "mainnet" ? 17_280 : 10;
+  const parsedMinRefund = Number(env.MIN_REFUND_WAITING_PERIOD_LEDGERS ?? defaultMinRefundLedgers);
+  const minRefundWaitingPeriodLedgers =
+    Number.isFinite(parsedMinRefund) && parsedMinRefund >= 0
+      ? Math.floor(parsedMinRefund)
+      : defaultMinRefundLedgers;
+
+  // R4-2: Default 300 bps (3%) markup on Mainnet to cover estimation variance & settlement fees
+  const defaultMarkupBps = network === "mainnet" ? "300" : "0";
+  const priceMarkupBps = BigInt(env.PRICE_MARKUP_BPS ?? defaultMarkupBps);
+
   return {
     nodeEnv,
     port: Number(env.PORT ?? "8787"),
@@ -182,6 +196,8 @@ export function loadGatewayConfig(
             : "none",
     rateLimitMaxPerMinute: Math.max(10, Number(env.RATE_LIMIT_MAX_PER_MINUTE ?? "120")),
     maxChannelDepositUnits: BigInt(env.MAX_CHANNEL_DEPOSIT_UNITS ?? "50000000"),
+    minRefundWaitingPeriodLedgers,
+    priceMarkupBps,
     autoSettleThresholdUnits: BigInt(env.AUTO_SETTLE_THRESHOLD_UNITS ?? "20000000"),
     maxFeeBumpUnits: BigInt(env.MAX_FEE_BUMP_UNITS ?? "1000000"),
     maxCloseSends: Number(env.MAX_CLOSE_SENDS ?? "10"),

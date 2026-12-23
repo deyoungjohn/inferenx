@@ -18,6 +18,13 @@ export const FREE_MODEL_RELAY_INPUT_UNITS_PER_1M = 100_000n;
 export const FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M = 200_000n;
 
 /**
+ * R4-2: Dynamic routers without deterministic per-token pricing (e.g. `openrouter/auto`,
+ * which uses "-1" sentinel pricing and can route to $5-$75/1M frontier models) are
+ * explicitly denied to prevent Mainnet pricing arbitrage.
+ */
+export const DENIED_DYNAMIC_MODEL_IDS = new Set<string>(["openrouter/auto"]);
+
+/**
  * Built-in baseline OpenRouter model catalog with integer 7-decimal unit pricing per 1M tokens.
  * (1 USDC = 10_000_000n units; e.g. $0.15/1M = 1_500_000n units/1M)
  */
@@ -57,6 +64,32 @@ export const DEFAULT_MODELS: InternalModelConfig[] = [
 ];
 
 /**
+ * Parses a non-negative decimal price string. Returns `null` if missing, negative
+ * (such as OpenRouter's `"-1"` sentinel for variable/auto-routed models), or invalid.
+ */
+function parseNonNegativePriceNumber(raw: string | number | undefined): number | null {
+  if (raw === undefined || raw === null) return null;
+  const str = String(raw).trim();
+  if (!str || str.startsWith("-")) return null;
+  const num = Number(str);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return num;
+}
+
+/**
+ * Returns true if an optional non-token OpenRouter surcharge field (`request`, `image`,
+ * `web_search`, `internal_reasoning`) is strictly positive or negative/variable.
+ */
+function hasUnsupportedSurcharge(raw: string | number | undefined): boolean {
+  if (raw === undefined || raw === null) return false;
+  const str = String(raw).trim();
+  if (!str || str === "0") return false;
+  const num = Number(str);
+  if (!Number.isFinite(num)) return true;
+  return num !== 0;
+}
+
+/**
  * Converts an OpenRouter per-token USD price string (e.g. "0.00000015" or "0")
  * into exact 7-decimal units per 1,000,000 tokens using pure string/BigInt math.
  *
@@ -72,19 +105,25 @@ export function usdPerTokenToUnitsPer1M(
   }
 
   let str = String(usdPerTokenRaw).trim();
-  if (!str || str === "0" || str.startsWith("-")) {
+  if (str.startsWith("-")) {
+    throw new Error(`Invalid negative token price: ${str}`);
+  }
+  if (!str || str === "0") {
     return floorUnitsPer1M;
   }
 
   // Handle scientific notation (e.g. "1.5e-7") safely into fixed decimal string
   if (/[eE]/.test(str)) {
     const num = Number(str);
-    if (!Number.isFinite(num) || num <= 0) return floorUnitsPer1M;
+    if (!Number.isFinite(num) || num < 0) {
+      throw new Error(`Invalid token price: ${str}`);
+    }
+    if (num === 0) return floorUnitsPer1M;
     str = num.toFixed(18);
   }
 
   if (!/^\d+(?:\.\d+)?$/.test(str)) {
-    return floorUnitsPer1M;
+    throw new Error(`Unparseable token price: ${str}`);
   }
 
   const [whole = "0", frac = ""] = str.split(".");
@@ -141,6 +180,10 @@ interface OpenRouterModelsResponse {
     pricing?: {
       prompt?: string | number;
       completion?: string | number;
+      request?: string | number;
+      image?: string | number;
+      web_search?: string | number;
+      internal_reasoning?: string | number;
     };
   }>;
 }
@@ -190,16 +233,36 @@ export class ModelCatalog {
       this.liveMap.clear();
       for (const item of json.data) {
         if (!item?.id) continue;
-        const inputPrice = usdPerTokenToUnitsPer1M(
-          item.pricing?.prompt,
-          FREE_MODEL_RELAY_INPUT_UNITS_PER_1M,
-          this.markupBps,
-        );
-        const outputPrice = usdPerTokenToUnitsPer1M(
-          item.pricing?.completion,
-          FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M,
-          this.markupBps,
-        );
+        // R4-2: Exclude dynamic/variable-rate routers and models with negative or unparseable prices
+        if (DENIED_DYNAMIC_MODEL_IDS.has(item.id)) continue;
+        const promptNum = parseNonNegativePriceNumber(item.pricing?.prompt);
+        const completionNum = parseNonNegativePriceNumber(item.pricing?.completion);
+        if (promptNum === null || completionNum === null) continue;
+        // R4-2: Exclude models with non-token surcharges not accounted for in per-token billing
+        if (
+          hasUnsupportedSurcharge(item.pricing?.request) ||
+          hasUnsupportedSurcharge(item.pricing?.image) ||
+          hasUnsupportedSurcharge(item.pricing?.web_search)
+        ) {
+          continue;
+        }
+
+        let inputPrice: bigint;
+        let outputPrice: bigint;
+        try {
+          inputPrice = usdPerTokenToUnitsPer1M(
+            item.pricing?.prompt,
+            FREE_MODEL_RELAY_INPUT_UNITS_PER_1M,
+            this.markupBps,
+          );
+          outputPrice = usdPerTokenToUnitsPer1M(
+            item.pricing?.completion,
+            FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M,
+            this.markupBps,
+          );
+        } catch {
+          continue;
+        }
 
         this.liveMap.set(item.id, {
           id: item.id,
@@ -233,7 +296,7 @@ export class ModelCatalog {
 
   async resolveModel(modelId: string): Promise<InternalModelConfig | undefined> {
     const trimmed = modelId.trim();
-    if (!trimmed) return undefined;
+    if (!trimmed || DENIED_DYNAMIC_MODEL_IDS.has(trimmed)) return undefined;
 
     const liveHit = this.liveMap.get(trimmed);
     if (liveHit) return liveHit;

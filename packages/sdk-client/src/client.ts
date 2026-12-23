@@ -169,7 +169,8 @@ export class InferenxClient {
       recipientPublicKey: params.recipientPublicKey,
       assetContractId: params.assetContractId,
       initialDepositUnits: params.initialDepositUnits,
-      refundWaitingPeriodLedgers: params.refundWaitingPeriodLedgers ?? 10,
+      refundWaitingPeriodLedgers:
+        params.refundWaitingPeriodLedgers ?? (params.net.network === "mainnet" ? 17_280 : 10),
       commitmentKeypair,
     });
 

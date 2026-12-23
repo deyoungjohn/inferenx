@@ -9,7 +9,9 @@ import {
 import { useEffect, useRef, useState } from "react";
 import {
   type BrowserSession,
+  type GatewayAsset,
   type NetworkMode,
+  fetchGatewayAssets,
   fetchGatewayHealth,
   getGatewayUrl,
   openChannelInBrowser,
@@ -39,9 +41,52 @@ const FEATURED_WALLET_IDS = ["extension", "webwallet", "signer", "mobile", "brow
 
 const DEPOSIT_PRESET_AMOUNTS = [1, 2, 3, 4, 5] as const;
 
-const STABLECOIN_OPTIONS_BY_NETWORK: Record<NetworkMode, Array<{ code: string; label: string }>> = {
-  mainnet: [{ code: "USDC", label: "USDC" }],
-  testnet: [{ code: "XLM", label: "XLM (Testnet)" }],
+interface AssetSelectOption {
+  code: string;
+  label: string;
+  contractId: string;
+}
+
+const FALLBACK_ASSETS_BY_NETWORK: Record<NetworkMode, AssetSelectOption[]> = {
+  mainnet: [
+    {
+      code: "USDC",
+      label: "USDC (Circle)",
+      contractId: "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+    },
+    {
+      code: "PYUSD",
+      label: "PYUSD (PayPal)",
+      contractId: "CCCRWH6Q3FNP3I2I57BDLM5AFAT7O6OF6GKQOC6SSJNDAVRZ57SPHGU2",
+    },
+    {
+      code: "USDT0",
+      label: "USDT0 (Tether)",
+      contractId: "CBSJZEIO5C7KC2SF3MKSNXXJSW5G3VTNBX4ATMKUI3B2MR4JKM4R26YF",
+    },
+    {
+      code: "EURC",
+      label: "EURC (Circle)",
+      contractId: "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV",
+    },
+  ],
+  testnet: [
+    {
+      code: "NATIVE",
+      label: "XLM (Testnet)",
+      contractId: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    },
+    {
+      code: "USDC",
+      label: "USDC (Testnet)",
+      contractId: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    },
+    {
+      code: "EURC",
+      label: "EURC (Testnet)",
+      contractId: "CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ",
+    },
+  ],
 };
 
 function parseTwoDecimalToBaseUnits(raw: string): bigint | null {
@@ -71,8 +116,11 @@ export function WalletSheet({
   const [channelInput, setChannelInput] = useState(session?.channelId ?? "");
   const [commitSecretInput, setCommitSecretInput] = useState(session?.commitmentSecret ?? "");
   const [network, setNetwork] = useState<NetworkMode>(activeNetwork);
+  const [gatewayAssets, setGatewayAssets] = useState<AssetSelectOption[]>(
+    () => FALLBACK_ASSETS_BY_NETWORK[activeNetwork],
+  );
   const [selectedAsset, setSelectedAsset] = useState<string>(
-    activeNetwork === "mainnet" ? "USDC" : "XLM",
+    activeNetwork === "mainnet" ? "USDC" : "NATIVE",
   );
   const [depositInput, setDepositInput] = useState<string>("1");
   const [maxDepositUnits, setMaxDepositUnits] = useState<bigint | null>(null);
@@ -88,8 +136,9 @@ export function WalletSheet({
 
   useEffect(() => {
     setNetwork(activeNetwork);
-    const defaultAsset = STABLECOIN_OPTIONS_BY_NETWORK[activeNetwork][0]?.code ?? "USDC";
-    setSelectedAsset(defaultAsset);
+    const defaults = FALLBACK_ASSETS_BY_NETWORK[activeNetwork];
+    setGatewayAssets(defaults);
+    setSelectedAsset(defaults[0]?.code ?? "USDC");
   }, [activeNetwork]);
 
   useEffect(() => {
@@ -101,11 +150,21 @@ export function WalletSheet({
     setCommitSecretInput(session?.commitmentSecret ?? "");
 
     let active = true;
-    fetchGatewayHealth(getGatewayUrl(activeNetwork))
-      .then((h) => {
+    const gwUrl = getGatewayUrl(activeNetwork);
+    Promise.all([fetchGatewayHealth(gwUrl), fetchGatewayAssets(gwUrl)])
+      .then(([h, liveAssets]) => {
         if (!active) return;
         setNetwork(h.network);
-        setSelectedAsset(STABLECOIN_OPTIONS_BY_NETWORK[h.network][0]?.code ?? "USDC");
+        const mapped: AssetSelectOption[] =
+          liveAssets.length > 0
+            ? liveAssets.map((a: GatewayAsset) => ({
+                code: a.code,
+                label: a.code === "NATIVE" ? "XLM (Testnet)" : `${a.code} (${a.name.replace(/\s*\([^)]*\)/, "")})`,
+                contractId: a.contractId,
+              }))
+            : FALLBACK_ASSETS_BY_NETWORK[h.network];
+        setGatewayAssets(mapped);
+        setSelectedAsset((prev) => (mapped.some((a) => a.code === prev) ? prev : mapped[0]?.code ?? "USDC"));
         try {
           setMaxDepositUnits(h.maxChannelDepositUnits ? BigInt(h.maxChannelDepositUnits) : null);
         } catch {
@@ -239,7 +298,9 @@ export function WalletSheet({
     parsedDepositUnits !== null &&
     maxDepositUnits !== null &&
     parsedDepositUnits > maxDepositUnits;
-  const availableAssets = STABLECOIN_OPTIONS_BY_NETWORK[network];
+  const availableAssets = gatewayAssets.length > 0 ? gatewayAssets : FALLBACK_ASSETS_BY_NETWORK[network];
+  const selectedAssetObj = availableAssets.find((a) => a.code === selectedAsset) ?? availableAssets[0];
+  const selectedAssetDisplay = selectedAssetObj?.code === "NATIVE" ? "XLM" : (selectedAssetObj?.code ?? "USDC");
 
   function handleDepositInputChange(raw: string) {
     if (raw === "" || /^\d*(?:\.\d{0,2})?$/.test(raw)) {
@@ -271,6 +332,8 @@ export function WalletSheet({
         funderPublicKey: session.funderPublicKey,
         funderSecret: session.mode === "ephemeral" ? session.funderSecret : undefined,
         commitmentSecret: session.commitmentSecret,
+        assetContractId: selectedAssetObj?.contractId,
+        assetCode: selectedAssetObj?.code,
         initialDepositUnits: parsedDepositUnits,
         signTransaction: session.mode === "ephemeral" ? undefined : signWithChainWallet,
       });
@@ -487,7 +550,7 @@ export function WalletSheet({
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] font-medium uppercase tracking-[0.05em] text-muted">
-                    Amount ({selectedAsset})
+                    Amount ({selectedAssetDisplay})
                   </label>
                   <input
                     type="text"
@@ -514,13 +577,13 @@ export function WalletSheet({
                         type="button"
                         disabled={busy !== null || disabledByCap}
                         onClick={() => setDepositInput(String(amt))}
-                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors disabled:opacity-40 ${
+                        className={`rounded-full px-3 py-1 text-[11px] font-medium tabular-nums transition-colors disabled:opacity-40 ${
                           selected
-                            ? "border-white/30 bg-white/10 text-fg"
-                            : "border-line bg-well text-muted hover:text-fg"
+                            ? "bg-white text-[#0b0c0d] font-semibold"
+                            : "bg-surface-3 text-fg-secondary hover:bg-[#2d3036] hover:text-fg"
                         }`}
                       >
-                        {amt} {selectedAsset}
+                        {amt} {selectedAssetDisplay}
                       </button>
                     );
                   })}
@@ -555,7 +618,7 @@ export function WalletSheet({
               type="button"
               disabled={busy !== null}
               onClick={() => void handleOpenWalletKitModal()}
-              className="inline-flex items-center rounded-full border border-line bg-surface-2 px-3 py-1 text-[11px] font-medium text-fg transition-colors hover:bg-surface-3 disabled:opacity-50"
+              className="inline-flex items-center rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
             >
               {busy === "kit-modal" ? "Opening…" : "All Wallets (Wallet Kit)"}
             </button>
@@ -635,7 +698,7 @@ export function WalletSheet({
                 type="button"
                 disabled={busy !== null || !session?.funderPublicKey}
                 onClick={() => void handleClaimTestTokens()}
-                className="inline-flex shrink-0 items-center rounded-full border border-line bg-surface-2 px-3.5 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3 disabled:opacity-45"
+                className="inline-flex shrink-0 items-center rounded-full bg-surface-3 px-4 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-45"
               >
                 {busy === "faucet" ? "Claiming…" : "Claim NATIVE"}
               </button>
@@ -722,7 +785,7 @@ export function WalletSheet({
               <button
                 type="button"
                 onClick={handleAttachChannel}
-                className="inline-flex w-full items-center justify-center rounded-control border border-line bg-surface-2 px-4 py-2.5 text-[13px] font-medium text-fg transition-colors hover:bg-surface-3"
+                className="inline-flex w-full items-center justify-center rounded-full bg-surface-3 px-4 py-2.5 text-[13px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
               >
                 Attach Channel Session
               </button>

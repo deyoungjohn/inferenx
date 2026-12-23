@@ -1,7 +1,7 @@
 import { UNITS_DECIMALS } from "./pricing.js";
 
 export type L1Network = "testnet" | "mainnet";
-export type AssetCode = "USDC" | "EURC" | "PYUSD" | "USDT0" | "USDe";
+export type AssetCode = "USDC" | "EURC" | "PYUSD" | "USDT0" | "USDe" | "NATIVE";
 
 export interface AssetMetadata {
   code: AssetCode;
@@ -31,29 +31,148 @@ const CHAIN_CONTRACT_ID_RE = /^C[A-Z2-7]{55}$/;
 const CHAIN_PUBLIC_KEY_RE = /^G[A-Z2-7]{55}$/;
 
 /**
- * Default SEP-41 multi-stablecoin template entries.
- * Contract IDs and issuers are hydrated via environment variables (`DEFAULT_ASSET_CONTRACT`,
- * `EXTRA_ASSETS_JSON`) so deployments always pin verified network-specific addresses.
+ * Verified Stellar Mainnet SEP-41 Stellar Asset Contracts (SACs).
+ * Each SAC contract ID is deterministically derived from its official issuer
+ * via CAP-46-6 (ENVELOPE_TYPE_CONTRACT_ID / CONTRACT_ID_PREIMAGE_FROM_ASSET).
+ */
+export const MAINNET_STABLECOINS: readonly AssetMetadata[] = [
+  {
+    code: "USDC",
+    name: "USD Coin (Circle)",
+    network: "mainnet",
+    contractId: "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+    issuer: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    decimals: UNITS_DECIMALS,
+    allowlisted: true,
+    hasClawback: false,
+    hasAuthRequired: false,
+    enabled: true,
+  },
+  {
+    code: "PYUSD",
+    name: "PayPal USD (Paxos)",
+    network: "mainnet",
+    contractId: "CCCRWH6Q3FNP3I2I57BDLM5AFAT7O6OF6GKQOC6SSJNDAVRZ57SPHGU2",
+    issuer: "GDQE7IXJ4HUHV6RQHIUPRJSEZE4DRS5WY577O2FY6YQ5LVWZ7JZTU2V5",
+    decimals: UNITS_DECIMALS,
+    allowlisted: true,
+    hasClawback: false,
+    hasAuthRequired: false,
+    enabled: true,
+  },
+  {
+    code: "USDT0",
+    name: "Tether USD (USDT0)",
+    network: "mainnet",
+    contractId: "CBSJZEIO5C7KC2SF3MKSNXXJSW5G3VTNBX4ATMKUI3B2MR4JKM4R26YF",
+    issuer: "GATISXX6BZ6NC7IKQBY37CJD4SOZL3CYZJWXEDG6JVIY4WBS6KXJHN6Q",
+    decimals: UNITS_DECIMALS,
+    allowlisted: true,
+    hasClawback: false,
+    hasAuthRequired: false,
+    enabled: true,
+  },
+  {
+    code: "EURC",
+    name: "Euro Coin (Circle)",
+    network: "mainnet",
+    contractId: "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV",
+    issuer: "GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2",
+    decimals: UNITS_DECIMALS,
+    allowlisted: true,
+    hasClawback: false,
+    hasAuthRequired: false,
+    enabled: true,
+  },
+] as const;
+
+export const TESTNET_ASSETS: readonly AssetMetadata[] = [
+  {
+    code: "NATIVE",
+    name: "Stellar Lumens (Testnet XLM)",
+    network: "testnet",
+    contractId: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    issuer: "",
+    decimals: UNITS_DECIMALS,
+    allowlisted: true,
+    hasClawback: false,
+    hasAuthRequired: false,
+    enabled: true,
+  },
+  {
+    code: "USDC",
+    name: "USD Coin (Circle Testnet)",
+    network: "testnet",
+    contractId: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    issuer: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+    decimals: UNITS_DECIMALS,
+    allowlisted: true,
+    hasClawback: false,
+    hasAuthRequired: false,
+    enabled: true,
+  },
+  {
+    code: "EURC",
+    name: "Euro Coin (Circle Testnet)",
+    network: "testnet",
+    contractId: "CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ",
+    issuer: "GB3Q6QDZYTHWT7E5PVS3W7FUT5GVAFC5KSZFFLPU25GO7VTC3NM2ZTVO",
+    decimals: UNITS_DECIMALS,
+    allowlisted: true,
+    hasClawback: false,
+    hasAuthRequired: false,
+    enabled: true,
+  },
+] as const;
+
+/**
+ * Default SEP-41 multi-stablecoin registry for the target network.
+ * Preserves any custom `defaultAssetContractId` override first, then appends
+ * all verified built-in SEP-41 stablecoins for that network without duplicates.
  */
 export function buildDefaultAssetRegistry(
   network: L1Network,
   defaultAssetContractId: string,
   defaultIssuer: string = "",
 ): AssetMetadata[] {
-  return [
-    {
-      code: "USDC",
-      name: "USD Coin (SEP-41)",
-      network,
-      contractId: defaultAssetContractId,
-      issuer: defaultIssuer,
-      decimals: UNITS_DECIMALS,
-      allowlisted: true,
-      hasClawback: false,
-      hasAuthRequired: false,
-      enabled: true,
-    },
-  ];
+  const presets = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
+  const result: AssetMetadata[] = [];
+  const seenContracts = new Set<string>();
+  const seenCodes = new Set<string>();
+
+  if (defaultAssetContractId) {
+    const matchedPreset = presets.find((a) => a.contractId === defaultAssetContractId);
+    if (matchedPreset) {
+      result.push({ ...matchedPreset });
+      seenContracts.add(matchedPreset.contractId);
+      seenCodes.add(matchedPreset.code);
+    } else {
+      result.push({
+        code: "USDC",
+        name: "USD Coin (SEP-41)",
+        network,
+        contractId: defaultAssetContractId,
+        issuer: defaultIssuer,
+        decimals: UNITS_DECIMALS,
+        allowlisted: true,
+        hasClawback: false,
+        hasAuthRequired: false,
+        enabled: true,
+      });
+      seenContracts.add(defaultAssetContractId);
+      seenCodes.add("USDC");
+    }
+  }
+
+  for (const asset of presets) {
+    if (!seenContracts.has(asset.contractId) && !seenCodes.has(asset.code)) {
+      result.push({ ...asset });
+      seenContracts.add(asset.contractId);
+      seenCodes.add(asset.code);
+    }
+  }
+
+  return result;
 }
 
 /**
@@ -120,9 +239,17 @@ export function loadAssetRegistryFromEnv(
     if (!Array.isArray(parsed)) {
       throw new TypeError("EXTRA_ASSETS_JSON must be a JSON array of AssetMetadata");
     }
+    const seenContracts = new Set(registry.map((a) => a.contractId));
+    const seenCodes = new Set(registry.map((a) => a.code));
     for (const item of parsed) {
-      if (item.network === network) {
+      if (
+        item.network === network &&
+        !seenContracts.has(item.contractId) &&
+        !seenCodes.has(item.code)
+      ) {
         registry.push(item);
+        seenContracts.add(item.contractId);
+        seenCodes.add(item.code);
       }
     }
   }

@@ -15,6 +15,7 @@ import {
   topUpChannelOnChain,
   type RpcFallbackEvent,
   type RpcNetworkConfig,
+  type TrustlineCreatedEvent,
 } from "./channel-rpc.js";
 
 export type CommitmentSignerFn = (
@@ -40,6 +41,7 @@ export interface InferenxClientOptions {
   fetchImpl?: typeof fetch;
   onRetry?: (event: ClientRetryEvent) => void;
   onRpcFallback?: (event: RpcFallbackEvent) => void;
+  onTrustlineCreated?: (event: TrustlineCreatedEvent) => void;
   /**
    * Optional custom commitment signer override (defaults to Contract prepare_commitment simulation).
    */
@@ -50,6 +52,7 @@ export interface OpenChannelParams {
   factoryContractId: string;
   assetContractId: string;
   assetCode?: string;
+  assetIssuer?: string;
   funderKeypair: Keypair;
   commitmentKeypair?: Keypair;
   recipientPublicKey: string;
@@ -107,6 +110,7 @@ export class InferenxClient {
         options.networkPassphrase ??
         (network === "testnet" ? "Test SDF Network ; September 2015" : ""),
       onRpcFallback: options.onRpcFallback,
+      onTrustlineCreated: options.onTrustlineCreated,
     };
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.onRetry = options.onRetry;
@@ -185,6 +189,8 @@ export class InferenxClient {
       funderKeypair: params.funderKeypair,
       recipientPublicKey: params.recipientPublicKey,
       assetContractId: params.assetContractId,
+      assetCode: params.assetCode,
+      assetIssuer: params.assetIssuer,
       initialDepositUnits: params.initialDepositUnits,
       refundWaitingPeriodLedgers:
         params.refundWaitingPeriodLedgers ?? (this.net.network === "mainnet" ? 17_280 : 10),

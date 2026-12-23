@@ -108,6 +108,7 @@ const NETWORK_PRESETS: Record<L1Network, NetworkPreset> = {
 
 function parseArgs(argv: string[]) {
   let network: L1Network = "mainnet";
+  let asset: string | undefined;
   let deposit: string | undefined;
   let model: string | undefined;
   let prompt =
@@ -135,6 +136,10 @@ function parseArgs(argv: string[]) {
         throw new Error(`Invalid --network value "${val}". Expected "mainnet" or "testnet".`);
       }
       network = val;
+    } else if (arg === "--asset" && argv[i + 1]) {
+      asset = argv[++i]!.toUpperCase();
+    } else if (arg.startsWith("--asset=")) {
+      asset = arg.slice("--asset=".length).toUpperCase();
     } else if (arg === "--deposit" && argv[i + 1]) {
       deposit = argv[++i]!;
     } else if (arg.startsWith("--deposit=")) {
@@ -152,7 +157,7 @@ function parseArgs(argv: string[]) {
     }
   }
 
-  return { network, deposit, model, prompt, keepOpen, help };
+  return { network, asset, deposit, model, prompt, keepOpen, help };
 }
 
 function printUsage(): void {
@@ -161,8 +166,8 @@ function printUsage(): void {
       c.banner("Inferenx Live End-to-End Verification Script"),
       "",
       c.step("Usage:"),
-      "  pnpm run e2e:live -- --mainnet [--deposit 0.50] [--model openai/gpt-4o-mini] [--keep-open]",
-      "  pnpm run e2e:live -- --testnet [--deposit 1.00] [--model nvidia/nemotron-3.5-super-vl:free]",
+      "  pnpm run e2e:live -- --mainnet [--asset USDC|PYUSD|USDT0|EURC] [--deposit 0.50] [--model openai/gpt-4o-mini] [--keep-open]",
+      "  pnpm run e2e:live -- --testnet [--asset NATIVE|USDC|EURC] [--deposit 1.00] [--model nvidia/nemotron-3.5-super-vl:free]",
       "",
       c.step("Environment:"),
       "  INFERENX_FUNDER_SECRET   Funded Stellar secret key (S...). Required on --mainnet.",
@@ -190,6 +195,7 @@ async function main(): Promise<void> {
   }
 
   const preset = NETWORK_PRESETS[args.network];
+  const requestedAssetCode = args.asset ?? preset.assetCode;
   const depositStr = args.deposit ?? preset.defaultDeposit;
   const depositUnits = parseDecimalToUnits(depositStr);
   const model = args.model ?? preset.defaultModel;
@@ -237,13 +243,18 @@ async function main(): Promise<void> {
         `   ${c.warn("[rpc fallback]")} ${c.label(`${operation} public RPC failed (${shortReason}); switching to ${fallbackUrl}…`)}`,
       );
     },
+    onTrustlineCreated: ({ assetCode, explorerUrl }) => {
+      console.log(
+        `   ${c.ok("[trustline]")} ${c.label(`Auto-created ${assetCode} trustline:`)} ${c.url(explorerUrl)}`,
+      );
+    },
   });
 
   console.log(c.banner(`=== Inferenx Live E2E (${preset.network.toUpperCase()}) ===`));
   console.log(`${c.label("Gateway:  ")} ${c.url(preset.gatewayUrl)}`);
   console.log(`${c.label("RPC:      ")} ${c.url(preset.rpcUrl)}`);
   console.log(`${c.label("Funder:   ")} ${c.id(funder.publicKey())}`);
-  console.log(`${c.label("Deposit:  ")} ${c.value(`${depositStr} ${preset.assetCode}`)} ${c.label(`(${depositUnits.toString()} units)`)}`);
+  console.log(`${c.label("Deposit:  ")} ${c.value(`${depositStr} ${requestedAssetCode}`)} ${c.label(`(${depositUnits.toString()} units)`)}`);
   console.log(`${c.label("Model:    ")} ${c.value(model)}`);
 
   // 1. Probe live /health
@@ -274,17 +285,52 @@ async function main(): Promise<void> {
     );
   }
 
+  let assetContractId = health.defaultAssetContract;
+  let resolvedAssetCode = requestedAssetCode;
+  let resolvedAssetIssuer: string | undefined;
+  try {
+    const assetsPayload = (await withRetry("/v1/assets", () => client.listAssets())) as {
+      data?: Array<{
+        code: string;
+        contractId: string;
+        issuer?: string;
+        enabled?: boolean;
+        allowlisted?: boolean;
+      }>;
+    };
+    const match = assetsPayload.data?.find(
+      (a) =>
+        a.code.toUpperCase() === requestedAssetCode.toUpperCase() &&
+        a.enabled !== false &&
+        a.allowlisted !== false,
+    );
+    if (args.asset && !match) {
+      const supported = (assetsPayload.data ?? []).map((a) => a.code).join(", ") || "none";
+      throw new Error(
+        `Asset "${requestedAssetCode}" is not allowlisted on ${preset.gatewayUrl}. Supported: ${supported}`,
+      );
+    }
+    if (match) {
+      assetContractId = match.contractId;
+      resolvedAssetCode = match.code;
+      resolvedAssetIssuer = match.issuer || undefined;
+    }
+  } catch (err) {
+    if (args.asset) throw err;
+  }
+
   console.log(`${c.label("Factory:  ")} ${c.id(health.channelFactoryContract)}`);
-  console.log(`${c.label("Asset:    ")} ${c.id(health.defaultAssetContract)}`);
+  console.log(`${c.label("Asset:    ")} ${c.id(`${resolvedAssetCode} (${assetContractId})`)}`);
   console.log(`${c.label("Recipient:")} ${c.id(health.gatewayRecipientPublicKey)}`);
 
-  // 2. Open & register on-chain payment channel (with RPC retry)
+  // 2. Open & register on-chain payment channel (with RPC retry + auto changeTrust)
   console.log(`\n${c.step("1. Opening payment channel on-chain & registering with gateway...")}`);
   const opened = await withRetry("openChannel", () =>
     client.openChannel({
       factoryContractId: health.channelFactoryContract!,
-      assetContractId: health.defaultAssetContract!,
-      assetCode: preset.assetCode,
+      assetContractId,
+      assetCode: resolvedAssetCode,
+      assetIssuer: resolvedAssetIssuer,
       funderKeypair: funder,
       recipientPublicKey: health.gatewayRecipientPublicKey!,
       initialDepositUnits: depositUnits,
@@ -335,7 +381,7 @@ async function main(): Promise<void> {
   );
   console.log(
     `   ${c.label("Receipt:    ")} ${c.ok(
-      `cost=${streamRes.receipt.costUnits} units (${formatBaseUnitsToDecimal(BigInt(streamRes.receipt.costUnits))} ${preset.assetCode}), tokens=${streamRes.receipt.promptTokens}+${streamRes.receipt.completionTokens}, verified=${streamRes.receiptVerified}`,
+      `cost=${streamRes.receipt.costUnits} units (${formatBaseUnitsToDecimal(BigInt(streamRes.receipt.costUnits))} ${resolvedAssetCode}), tokens=${streamRes.receipt.promptTokens}+${streamRes.receipt.completionTokens}, verified=${streamRes.receiptVerified}`,
     )}`,
   );
 

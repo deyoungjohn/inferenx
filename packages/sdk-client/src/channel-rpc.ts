@@ -2,8 +2,10 @@ import { randomBytes } from "node:crypto";
 import type { L1Network } from "@inferenx/shared";
 import {
   Account,
+  Asset,
   Contract,
   Keypair,
+  Operation,
   TransactionBuilder,
   nativeToScVal,
   rpc,
@@ -19,12 +21,113 @@ export interface RpcFallbackEvent {
   reason: string;
 }
 
+export interface TrustlineCreatedEvent {
+  assetCode: string;
+  assetIssuer: string;
+  txHash: string;
+  explorerUrl: string;
+}
+
 export interface RpcNetworkConfig {
   network: L1Network;
   rpcUrl: string;
   fallbackRpcUrl?: string;
+  horizonUrl?: string;
   networkPassphrase: string;
   onRpcFallback?: (event: RpcFallbackEvent) => void;
+  onTrustlineCreated?: (event: TrustlineCreatedEvent) => void;
+}
+
+/**
+ * Checks whether `funderKeypair` already has a classic Stellar trustline for
+ * `(assetCode, assetIssuer)` and automatically submits `Operation.changeTrust`
+ * if missing. No-ops for native XLM (`NATIVE` / empty issuer).
+ */
+export async function ensureAssetTrustline(params: {
+  net: RpcNetworkConfig;
+  funderKeypair: Keypair;
+  assetCode?: string;
+  assetIssuer?: string;
+}): Promise<{ created: boolean; txHash?: string; explorerUrl?: string }> {
+  const code = params.assetCode?.trim();
+  const issuer = params.assetIssuer?.trim();
+  if (!code || !issuer || code.toUpperCase() === "NATIVE" || code.toUpperCase() === "XLM") {
+    return { created: false };
+  }
+
+  const horizonUrl = (
+    params.net.horizonUrl ??
+    (params.net.network === "mainnet"
+      ? "https://horizon.stellar.org"
+      : "https://horizon-testnet.stellar.org")
+  ).replace(/\/+$/, "");
+
+  try {
+    const res = await fetch(
+      `${horizonUrl}/accounts/${encodeURIComponent(params.funderKeypair.publicKey())}`,
+      { signal: AbortSignal.timeout(10_000) },
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        balances?: Array<{ asset_code?: string; asset_issuer?: string }>;
+      };
+      const hasTrustline = (data.balances ?? []).some(
+        (b) => b.asset_code === code && b.asset_issuer === issuer,
+      );
+      if (hasTrustline) {
+        return { created: false };
+      }
+    }
+  } catch {
+    // If Horizon check fails transiently, skip auto-trustline rather than blocking open
+    return { created: false };
+  }
+
+  const asset = new Asset(code, issuer);
+  const tx = await withRpcFallback(params.net, "changeTrust:getAccount", async (server) => {
+    const account = await server.getAccount(params.funderKeypair.publicKey());
+    return new TransactionBuilder(account, {
+      fee: params.net.network === "mainnet" ? "100000" : "10000",
+      networkPassphrase: params.net.networkPassphrase,
+    })
+      .addOperation(Operation.changeTrust({ asset }))
+      .setTimeout(60)
+      .build();
+  });
+  tx.sign(params.funderKeypair);
+
+  const sendRes = await withRpcFallback(params.net, "changeTrust:sendTransaction", async (server) => {
+    const res = await server.sendTransaction(tx);
+    if (res.status === "TRY_AGAIN_LATER") {
+      throw new Error(`changeTrust sendTransaction failed (TRY_AGAIN_LATER): ${JSON.stringify(res)}`);
+    }
+    return res;
+  });
+  if (sendRes.status === "ERROR" || sendRes.status === "TRY_AGAIN_LATER") {
+    throw new Error(`Auto changeTrust(${code}) failed (${sendRes.status}): ${JSON.stringify(sendRes)}`);
+  }
+
+  for (let i = 0; i < 40; i += 1) {
+    const status = await withRpcFallback(params.net, "changeTrust:getTransaction", (server) =>
+      server.getTransaction(sendRes.hash),
+    );
+    if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+      const explorerUrl = getL1ExpertTxUrl(params.net.network, sendRes.hash);
+      params.net.onTrustlineCreated?.({
+        assetCode: code,
+        assetIssuer: issuer,
+        txHash: sendRes.hash,
+        explorerUrl,
+      });
+      return { created: true, txHash: sendRes.hash, explorerUrl };
+    }
+    if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
+      throw new Error(`Auto changeTrust(${code}) failed on-chain: ${sendRes.hash}`);
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+
+  throw new Error(`Timed out waiting for auto changeTrust(${code}) tx ${sendRes.hash}`);
 }
 
 export function isTransientRpcError(err: unknown): boolean {
@@ -139,6 +242,8 @@ export async function openChannelOnChain(params: {
   net: RpcNetworkConfig;
   factoryContractId: string;
   assetContractId: string;
+  assetCode?: string;
+  assetIssuer?: string;
   funderKeypair: Keypair;
   commitmentKeypair: Keypair;
   recipientPublicKey: string;
@@ -146,6 +251,13 @@ export async function openChannelOnChain(params: {
   refundWaitingPeriodLedgers: number;
   salt?: Buffer;
 }): Promise<{ channelId: string; contractUrl: string; txHash: string; explorerUrl: string }> {
+  await ensureAssetTrustline({
+    net: params.net,
+    funderKeypair: params.funderKeypair,
+    assetCode: params.assetCode,
+    assetIssuer: params.assetIssuer,
+  });
+
   const factory = new Contract(params.factoryContractId);
   const salt = params.salt ?? randomBytes(32);
 

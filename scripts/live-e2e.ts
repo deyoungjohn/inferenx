@@ -107,7 +107,11 @@ function printUsage(): void {
 async function fundViaFriendbot(faucetUrl: string, publicKey: string): Promise<void> {
   const res = await fetch(`${faucetUrl}/?addr=${encodeURIComponent(publicKey)}`);
   if (!res.ok) {
-    throw new Error(`Friendbot funding failed (${res.status}): ${await res.text()}`);
+    const body = await res.text();
+    if (body.includes("createAccountAlreadyExist")) {
+      return;
+    }
+    throw new Error(`Friendbot funding failed (${res.status}): ${body}`);
   }
 }
 
@@ -128,6 +132,10 @@ async function main(): Promise<void> {
 
   if (secretFromEnv) {
     funder = Keypair.fromSecret(secretFromEnv);
+    if (preset.network === "testnet" && preset.faucetUrl) {
+      console.log(`Ensuring Testnet wallet ${funder.publicKey()} is funded via Friendbot...`);
+      await fundViaFriendbot(preset.faucetUrl, funder.publicKey());
+    }
   } else if (preset.network === "testnet" && preset.faucetUrl) {
     funder = Keypair.random();
     console.log(`No INFERENX_FUNDER_SECRET set — funding fresh Testnet wallet ${funder.publicKey()} via Friendbot...`);

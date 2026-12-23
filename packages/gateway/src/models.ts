@@ -260,6 +260,20 @@ export class ModelCatalog {
             FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M,
             this.markupBps,
           );
+          if (item.pricing?.internal_reasoning !== undefined && item.pricing?.internal_reasoning !== null) {
+            const reasoningNum = parseNonNegativePriceNumber(item.pricing.internal_reasoning);
+            if (reasoningNum === null) continue;
+            if (reasoningNum > 0) {
+              const reasoningPrice = usdPerTokenToUnitsPer1M(
+                item.pricing.internal_reasoning,
+                FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M,
+                this.markupBps,
+              );
+              if (reasoningPrice > outputPrice) {
+                outputPrice = reasoningPrice;
+              }
+            }
+          }
         } catch {
           continue;
         }

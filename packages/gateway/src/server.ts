@@ -21,6 +21,7 @@ import { createGatewayApp } from "./app.js";
 import { loadGatewayConfig } from "./config.js";
 import { RpcChainChannelService } from "./chain-channel.js";
 import { FileBackedChannelStore, RedisChannelStore } from "./store.js";
+import { startChannelSweeper } from "./sweeper.js";
 
 const config = loadGatewayConfig();
 const localDbPath =
@@ -37,6 +38,14 @@ const chain = new RpcChainChannelService(config);
 const app = createGatewayApp({ config, store, chain });
 // R4-6: Bind exclusively to loopback by default so external traffic must pass through Caddy TLS
 const hostname = process.env.HOST?.trim() || "127.0.0.1";
+
+const sweeperIntervalMs = Number(process.env.SWEEPER_INTERVAL_MS ?? String(30 * 60 * 1000));
+startChannelSweeper({
+  config,
+  store,
+  chain,
+  intervalMs: Number.isFinite(sweeperIntervalMs) ? sweeperIntervalMs : 30 * 60 * 1000,
+});
 
 serve({ fetch: app.fetch, hostname, port: config.port }, (info) => {
   console.log(

@@ -5,6 +5,7 @@ import { useAppShell } from "../../components/shell/AppShellLayout";
 import { KpiCard } from "../../components/shell/KpiCard";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
+import { Pagination } from "../../components/ui/Pagination";
 import {
   type GatewayStatsResponse,
   VERIFIED_TESTNET_TXS,
@@ -15,11 +16,14 @@ import {
   shortenAddress,
 } from "../../lib/gateway";
 
+const TX_PAGE_SIZE = 10;
+
 export function OverviewPage() {
   const { health, gatewayUrl, session, activeNetwork, openWalletSheet } = useAppShell();
   const [stats, setStats] = useState<GatewayStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [txPage, setTxPage] = useState(1);
 
   async function loadStats() {
     setLoading(true);
@@ -35,6 +39,7 @@ export function OverviewPage() {
   }
 
   useEffect(() => {
+    setTxPage(1);
     void loadStats();
   }, [gatewayUrl]);
 
@@ -54,6 +59,12 @@ export function OverviewPage() {
   const recentTxs =
     stats && stats.recentTxs.length > 0 ? stats.recentTxs : VERIFIED_TESTNET_TXS;
   const showingVerifiedFallback = !stats || stats.recentTxs.length === 0;
+  const totalTxPages = Math.max(1, Math.ceil(recentTxs.length / TX_PAGE_SIZE));
+  const safeTxPage = Math.min(txPage, totalTxPages);
+  const paginatedTxs = recentTxs.slice(
+    (safeTxPage - 1) * TX_PAGE_SIZE,
+    safeTxPage * TX_PAGE_SIZE,
+  );
 
   return (
     <div className="space-y-6">
@@ -152,10 +163,10 @@ export function OverviewPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line-subtle">
-                {recentTxs.map((tx) => (
+                {paginatedTxs.map((tx) => (
                   <tr key={`${tx.txHash}-${tx.type}`} className="hover:bg-surface-2/40">
                     <td className="py-2.5 pr-3">
-                      <span className="inline-flex rounded-control border border-line-subtle bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg">
+                      <span className="inline-flex rounded-[6px] border border-line-subtle bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg">
                         {ACTION_LABELS[tx.type] ?? tx.type}
                       </span>
                     </td>
@@ -163,7 +174,7 @@ export function OverviewPage() {
                       {shortenAddress(tx.channelId, 6, 5)}
                     </td>
                     <td className="py-2.5 pr-3 tabular-nums text-fg">
-                      {formatAssetAmount(tx.amountUnits, undefined, health?.network ?? activeNetwork)}
+                      {formatAssetAmount(tx.amountUnits, tx.assetCode, health?.network ?? activeNetwork)}
                     </td>
                     <td className="py-2.5 text-right">
                       <a
@@ -181,6 +192,19 @@ export function OverviewPage() {
               </tbody>
             </table>
           </div>
+          {totalTxPages > 1 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-4">
+              <p className="text-[12px] tabular-nums text-muted">
+                Showing {(safeTxPage - 1) * TX_PAGE_SIZE + 1}–
+                {Math.min(safeTxPage * TX_PAGE_SIZE, recentTxs.length)} of {recentTxs.length} transactions
+              </p>
+              <Pagination
+                totalPages={totalTxPages}
+                page={safeTxPage}
+                onPageChange={setTxPage}
+              />
+            </div>
+          )}
         </SectionCard>
 
         {/* Active session + quick actions */}

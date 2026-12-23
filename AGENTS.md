@@ -46,6 +46,12 @@ pnpm run e2e:live
 FUNDER_SECRET=S... pnpm run e2e:live -- --mainnet --asset USDC --deposit 0.50
 ```
 
+## UI Invariants
+
+- **Table Pagination Invariant:** Every data `<table>` across `packages/web` MUST paginate with a maximum of **10 rows per page** using `packages/web/src/components/ui/Pagination.tsx` (enforced on `OverviewPage` and `ModelsPage`, and mandatory for any new table).
+- **Inter-Only Typography Invariant:** The entire web UI strictly uses Inter (`Inter Variable`, `Inter`, sans-serif) with `tabular-nums` for numeric alignment. Never load or switch to monospace fonts.
+- **Decimal Cap Invariant:** All displayed currency, asset, and percentage figures are capped at 2 decimal places (`0.00%`, `$0.00`, `<$0.01`, `1.00 XLM`).
+
 ## Safety & Experimental Disclosure
 
 - Stellar's `one-way-channel` Soroban contract (`stellar-experimental/one-way-channel`) is **experimental and unaudited**.

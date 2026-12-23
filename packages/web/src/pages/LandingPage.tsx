@@ -81,7 +81,7 @@ export function LandingPage() {
               href="https://github.com/deyoungjohn/inferenx"
               target="_blank"
               rel="noreferrer"
-              className="hidden items-center gap-1.5 rounded-full border border-line-subtle bg-surface px-3.5 py-1.5 text-[13px] font-medium text-fg-secondary transition-colors hover:border-line hover:text-fg sm:inline-flex"
+              className="hidden text-[13px] font-medium text-fg-secondary transition-colors hover:text-fg sm:inline-flex"
             >
               GitHub
             </a>
@@ -162,7 +162,7 @@ export function LandingPage() {
         <section className="relative overflow-hidden border-b border-line-subtle">
           <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-center gap-10 px-4 py-20 sm:px-6 lg:grid-cols-12 lg:py-28">
             <div className="lg:col-span-5">
-              <h1 className="text-[46px] font-bold leading-[1.04] tracking-[-0.035em] text-fg sm:text-[58px]">
+              <h1 className="text-[46px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[58px]">
                 Pay-per-token AI infrastructure
               </h1>
               <div className="mt-8 flex flex-wrap items-center gap-3.5">
@@ -188,7 +188,7 @@ export function LandingPage() {
             <div className="lg:col-span-4">
               <Link
                 to="/app/channels"
-                className="inline-flex items-center gap-2 rounded-full border border-line-subtle bg-surface px-3.5 py-1.5 text-[12.5px] font-medium text-fg-secondary transition-colors hover:border-line hover:text-fg"
+                className="inline-flex items-center gap-2 text-[13px] font-medium text-fg-secondary transition-colors hover:text-fg"
               >
                 <span className="h-2 w-2 rounded-full bg-success" />
                 <span className="font-semibold text-fg">Stellar Mainnet &amp; Testnet</span>
@@ -212,7 +212,7 @@ export function LandingPage() {
         <section className="mx-auto max-w-[1240px] px-4 py-4 sm:px-6">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Tall Left SDK Card with User's Real Logo & Clean Pill Button (No Icon) */}
-            <div className="flex min-h-[580px] flex-col items-center justify-between rounded-[32px] border border-white/[0.04] bg-[#141517] px-8 py-14 text-center sm:px-12 lg:col-span-5">
+            <div className="flex min-h-[580px] flex-col items-center justify-between rounded-[16px] border border-white/[0.04] bg-[#141517] px-8 py-14 text-center sm:px-12 lg:col-span-5">
               <div className="relative my-4 flex h-56 w-56 items-center justify-center">
                 <div
                   aria-hidden
@@ -221,12 +221,12 @@ export function LandingPage() {
                 <img
                   src={inferenxLogoSvg}
                   alt="Inferenx SDK"
-                  className="relative h-48 w-48 rounded-[38px] object-contain shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+                  className="relative h-48 w-48 rounded-[16px] object-contain shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
                 />
               </div>
 
               <div className="mt-6">
-                <h3 className="text-[36px] font-bold leading-[1.08] tracking-[-0.03em] text-fg sm:text-[42px]">
+                <h3 className="text-[36px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[42px]">
                   The Inferenx SDK
                 </h3>
                 <p className="mx-auto mt-3.5 max-w-[320px] text-[16.5px] leading-[1.55] text-fg-secondary">
@@ -246,16 +246,12 @@ export function LandingPage() {
 
             {/* Right Column: Top x402 MCP Card + 2 Large Bottom Marquee Cards */}
             <div className="grid grid-cols-1 gap-6 lg:col-span-7">
-              {/* Top-Right: "Powering AI agents over x402" with stacked Agy/Codex/Claude + MCP on top */}
-              <div className="relative flex min-h-[215px] items-center overflow-hidden rounded-[32px] border border-white/[0.04] bg-[#141517] px-8 py-8 sm:px-10">
-                <div
-                  aria-hidden
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-36 bg-gradient-to-tr from-[#d97706]/18 via-[#0090ff]/16 to-[#0090ff]/24 blur-xl"
-                />
+              {/* Top-Right: Agent-first streaming MPP card */}
+              <div className="relative flex min-h-[215px] items-center overflow-hidden rounded-[16px] border border-white/[0.05] bg-[#141517] px-8 py-8 sm:px-10">
                 <div className="relative flex w-full flex-col items-start gap-6 sm:flex-row sm:items-center">
                   <AgentStackGraphic />
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-[24px] font-semibold tracking-[-0.025em] text-fg sm:text-[26px]">
+                    <h3 className="text-[24px] font-semibold tracking-[-0.01em] text-fg sm:text-[26px]">
                       Beyond flat x402 paywalls
                     </h3>
                     <p className="mt-2 max-w-[380px] text-[13.5px] leading-[1.55] text-fg-secondary">
@@ -277,11 +273,11 @@ export function LandingPage() {
                 {/* 3-Column Vertical Marquee of 50 AI Model Logos */}
                 <Link
                   to="/app/models"
-                  className="group flex min-h-[345px] flex-col justify-between overflow-hidden rounded-[32px] border border-white/[0.04] bg-[#141517] px-6 pt-6 pb-8 text-center transition-colors hover:border-white/10"
+                  className="group flex min-h-[345px] flex-col justify-between overflow-hidden rounded-[16px] border border-white/[0.04] bg-[#141517] px-6 pt-6 pb-8 text-center transition-colors hover:border-white/10"
                 >
                   <ModelMarquee50 />
                   <div className="mt-5">
-                    <h4 className="text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-fg sm:text-[24px]">
+                    <h4 className="text-[22px] font-semibold leading-[1.2] tracking-[-0.01em] text-fg sm:text-[24px]">
                       480+ live models
                       <br />
                       one channel away
@@ -292,11 +288,11 @@ export function LandingPage() {
                 {/* Rotating Arc Marquee of Supported Stellar Stablecoins */}
                 <Link
                   to="/app/channels"
-                  className="group flex min-h-[345px] flex-col justify-between overflow-hidden rounded-[32px] border border-white/[0.04] bg-[#141517] px-6 pt-6 pb-8 text-center transition-colors hover:border-white/10"
+                  className="group flex min-h-[345px] flex-col justify-between overflow-hidden rounded-[16px] border border-white/[0.04] bg-[#141517] px-6 pt-6 pb-8 text-center transition-colors hover:border-white/10"
                 >
                   <StablecoinArcMarquee />
                   <div className="mt-4">
-                    <h4 className="text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-fg sm:text-[24px]">
+                    <h4 className="text-[22px] font-semibold leading-[1.2] tracking-[-0.01em] text-fg sm:text-[24px]">
                       5 stablecoins
                       <br />
                       supported
@@ -313,7 +309,7 @@ export function LandingPage() {
 
         {/* 4. Infrastructure Stack Divider with Real Public Web Icons (image_8878d9.png) */}
         <section className="mx-auto max-w-[1240px] px-4 py-20 text-center sm:px-6">
-          <h2 className="text-[36px] font-bold tracking-[-0.03em] text-fg sm:text-[44px]">
+          <h2 className="text-[36px] font-bold tracking-[-0.015em] text-fg sm:text-[44px]">
             Infrastructure for your agents
           </h2>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-7 text-[15px] font-medium text-fg-secondary">
@@ -332,16 +328,16 @@ export function LandingPage() {
             to="/docs"
             className="mt-8 inline-flex items-center gap-2 rounded-full bg-white px-6 py-2.5 text-[14px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
           >
-            Learn more
+            Read Architecture Docs
           </Link>
         </section>
 
         {/* 5. 2-Column Feature Cards — 1:1 replication of image_17d365.png */}
         <section className="mx-auto grid max-w-[1240px] grid-cols-1 gap-6 px-4 pb-16 sm:px-6 md:grid-cols-2">
-          <div className="flex flex-col justify-between rounded-[32px] border border-white/[0.03] bg-[#141517] px-8 py-14 text-center sm:px-12 sm:py-16">
+          <div className="flex flex-col justify-between rounded-[16px] border border-white/[0.03] bg-[#141517] px-8 py-14 text-center sm:px-12 sm:py-16">
             <HubSpokeGraphic />
             <div className="mt-10">
-              <h3 className="text-[34px] font-bold leading-[1.1] tracking-[-0.03em] text-[#edeef0] sm:text-[38px]">
+              <h3 className="text-[34px] font-bold leading-[1.1] tracking-[-0.015em] text-[#edeef0] sm:text-[38px]">
                 One channel
                 <br />
                 on every interface
@@ -352,17 +348,17 @@ export function LandingPage() {
               </p>
               <Link
                 to="/app/channels"
-                className="mt-5 inline-flex items-center gap-1 text-[15px] font-medium text-[#52a8ff] transition-colors hover:text-[#70b8ff]"
+                className="mt-5 inline-flex items-center gap-1 text-[14px] font-medium text-fg underline-offset-4 hover:underline"
               >
-                Learn more <ChevronRight className="h-4 w-4" />
+                Inspect Channels <ChevronRight className="h-4 w-4" />
               </Link>
             </div>
           </div>
 
-          <div className="flex flex-col justify-between rounded-[32px] border border-white/[0.03] bg-[#141517] px-8 py-14 text-center sm:px-12 sm:py-16">
+          <div className="flex flex-col justify-between rounded-[16px] border border-white/[0.05] bg-[#141517] px-8 py-14 text-center sm:px-12 sm:py-16">
             <StackedSettlementCard />
             <div className="mt-10">
-              <h3 className="text-[34px] font-bold leading-[1.1] tracking-[-0.03em] text-[#edeef0] sm:text-[38px]">
+              <h3 className="text-[34px] font-bold leading-[1.12] tracking-[-0.015em] text-[#edeef0] sm:text-[38px]">
                 Settle on-chain
                 <br />
                 without dropping streams
@@ -372,10 +368,10 @@ export function LandingPage() {
                 sessions open and uninterrupted.
               </p>
               <Link
-                to="/app/channels"
-                className="mt-5 inline-flex items-center gap-1 text-[15px] font-medium text-[#52a8ff] transition-colors hover:text-[#70b8ff]"
+                to="/docs#protocol"
+                className="mt-5 inline-flex items-center gap-1 text-[14px] font-medium text-fg underline-offset-4 hover:underline"
               >
-                Learn more <ChevronRight className="h-4 w-4" />
+                View Settlement Protocol <ChevronRight className="h-4 w-4" />
               </Link>
             </div>
           </div>
@@ -384,7 +380,7 @@ export function LandingPage() {
         {/* 6. Full-Width 3-Pane Visual Showcase */}
         <section className="mx-auto max-w-[1240px] px-4 py-14 sm:px-6">
           <div className="text-center">
-            <h2 className="text-[34px] font-bold tracking-[-0.03em] text-fg sm:text-[42px]">
+            <h2 className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[42px]">
               A payment channel in your agent&apos;s hands
             </h2>
             <p className="mx-auto mt-3 max-w-xl text-[16px] text-fg-secondary">
@@ -393,64 +389,63 @@ export function LandingPage() {
             </p>
             <Link
               to="/app/playground"
-              className="mt-4 inline-flex items-center gap-1 text-[15px] font-medium text-[#52a8ff] hover:text-[#70b8ff]"
+              className="mt-4 inline-flex items-center gap-1 text-[14px] font-medium text-fg underline-offset-4 hover:underline"
             >
               Open Playground
             </Link>
           </div>
 
-          <div className="mt-10 grid grid-cols-1 items-center gap-6 rounded-[32px] border border-white/[0.04] bg-[#141517] p-7 shadow-card sm:p-9 lg:grid-cols-12">
+          <div className="mt-10 grid grid-cols-1 items-center gap-6 rounded-[16px] border border-white/[0.04] bg-[#141517] p-7 shadow-card sm:p-9 lg:grid-cols-12">
             <div className="space-y-3.5 lg:col-span-4">
               <div className="rounded-[16px] border border-line-subtle bg-well p-4">
                 <div className="flex items-center justify-between">
                   <p className="text-[14px] font-semibold text-fg">MPP Channel Session</p>
-                  <span className="text-caption rounded-full bg-[var(--green-3)] px-2.5 py-0.5 text-[10.5px] text-success">
-                    OPEN
+                  <span className="rounded-[6px] bg-[var(--green-3)] px-2 py-0.5 font-mono text-[11px] text-success">
+                    Open
                   </span>
                 </div>
-                <p className="text-caption mt-1 text-[11.5px] text-muted">
+                <p className="mt-1 font-mono text-[11.5px] text-muted">
                   CBPJE3PS…2ZAH6XL
                 </p>
                 <div className="mt-4 grid grid-cols-2 gap-3 border-t border-line-subtle pt-3">
                   <div>
                     <p className="text-caption text-[10.5px] text-muted">Deposited</p>
-                    <p className="text-[14px] font-semibold tabular-nums text-fg">
+                    <p className="font-mono text-[14px] font-semibold tabular-nums text-fg">
                       $15.00
                     </p>
                   </div>
                   <div>
                     <p className="text-caption text-[10.5px] text-muted">Committed</p>
-                    <p className="text-[14px] font-semibold tabular-nums text-link">
+                    <p className="font-mono text-[14px] font-semibold tabular-nums text-fg">
                       24 units
                     </p>
                   </div>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3.5">
-                <div className="rounded-[14px] border border-line-subtle bg-well p-3.5">
-                  <p className="text-caption text-[10.5px] text-success">Verified ✓</p>
+                <div className="rounded-[10px] border border-line-subtle bg-well p-3.5">
+                  <p className="font-mono text-[10.5px] text-success">Verified ✓</p>
                   <p className="mt-1 text-[13px] font-semibold text-fg">Signed Receipt</p>
-                  <p className="text-caption text-[11px] text-muted">96 tokens · 17 str</p>
+                  <p className="font-mono text-[11px] text-muted">96 tokens · 17 units</p>
                 </div>
-                <div className="rounded-[14px] border border-line-subtle bg-well p-3.5">
-                  <p className="text-caption text-[10.5px] text-link">Soroban ✓</p>
+                <div className="rounded-[10px] border border-line-subtle bg-well p-3.5">
+                  <p className="font-mono text-[10.5px] text-fg-secondary">Soroban ✓</p>
                   <p className="mt-1 text-[13px] font-semibold text-fg">Settle Proof</p>
-                  <p className="text-caption text-[11px] text-muted">tx 831117…47e1</p>
+                  <p className="font-mono text-[11px] text-muted">tx 831117…47e1</p>
                 </div>
               </div>
             </div>
 
-            <div className="flex justify-center lg:col-span-4">
-              <div className="w-full max-w-[290px] rounded-[32px] border-2 border-line bg-bg p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)]">
-                <div className="mx-auto mb-4 h-1.5 w-16 rounded-full bg-surface-3" />
+            <div className="lg:col-span-4">
+              <div className="rounded-[12px] border border-line-subtle bg-well p-5">
                 <div className="flex items-center justify-between text-[12px]">
                   <span className="font-semibold text-fg">Live Stream</span>
-                  <span className="inline-flex items-center gap-1.5 text-success">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-success">
                     <span className="h-1.5 w-1.5 rounded-full bg-success" />
                     Mode A
                   </span>
                 </div>
-                <div className="mt-3.5 rounded-[14px] border border-line-subtle bg-surface p-4">
+                <div className="mt-3.5 rounded-[10px] border border-line-subtle bg-surface p-4">
                   <p className="text-[13.5px] leading-[1.6] text-fg-secondary">
                     Soroban payment channels meter AI streams down to a single 7-decimal unit—settling
                     on-chain only when needed.
@@ -459,10 +454,10 @@ export function LandingPage() {
                 <div className="mt-4 space-y-2">
                   <div className="flex justify-between text-[11.5px]">
                     <span className="text-caption text-muted">Metered spend</span>
-                    <span className="font-semibold text-fg">17 units</span>
+                    <span className="font-mono font-semibold text-fg">17 units</span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2">
-                    <div className="h-full w-2/3 rounded-full bg-accent" />
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
+                    <div className="h-full w-2/3 rounded-full bg-white" />
                   </div>
                 </div>
               </div>
@@ -473,7 +468,7 @@ export function LandingPage() {
                 <button
                   type="button"
                   onClick={() => setInspectorTab("checkpoints")}
-                  className={`rounded-[7px] py-1.5 font-medium transition-colors ${
+                  className={`rounded-[6px] py-1.5 font-medium transition-colors ${
                     inspectorTab === "checkpoints"
                       ? "bg-white text-[#111113]"
                       : "text-fg-secondary hover:text-fg"
@@ -484,7 +479,7 @@ export function LandingPage() {
                 <button
                   type="button"
                   onClick={() => setInspectorTab("settlements")}
-                  className={`rounded-[7px] py-1.5 font-medium transition-colors ${
+                  className={`rounded-[6px] py-1.5 font-medium transition-colors ${
                     inspectorTab === "settlements"
                       ? "bg-white text-[#111113]"
                       : "text-fg-secondary hover:text-fg"
@@ -513,12 +508,12 @@ export function LandingPage() {
                     className="flex items-center justify-between border-b border-line-subtle/60 pb-2.5 last:border-0 last:pb-0"
                   >
                     <div>
-                      <span className="text-caption mr-2 text-[10.5px] text-muted">
+                      <span className="mr-2 font-mono text-[11px] text-muted">
                         {row.t}
                       </span>
                       <span className="font-medium text-fg">{row.label}</span>
                     </div>
-                    <span className="text-[11.5px] font-medium text-link">{row.val}</span>
+                    <span className="font-mono text-[11.5px] font-medium text-fg-secondary">{row.val}</span>
                   </div>
                 ))}
               </div>
@@ -528,9 +523,9 @@ export function LandingPage() {
 
         {/* 7. 2-Column Visual Cards: Unilateral Exit Stepper + REAL SVG Observability Chart */}
         <section className="mx-auto grid max-w-[1240px] grid-cols-1 gap-6 px-4 py-12 sm:px-6 md:grid-cols-2">
-          <div className="flex flex-col justify-between rounded-[32px] border border-white/[0.04] bg-[#141517] px-8 py-14 text-center sm:px-12">
+          <div className="flex flex-col justify-between rounded-[16px] border border-white/[0.04] bg-[#141517] px-8 py-14 text-center sm:px-12">
             <div>
-              <h3 className="text-[32px] font-bold leading-[1.1] tracking-[-0.03em] text-fg sm:text-[36px]">
+              <h3 className="text-[32px] font-bold leading-[1.1] tracking-[-0.015em] text-fg sm:text-[36px]">
                 Trustless unilateral exit
               </h3>
               <p className="mx-auto mt-3 max-w-sm text-[15px] leading-[1.6] text-fg-secondary">
@@ -539,15 +534,15 @@ export function LandingPage() {
               </p>
               <Link
                 to="/app/channels"
-                className="mt-4 inline-flex items-center gap-1 text-[15px] font-medium text-[#52a8ff] hover:text-[#70b8ff]"
+                className="mt-4 inline-flex items-center gap-1 text-[14px] font-medium text-fg underline-offset-4 hover:underline"
               >
                 Inspect channels <ChevronRight className="h-4 w-4" />
               </Link>
             </div>
 
-            <div className="mx-auto mt-8 w-full max-w-[350px] rounded-[20px] border border-line bg-well p-5 text-left">
-              <p className="text-caption text-center text-[10.5px] uppercase tracking-[0.08em] text-muted">
-                Unilateral Dispute Flow
+            <div className="mx-auto mt-8 w-full max-w-[350px] rounded-[12px] border border-line bg-well p-5 text-left">
+              <p className="text-center text-[12px] font-medium text-muted">
+                Unilateral dispute flow
               </p>
               <div className="mt-4 space-y-2.5">
                 {["1. Start exit", "2. Wait 10 ledgers", "3. Claim refund"].map((step) => (
@@ -567,10 +562,10 @@ export function LandingPage() {
             </div>
           </div>
 
-          <div className="flex flex-col justify-between rounded-[32px] border border-white/[0.04] bg-[#141517] px-8 py-14 sm:px-12">
+          <div className="flex flex-col justify-between rounded-[16px] border border-white/[0.04] bg-[#141517] px-8 py-14 sm:px-12">
             <LatencyAreaChart />
             <div className="mt-8 text-center">
-              <h3 className="text-[32px] font-bold leading-[1.1] tracking-[-0.03em] text-fg sm:text-[36px]">
+              <h3 className="text-[32px] font-bold leading-[1.1] tracking-[-0.015em] text-fg sm:text-[36px]">
                 Built-in metering and observability
               </h3>
               <p className="mx-auto mt-3 max-w-sm text-[15px] leading-[1.6] text-fg-secondary">
@@ -579,9 +574,9 @@ export function LandingPage() {
               </p>
               <Link
                 to="/app"
-                className="mt-4 inline-flex items-center gap-1 text-[15px] font-medium text-[#52a8ff] hover:text-[#70b8ff]"
+                className="mt-4 inline-flex items-center gap-1 text-[14px] font-medium text-fg underline-offset-4 hover:underline"
               >
-                View Console <ChevronRight className="h-4 w-4" />
+                Open Gateway Overview <ChevronRight className="h-4 w-4" />
               </Link>
             </div>
           </div>
@@ -590,7 +585,7 @@ export function LandingPage() {
         {/* 8. Full-Width Console DAG Workflow Preview */}
         <section className="mx-auto max-w-[1240px] px-4 py-14 sm:px-6">
           <div className="mb-10 text-center">
-            <h2 className="text-[34px] font-bold tracking-[-0.03em] text-fg sm:text-[42px]">
+            <h2 className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[42px]">
               Automate channels, metering, and settlement
             </h2>
             <p className="mx-auto mt-3 max-w-xl text-[16px] text-fg-secondary">
@@ -599,9 +594,9 @@ export function LandingPage() {
             </p>
             <Link
               to="/app"
-              className="mt-4 inline-flex items-center gap-1 text-[15px] font-medium text-[#52a8ff] hover:text-[#70b8ff]"
+              className="mt-4 inline-flex items-center gap-1 text-[14px] font-medium text-fg underline-offset-4 hover:underline"
             >
-              Explore Console <ChevronRight className="h-4 w-4" />
+              Open App <ChevronRight className="h-4 w-4" />
             </Link>
           </div>
           <ConsoleWorkflowMockup />
@@ -610,24 +605,24 @@ export function LandingPage() {
         {/* 9. Bold Stacked Metric Strip */}
         <section className="my-10 border-y border-line-subtle bg-well/50 py-20">
           <div className="mx-auto max-w-[1240px] space-y-5 px-4 text-center sm:px-6">
-            <p className="text-[34px] font-bold tracking-[-0.035em] text-fg sm:text-[50px]">
+            <p className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
               480+ live{" "}
               <span className="inline-flex rounded-xl bg-[#182b24] px-3 py-0.5 align-middle text-[22px] text-success sm:text-[28px]">
                 OpenRouter
               </span>{" "}
               models
             </p>
-            <p className="text-[34px] font-bold tracking-[-0.035em] text-fg sm:text-[50px]">
+            <p className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
               Multi-stablecoin SEP-41 support
             </p>
-            <p className="text-[34px] font-bold tracking-[-0.035em] text-fg sm:text-[50px]">
+            <p className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
               7-decimal{" "}
               <span className="inline-flex rounded-xl bg-[#0d2847] px-3 py-0.5 align-middle text-[22px] text-link sm:text-[28px]">
                 unit
               </span>{" "}
               precision
             </p>
-            <p className="text-[34px] font-bold tracking-[-0.035em] text-fg sm:text-[50px]">
+            <p className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
               100% verifiable on Stellar
             </p>
           </div>
@@ -635,7 +630,7 @@ export function LandingPage() {
 
         {/* 10. Closing CTA */}
         <section className="mx-auto max-w-[1240px] px-4 py-24 text-center sm:px-6">
-          <h2 className="text-[40px] font-bold tracking-[-0.035em] text-fg sm:text-[54px]">
+          <h2 className="text-[40px] font-bold tracking-[-0.015em] text-fg sm:text-[54px]">
             Stream AI at sub-cent granularity
           </h2>
           <p className="mx-auto mt-4 max-w-xl text-[17px] text-fg-secondary">
@@ -647,7 +642,7 @@ export function LandingPage() {
               to="/app"
               className="inline-flex items-center gap-2 rounded-full bg-white px-7 py-3 text-[14.5px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
             >
-              Open Console
+              Open App
             </Link>
             <Link
               to="/docs"

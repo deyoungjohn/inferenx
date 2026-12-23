@@ -645,6 +645,7 @@ export async function openChannelInBrowser(
       channelId,
       commitmentKey: commitmentKeypair.publicKey(),
       ...(params.assetCode ? { assetCode: params.assetCode } : {}),
+      ...(sendRes.hash ? { openTxHash: sendRes.hash } : {}),
     }),
   });
   if (!regRes.ok) {

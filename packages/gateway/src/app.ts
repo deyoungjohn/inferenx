@@ -40,6 +40,7 @@ const RegisterChannelBodySchema = z.object({
   channelId: ContractIdSchema,
   commitmentKey: AccountPublicKeySchema,
   assetCode: z.string().min(1).optional(),
+  openTxHash: z.string().regex(/^[0-9a-f]{64}$/i).optional(),
 });
 
 const ChatCompletionsBodySchema = ChatCompletionRequestSchema.extend({
@@ -627,6 +628,19 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         },
         409,
       );
+    }
+
+    if (parsed.data.openTxHash) {
+      const seg = config.network === "mainnet" ? "public" : "testnet";
+      await store.appendTx({
+        type: "open",
+        channelId,
+        assetCode: assetMeta.code,
+        amountUnits: onChain.depositedUnits.toString(),
+        txHash: parsed.data.openTxHash,
+        explorerUrl: `https://stellar.expert/explorer/${seg}/tx/${parsed.data.openTxHash}`,
+        timestamp: new Date().toISOString(),
+      });
     }
 
     return c.json({ channel: regResult.record }, 201);
@@ -1263,7 +1277,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   app.get("/v1/stats", async (c) => {
     const [stats, recentTxs] = await Promise.all([
       store.getStats(config.network),
-      store.getRecentTxs(25),
+      store.getRecentTxs(100),
     ]);
     const explorerSegment = config.network === "mainnet" ? "public" : "testnet";
     return c.json({

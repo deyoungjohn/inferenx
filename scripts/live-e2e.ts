@@ -243,6 +243,11 @@ async function main(): Promise<void> {
         `   ${c.warn("[rpc fallback]")} ${c.label(`${operation} public RPC failed (${shortReason}); switching to ${fallbackUrl}…`)}`,
       );
     },
+    onTrustlineCreated: ({ assetCode, explorerUrl }) => {
+      console.log(
+        `   ${c.ok("[trustline]")} ${c.label(`Auto-created ${assetCode} trustline:`)} ${c.url(explorerUrl)}`,
+      );
+    },
   });
 
   console.log(c.banner(`=== Inferenx Live E2E (${preset.network.toUpperCase()}) ===`));
@@ -282,32 +287,50 @@ async function main(): Promise<void> {
 
   let assetContractId = health.defaultAssetContract;
   let resolvedAssetCode = requestedAssetCode;
-  if (args.asset) {
+  let resolvedAssetIssuer: string | undefined;
+  try {
     const assetsPayload = (await withRetry("/v1/assets", () => client.listAssets())) as {
-      data?: Array<{ code: string; contractId: string; enabled?: boolean; allowlisted?: boolean }>;
+      data?: Array<{
+        code: string;
+        contractId: string;
+        issuer?: string;
+        enabled?: boolean;
+        allowlisted?: boolean;
+      }>;
     };
     const match = assetsPayload.data?.find(
-      (a) => a.code.toUpperCase() === requestedAssetCode.toUpperCase() && a.enabled !== false && a.allowlisted !== false,
+      (a) =>
+        a.code.toUpperCase() === requestedAssetCode.toUpperCase() &&
+        a.enabled !== false &&
+        a.allowlisted !== false,
     );
-    if (!match) {
+    if (args.asset && !match) {
       const supported = (assetsPayload.data ?? []).map((a) => a.code).join(", ") || "none";
-      throw new Error(`Asset "${requestedAssetCode}" is not allowlisted on ${preset.gatewayUrl}. Supported: ${supported}`);
+      throw new Error(
+        `Asset "${requestedAssetCode}" is not allowlisted on ${preset.gatewayUrl}. Supported: ${supported}`,
+      );
     }
-    assetContractId = match.contractId;
-    resolvedAssetCode = match.code;
+    if (match) {
+      assetContractId = match.contractId;
+      resolvedAssetCode = match.code;
+      resolvedAssetIssuer = match.issuer || undefined;
+    }
+  } catch (err) {
+    if (args.asset) throw err;
   }
 
   console.log(`${c.label("Factory:  ")} ${c.id(health.channelFactoryContract)}`);
   console.log(`${c.label("Asset:    ")} ${c.id(`${resolvedAssetCode} (${assetContractId})`)}`);
   console.log(`${c.label("Recipient:")} ${c.id(health.gatewayRecipientPublicKey)}`);
 
-  // 2. Open & register on-chain payment channel (with RPC retry)
+  // 2. Open & register on-chain payment channel (with RPC retry + auto changeTrust)
   console.log(`\n${c.step("1. Opening payment channel on-chain & registering with gateway...")}`);
   const opened = await withRetry("openChannel", () =>
     client.openChannel({
       factoryContractId: health.channelFactoryContract!,
       assetContractId,
       assetCode: resolvedAssetCode,
+      assetIssuer: resolvedAssetIssuer,
       funderKeypair: funder,
       recipientPublicKey: health.gatewayRecipientPublicKey!,
       initialDepositUnits: depositUnits,

@@ -58,6 +58,18 @@ export interface GatewayStatsResponse {
   recentTxs: RecentTx[];
 }
 
+export interface GatewayAsset {
+  code: string;
+  name: string;
+  network: NetworkMode;
+  contractId: string;
+  issuer: string;
+  decimals: number;
+  allowlisted: boolean;
+  enabled: boolean;
+  validation?: { valid: boolean; errors: string[] };
+}
+
 export interface ChannelStatusResponse {
   channelId: string;
   network: NetworkMode;
@@ -65,6 +77,7 @@ export interface ChannelStatusResponse {
   from: string;
   to: string;
   token: string;
+  assetCode?: string;
   commitmentKey: string;
   depositedUnits: string;
   withdrawnUnits: string;
@@ -93,6 +106,8 @@ export interface OpenChannelInBrowserParams {
   funderPublicKey: string;
   funderSecret?: string;
   commitmentSecret?: string;
+  assetContractId?: string;
+  assetCode?: string;
   initialDepositUnits?: bigint;
   refundWaitingPeriodLedgers?: number;
   signTransaction?: (params: {
@@ -449,6 +464,13 @@ export async function fetchGatewayModels(baseUrl = getGatewayUrl()): Promise<Mod
   return json.data ?? [];
 }
 
+export async function fetchGatewayAssets(baseUrl = getGatewayUrl()): Promise<GatewayAsset[]> {
+  const res = await fetch(`${baseUrl}/v1/assets`);
+  if (!res.ok) return [];
+  const json = (await res.json()) as { data?: GatewayAsset[] };
+  return (json.data ?? []).filter((a) => a.enabled && a.allowlisted && a.validation?.valid !== false);
+}
+
 export async function fetchGatewayStats(baseUrl = getGatewayUrl()): Promise<GatewayStatsResponse> {
   const res = await fetch(`${baseUrl}/v1/stats`);
   if (!res.ok) throw new Error(`Gateway /v1/stats returned ${res.status}`);
@@ -552,7 +574,7 @@ export async function openChannelInBrowser(
         factory.call(
           "open",
           nativeToScVal(salt, { type: "bytes" }),
-          nativeToScVal(health.defaultAssetContract, { type: "address" }),
+          nativeToScVal(params.assetContractId ?? health.defaultAssetContract, { type: "address" }),
           nativeToScVal(params.funderPublicKey, { type: "address" }),
           nativeToScVal(commitmentKeypair.rawPublicKey(), { type: "bytes" }),
           nativeToScVal(health.gatewayRecipientPublicKey, { type: "address" }),
@@ -622,6 +644,7 @@ export async function openChannelInBrowser(
     body: JSON.stringify({
       channelId,
       commitmentKey: commitmentKeypair.publicKey(),
+      ...(params.assetCode ? { assetCode: params.assetCode } : {}),
     }),
   });
   if (!regRes.ok) {
@@ -638,6 +661,84 @@ export async function openChannelInBrowser(
     commitmentSecret: commitmentKeypair.secret(),
     network: health.network,
   };
+}
+
+export async function disputeChannelInBrowser(params: {
+  action: "close_start" | "refund";
+  channelId: string;
+  network: NetworkMode;
+  gatewayUrl?: string;
+  funderPublicKey: string;
+  funderSecret?: string;
+  signTransaction?: (params: {
+    xdr: string;
+    network: NetworkMode;
+    publicKey?: string;
+  }) => Promise<string>;
+}): Promise<{ txHash: string; explorerUrl: string }> {
+  const gatewayUrl = (params.gatewayUrl ?? getGatewayUrl(params.network)).replace(/\/+$/, "");
+  const rpcUrl = getChainRpcUrl(params.network);
+  const fallbackRpcUrl = `${gatewayUrl}/v1/rpc`;
+  const networkPassphrase =
+    params.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
+
+  const ch = new Contract(params.channelId);
+  const prepared = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
+    const account = await server.getAccount(params.funderPublicKey);
+    const rawTx = new TransactionBuilder(account, {
+      fee: params.network === "mainnet" ? "100000" : "10000",
+      networkPassphrase,
+    })
+      .addOperation(ch.call(params.action))
+      .setTimeout(60)
+      .build();
+    return server.prepareTransaction(rawTx);
+  });
+
+  let signedTx: ReturnType<typeof TransactionBuilder.fromXDR>;
+  if (params.funderSecret) {
+    prepared.sign(Keypair.fromSecret(params.funderSecret));
+    signedTx = prepared;
+  } else if (params.signTransaction) {
+    const signedXdr = await params.signTransaction({
+      xdr: prepared.toXDR(),
+      network: params.network,
+      publicKey: params.funderPublicKey,
+    });
+    signedTx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
+  } else {
+    throw new Error("Connect your funder wallet to sign this unilateral exit transaction.");
+  }
+
+  const sendRes = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
+    const res = await server.sendTransaction(signedTx);
+    if (res.status === "TRY_AGAIN_LATER") {
+      throw new Error("RPC_UNAVAILABLE: TRY_AGAIN_LATER");
+    }
+    return res;
+  });
+  if (sendRes.status === "ERROR") {
+    throw new Error(`Could not submit ${params.action}() transaction to Stellar.`);
+  }
+
+  for (let i = 0; i < 30; i += 1) {
+    const status = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
+      server.getTransaction(sendRes.hash),
+    );
+    if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+      const seg = params.network === "mainnet" ? "public" : "testnet";
+      return {
+        txHash: sendRes.hash,
+        explorerUrl: `https://stellar.expert/explorer/${seg}/tx/${sendRes.hash}`,
+      };
+    }
+    if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
+      throw new Error(`${params.action}() transaction failed on-chain (${sendRes.hash}).`);
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+
+  throw new Error(`Timed out waiting for ${params.action}() confirmation (${sendRes.hash}).`);
 }
 
 function isTransientBrowserRpcError(err: unknown): boolean {

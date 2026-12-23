@@ -634,7 +634,7 @@ export function PlaygroundPage() {
           <button
             type="button"
             onClick={openWalletSheet}
-            className="inline-flex items-center rounded-control border border-line bg-surface-2 px-3 py-1.5 text-[12px] text-fg transition-colors hover:bg-surface-3"
+            className="inline-flex items-center rounded-full bg-surface-3 px-4 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
           >
             {session?.channelId
               ? `Channel ${shortenAddress(session.channelId, 5, 4)}`

@@ -75,7 +75,7 @@ export function OverviewPage() {
             <button
               type="button"
               onClick={() => void loadStats()}
-              className="inline-flex items-center rounded-control border border-line bg-surface-2 px-3 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3"
+              className="inline-flex items-center rounded-full bg-surface-3 px-4 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
             >
               {loading ? "Refreshing…" : "Refresh"}
             </button>
@@ -212,7 +212,7 @@ export function OverviewPage() {
               <button
                 type="button"
                 onClick={openWalletSheet}
-                className="w-full rounded-control border border-line bg-surface-2 px-3 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3"
+                className="w-full rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
               >
                 Manage Session
               </button>

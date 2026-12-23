@@ -7,12 +7,18 @@ import { SectionCard } from "../../components/shell/SectionCard";
 import { MorphSelect, type MorphSelectOption } from "../../components/ui/MorphSelect";
 import {
   type ChannelStatusResponse,
+  disputeChannelInBrowser,
   fetchChannelStatus,
   fetchWalletChannels,
   formatUsdFromUnits,
   postChannelAction,
   shortenAddress,
 } from "../../lib/gateway";
+import {
+  extractWalletErrorMessage,
+  isWalletUserCancellation,
+  signWithChainWallet,
+} from "../../lib/wallets";
 
 function formatExitWindow(ledgers: number): string {
   const totalSeconds = Math.max(0, ledgers) * 5;
@@ -36,8 +42,11 @@ export function ChannelsPage() {
   const [manualInput, setManualInput] = useState("");
   const [status, setStatus] = useState<ChannelStatusResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [actionBusy, setActionBusy] = useState<"settle" | "close" | null>(null);
+  const [actionBusy, setActionBusy] = useState<"settle" | "close" | "close_start" | "refund" | null>(
+    null,
+  );
   const [message, setMessage] = useState<string | null>(null);
+  const [lastTxUrl, setLastTxUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function inspect(id: string) {
@@ -49,6 +58,7 @@ export function ChannelsPage() {
     setLoading(true);
     setError(null);
     setMessage(null);
+    setLastTxUrl(null);
     try {
       const data = await fetchChannelStatus(clean, gatewayUrl);
       setStatus(data);
@@ -60,7 +70,6 @@ export function ChannelsPage() {
     }
   }
 
-  // Fetch channels owned by the connected wallet whenever wallet or network changes
   useEffect(() => {
     let cancelled = false;
     async function loadChannels() {
@@ -109,10 +118,11 @@ export function ChannelsPage() {
     const opts: MorphSelectOption[] = [];
     for (const ch of walletChannels) {
       seen.add(ch.channelId);
+      const assetTag = ch.assetCode === "NATIVE" ? "XLM" : (ch.assetCode ?? "USDC");
       opts.push({
         value: ch.channelId,
         label: shortenAddress(ch.channelId, 8, 6),
-        provider: `${ch.status} · Deposited ${formatUsdFromUnits(ch.depositedUnits)}`,
+        provider: `${ch.status} · ${assetTag} · Deposited ${formatUsdFromUnits(ch.depositedUnits)}`,
         meta: `${formatUsdFromUnits(ch.balanceUnits)} left`,
         badge: ch.status === "OPEN" ? "Active" : undefined,
       });
@@ -133,6 +143,7 @@ export function ChannelsPage() {
     setActionBusy(action);
     setError(null);
     setMessage(null);
+    setLastTxUrl(null);
     try {
       const res = await postChannelAction(
         status.channelId,
@@ -141,9 +152,11 @@ export function ChannelsPage() {
         session?.commitmentSecret,
       );
       const txHash = typeof res.txHash === "string" ? res.txHash : "";
+      const explorerUrl = typeof res.explorerUrl === "string" ? res.explorerUrl : null;
       setMessage(
         `${action === "settle" ? "Incremental settlement" : "Cooperative close"} confirmed${txHash ? ` · tx ${txHash.slice(0, 14)}…` : ""}.`,
       );
+      setLastTxUrl(explorerUrl);
       await inspect(status.channelId);
       if (session?.funderPublicKey) {
         const refreshed = await fetchWalletChannels(session.funderPublicKey, gatewayUrl);
@@ -156,8 +169,51 @@ export function ChannelsPage() {
     }
   }
 
+  async function handleDisputeAction(action: "close_start" | "refund") {
+    if (!status) return;
+    if (!session?.funderPublicKey) {
+      openWalletSheet();
+      return;
+    }
+    setActionBusy(action);
+    setError(null);
+    setMessage(null);
+    setLastTxUrl(null);
+    try {
+      const result = await disputeChannelInBrowser({
+        action,
+        channelId: status.channelId,
+        network: status.network ?? activeNetwork,
+        gatewayUrl,
+        funderPublicKey: session.funderPublicKey,
+        funderSecret: session.mode === "ephemeral" ? session.funderSecret : undefined,
+        signTransaction: session.mode === "ephemeral" ? undefined : signWithChainWallet,
+      });
+      setMessage(
+        action === "close_start"
+          ? `Unilateral dispute exit started on-chain (tx ${result.txHash.slice(0, 14)}…). Once the exit window elapses, click Claim Refund.`
+          : `Unilateral refund claimed on-chain (tx ${result.txHash.slice(0, 14)}…). Remaining balance returned to your wallet.`,
+      );
+      setLastTxUrl(result.explorerUrl);
+      await inspect(status.channelId);
+      if (session.funderPublicKey) {
+        const refreshed = await fetchWalletChannels(session.funderPublicKey, gatewayUrl);
+        setWalletChannels(refreshed);
+      }
+    } catch (err) {
+      if (isWalletUserCancellation(err)) return;
+      setError(extractWalletErrorMessage(err));
+    } finally {
+      setActionBusy(null);
+    }
+  }
+
   const network = status?.network ?? health?.network ?? activeNetwork;
-  const assetLabel = network === "mainnet" ? "USDC on Mainnet" : "XLM on Testnet";
+  const assetDisplay =
+    status?.assetCode === "NATIVE"
+      ? "XLM"
+      : status?.assetCode || (network === "mainnet" ? "USDC" : "XLM");
+  const assetLabel = `${assetDisplay} on ${network === "mainnet" ? "Mainnet" : "Testnet"}`;
   const explorerPrefix =
     network === "mainnet"
       ? "https://stellar.expert/explorer/public"
@@ -179,7 +235,7 @@ export function ChannelsPage() {
             <button
               type="button"
               onClick={openWalletSheet}
-              className="rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
+              className="rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
             >
               Connect Wallet
             </button>
@@ -188,7 +244,7 @@ export function ChannelsPage() {
               type="button"
               onClick={() => selectedChannelId && void inspect(selectedChannelId)}
               disabled={loading || !selectedChannelId}
-              className="rounded-full border border-line bg-surface-2 px-4 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3 disabled:opacity-50"
+              className="rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
             >
               {loading ? "Refreshing…" : "Refresh"}
             </button>
@@ -208,7 +264,7 @@ export function ChannelsPage() {
           <button
             type="button"
             onClick={() => setManualOpen((v) => !v)}
-            className="rounded-full border border-line bg-surface-2 px-3 py-1 text-[11px] font-medium text-fg-secondary transition-colors hover:text-fg"
+            className="rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
           >
             {manualOpen ? "Hide manual lookup" : "Lookup by ID"}
           </button>
@@ -223,7 +279,7 @@ export function ChannelsPage() {
             <button
               type="button"
               onClick={openWalletSheet}
-              className="mt-4 rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
+              className="mt-4 rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
             >
               Connect Wallet
             </button>
@@ -256,7 +312,7 @@ export function ChannelsPage() {
               <button
                 type="button"
                 onClick={openWalletSheet}
-                className="rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
+                className="rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
               >
                 Open Channel
               </button>
@@ -285,7 +341,7 @@ export function ChannelsPage() {
             <button
               type="submit"
               disabled={loading || !manualInput.trim()}
-              className="rounded-full border border-line bg-surface-2 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3 disabled:opacity-50"
+              className="rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {loading ? "Inspecting…" : "Inspect"}
             </button>
@@ -299,9 +355,22 @@ export function ChannelsPage() {
           </div>
         )}
         {message && (
-          <div className="mt-4 flex items-start gap-2 rounded-control border border-[var(--green-7)] bg-[var(--green-3)]/70 p-3 text-[12px] text-success">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{message}</span>
+          <div className="mt-4 flex items-start justify-between gap-3 rounded-control border border-[var(--green-7)] bg-[var(--green-3)]/70 p-3 text-[12px] text-success">
+            <div className="flex items-start gap-2">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{message}</span>
+            </div>
+            {lastTxUrl && (
+              <a
+                href={lastTxUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 underline"
+              >
+                View Tx
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
           </div>
         )}
       </SectionCard>
@@ -346,7 +415,7 @@ export function ChannelsPage() {
                 href={`${explorerPrefix}/contract/${status.channelId}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 px-3 py-1 text-[11px] font-medium text-fg-secondary transition-colors hover:text-fg"
+                className="inline-flex items-center gap-1 rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
               >
                 Stellar Expert
                 <ExternalLink className="h-3 w-3" />
@@ -372,7 +441,7 @@ export function ChannelsPage() {
                 type="button"
                 disabled={actionBusy !== null || status.status !== "OPEN"}
                 onClick={() => void handleAction("settle")}
-                className="rounded-full border border-line bg-surface-2 px-4 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3 disabled:opacity-50"
+                className="rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
               >
                 {actionBusy === "settle" ? "Settling…" : "Incremental Settle"}
               </button>
@@ -380,21 +449,48 @@ export function ChannelsPage() {
                 type="button"
                 disabled={actionBusy !== null || status.status === "CLOSED"}
                 onClick={() => void handleAction("close")}
-                className="rounded-full border border-[var(--red-7)] bg-[var(--red-3)]/70 px-4 py-1.5 text-[12px] font-medium text-danger transition-colors hover:bg-[var(--red-3)] disabled:opacity-50"
+                className="rounded-full bg-[var(--red-3)] px-4 py-2 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821] disabled:opacity-50"
               >
                 {actionBusy === "close" ? "Closing…" : "Cooperative Close"}
               </button>
             </div>
 
-            <div className="mt-5 rounded-control border border-line-subtle bg-well p-3.5 text-[12px] text-fg-secondary">
-              <p className="font-medium text-fg">Unilateral Dispute Exit (Non-Custodial)</p>
-              <p className="mt-1 text-muted">
-                If a gateway becomes unresponsive, execute unilateral exit directly against Stellar
-                using your funder key:
-              </p>
-              <code className="mt-2 block break-all text-[11px] text-fg-secondary">
-                pnpm run cli -- dispute --channel {status.channelId} --wait
-              </code>
+            {/* Browser-Native Unilateral Dispute Exit (no CLI required) */}
+            <div className="mt-5 rounded-control border border-line-subtle bg-well p-4 text-[12px] text-fg-secondary">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-fg">Unilateral Dispute Exit (Non-Custodial)</p>
+                  <p className="mt-1 text-muted">
+                    If the gateway becomes unresponsive, sign directly against the Stellar contract
+                    from your wallet: start the exit timer, then claim your remaining balance after
+                    the waiting window elapses.
+                  </p>
+                  {status.closeEffectiveAtLedger !== null && (
+                    <p className="mt-1.5 text-[11px] text-warning">
+                      Dispute active · Refund unlocks at ledger{" "}
+                      {status.closeEffectiveAtLedger.toLocaleString()}.
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={actionBusy !== null || status.status !== "OPEN"}
+                    onClick={() => void handleDisputeAction("close_start")}
+                    className="rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
+                  >
+                    {actionBusy === "close_start" ? "Starting Exit…" : "Start Dispute Exit"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionBusy !== null || status.status !== "CLOSING"}
+                    onClick={() => void handleDisputeAction("refund")}
+                    className="rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-40"
+                  >
+                    {actionBusy === "refund" ? "Claiming Refund…" : "Claim Refund"}
+                  </button>
+                </div>
+              </div>
             </div>
           </SectionCard>
         </>

@@ -1,19 +1,46 @@
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+for (const envPath of [
+  resolve(__dirname, "../.env"),
+  resolve(__dirname, "../packages/gateway/.env"),
+  resolve(__dirname, "../packages/web/.env"),
+]) {
+  if (existsSync(envPath) && typeof process.loadEnvFile === "function") {
+    try {
+      process.loadEnvFile(envPath);
+    } catch {
+      // Ignore malformed or unreadable optional env files
+    }
+  }
+}
+
 import { Keypair } from "@stellar/stellar-sdk";
 import { InferenxClient } from "../packages/sdk-client/dist/index.js";
 
 /**
  * Clean autonomous streaming agent demo.
+ * - Loads .env automatically from repo root, packages/gateway/.env, and packages/web/.env.
  * - Streams agent prose uninterrupted to stdout (zero mid-sentence checkpoint noise).
  * - Buffers mid-stream checkpoints and prints billing/receipt telemetry cleanly to stderr
  *   in a separate footer block after each completed turn.
  */
-const GATEWAY = process.env.INFERENX_GATEWAY_URL ?? "https://inferenx.incepture.dev";
+const GATEWAY =
+  process.env.INFERENX_GATEWAY_URL ||
+  process.env.VITE_GATEWAY_URL ||
+  "https://inferenx.incepture.dev";
 const NETWORK = (process.env.CHAIN_NETWORK === "mainnet" ? "mainnet" : "testnet") as
   | "testnet"
   | "mainnet";
-const RPC_URL = process.env.CHAIN_RPC_URL ?? "";
-const FAUCET_URL = process.env.FAUCET_URL ?? "";
-const MODEL = process.env.INFERENX_MODEL ?? (NETWORK === "testnet" ? "openrouter/free" : "openai/gpt-4o-mini");
+const RPC_URL = process.env.CHAIN_RPC_URL || process.env.VITE_CHAIN_RPC_URL || "";
+const FAUCET_URL = process.env.FAUCET_URL || process.env.VITE_FAUCET_URL || "";
+const FUNDER_SECRET = process.env.FUNDER_SECRET_KEY || "";
+const MODEL =
+  process.env.INFERENX_MODEL ||
+  (NETWORK === "testnet" ? "openrouter/free" : "openai/gpt-4o-mini");
 
 const DIM = "\x1b[2m";
 const CYAN = "\x1b[36m";
@@ -22,18 +49,24 @@ const RESET = "\x1b[0m";
 
 async function main() {
   if (!RPC_URL) {
-    throw new Error("Set CHAIN_RPC_URL in your environment or .env before running demo:agent.");
+    throw new Error(
+      "Set CHAIN_RPC_URL (or VITE_CHAIN_RPC_URL) in your environment or .env before running demo:agent.",
+    );
   }
 
   let funder: Keypair;
-  if (process.env.FUNDER_SECRET_KEY) {
-    funder = Keypair.fromSecret(process.env.FUNDER_SECRET_KEY);
+  if (FUNDER_SECRET) {
+    funder = Keypair.fromSecret(FUNDER_SECRET);
   } else {
     if (NETWORK !== "testnet" || !FAUCET_URL) {
-      throw new Error("Set FUNDER_SECRET_KEY (or FAUCET_URL on testnet).");
+      throw new Error(
+        "Set FUNDER_SECRET_KEY (or FAUCET_URL / VITE_FAUCET_URL on testnet) in your environment or .env.",
+      );
     }
     funder = Keypair.random();
-    process.stderr.write(`${DIM}[setup] Funding ephemeral Testnet wallet ${funder.publicKey()}...${RESET}\n`);
+    process.stderr.write(
+      `${DIM}[setup] Funding ephemeral Testnet wallet ${funder.publicKey()}...${RESET}\n`,
+    );
     const fRes = await fetch(`${FAUCET_URL}?addr=${encodeURIComponent(funder.publicKey())}`);
     if (!fRes.ok) throw new Error(`Faucet failed: HTTP ${fRes.status}`);
   }

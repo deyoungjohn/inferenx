@@ -3,6 +3,7 @@ import {
   ContractIdSchema,
   UnitsStringSchema,
   calculateTokenCostUnits,
+  parseDecimalToUnits,
   verifyChannelAuthHeaders,
 } from "@inferenx/shared";
 import {
@@ -348,11 +349,30 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               200,
             );
           }
-          const ip =
-            c.req.header("cf-connecting-ip") ??
-            c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ??
-            "local";
+          const ip = (() => {
+            if (config.trustProxy === "cloudflare") {
+              return c.req.header("cf-connecting-ip")?.trim() || c.req.header("x-real-ip")?.trim() || "local";
+            }
+            if (config.trustProxy === "caddy") {
+              const realIp = c.req.header("x-real-ip")?.trim();
+              if (realIp) return realIp;
+              const xff = c.req.header("x-forwarded-for");
+              if (xff) {
+                const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+                if (parts.length > 0) return parts[parts.length - 1]!;
+              }
+            }
+            return "local";
+          })();
           const now = Date.now();
+          if (faucetBuckets.size > 5_000) {
+            for (const [k, v] of faucetBuckets.entries()) {
+              if (now >= v.resetAt) faucetBuckets.delete(k);
+            }
+            if (faucetBuckets.size > 10_000) {
+              faucetBuckets.clear();
+            }
+          }
           const bucket = faucetBuckets.get(ip);
           if (!bucket || now >= bucket.resetAt) {
             faucetBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
@@ -373,8 +393,22 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               200,
             );
           }
-          const depositDecimal = String(args.depositDecimal ?? "1.0");
-          const depositUnits = BigInt(Math.max(1, Math.round(Number(depositDecimal) * 1e7)));
+          const depositDecimal = String(args.depositDecimal ?? "1.0").trim();
+          let depositUnits: bigint;
+          try {
+            depositUnits = parseDecimalToUnits(depositDecimal, 7);
+          } catch {
+            return c.json(
+              jsonRpcOk(id, toolErr("Invalid depositDecimal format; provide a positive decimal number.")),
+              200,
+            );
+          }
+          if (depositUnits <= 0n) {
+            return c.json(
+              jsonRpcOk(id, toolErr("Requested deposit must be greater than zero.")),
+              200,
+            );
+          }
           if (depositUnits > config.maxChannelDepositUnits) {
             return c.json(
               jsonRpcOk(id, toolErr("Requested deposit exceeds gateway deposit cap.")),
@@ -402,13 +436,13 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             .addOperation(
               factory.call(
                 "open",
-                nativeToScVal(funder.publicKey(), { type: "address" }),
-                nativeToScVal(config.gatewayRecipientPublicKey, { type: "address" }),
+                nativeToScVal(salt, { type: "bytes" }),
                 nativeToScVal(config.defaultAssetContract, { type: "address" }),
+                nativeToScVal(funder.publicKey(), { type: "address" }),
+                nativeToScVal(Buffer.from(commitKp.rawPublicKey()), { type: "bytes" }),
+                nativeToScVal(config.gatewayRecipientPublicKey, { type: "address" }),
                 nativeToScVal(depositUnits, { type: "i128" }),
                 nativeToScVal(10, { type: "u32" }),
-                nativeToScVal(Buffer.from(commitKp.rawPublicKey()), { type: "bytes" }),
-                nativeToScVal(salt, { type: "bytes" }),
               ),
             )
             .setTimeout(60)
@@ -568,6 +602,21 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               amount,
               commitmentSignatureHex,
             );
+            if (verification.closeEffectiveAtLedger !== null) {
+              await store.updateOnChainSnapshot(channelId, {
+                closeEffectiveAtLedger: verification.closeEffectiveAtLedger,
+                status: "CLOSING",
+              });
+              return c.json(
+                jsonRpcOk(
+                  id,
+                  toolErr(
+                    `Channel ${channelId} is in closing dispute window (effective ledger ${verification.closeEffectiveAtLedger}).`,
+                  ),
+                ),
+                200,
+              );
+            }
             if (!verification.valid) {
               return c.json(
                 jsonRpcOk(id, toolErr("Invalid commitment signature for channel.")),
@@ -676,6 +725,18 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (latest <= withdrawn || !stored.latestSignatureHex) {
             return c.json(
               jsonRpcOk(id, toolOk("No unsettled delta to sweep.", { settled: false, channelId })),
+              200,
+            );
+          }
+          const unsettledDelta = latest - withdrawn;
+          if (unsettledDelta < config.autoSettleThresholdUnits) {
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(
+                  `Unsettled delta (${unsettledDelta}) is below minimum settle threshold (${config.autoSettleThresholdUnits}); close the channel to settle smaller balances.`,
+                ),
+              ),
               200,
             );
           }

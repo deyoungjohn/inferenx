@@ -370,6 +370,7 @@ export class InferenxClient {
         path: "/v1/chat/completions",
         channelId: params.channelId,
         commitmentKeypair: params.commitmentKeypair,
+        body: payload,
       }),
     });
 
@@ -387,18 +388,11 @@ export class InferenxClient {
       if (!challenge.requiredCumulativeUnits) {
         throw new Error(`Received 402 without requiredCumulativeUnits: ${JSON.stringify(challenge)}`);
       }
-      const baseline =
-        challenge.currentCommittedUnits && /^\d+$/.test(challenge.currentCommittedUnits)
-          ? BigInt(challenge.currentCommittedUnits)
-          : requestBaselineUnits;
-      if (baseline > (this.lastSignedUnits.get(params.channelId) ?? 0n)) {
-        this.lastSignedUnits.set(params.channelId, baseline);
-      }
       const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
       this.assertWithinSpendCap(
         params.channelId,
         requiredUnits,
-        baseline,
+        requestBaselineUnits,
         maxCostUnitsPerRequest,
         maxDeltaUnitsPerCheckpoint,
       );
@@ -546,6 +540,7 @@ export class InferenxClient {
           path,
           channelId: params.channelId,
           commitmentKeypair: params.commitmentKeypair,
+          body: typeof init?.body === "string" ? init.body : "",
         });
         for (const [k, v] of Object.entries(auth)) {
           headers.set(k, v);
@@ -569,15 +564,12 @@ export class InferenxClient {
         });
       }
 
-      const baseline =
-        challenge.currentCommittedUnits && /^\d+$/.test(challenge.currentCommittedUnits)
-          ? BigInt(challenge.currentCommittedUnits)
-          : (this.lastSignedUnits.get(params.channelId) ?? 0n);
+      const requestBaselineUnits = this.lastSignedUnits.get(params.channelId) ?? 0n;
       const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
       this.assertWithinSpendCap(
         params.channelId,
         requiredUnits,
-        baseline,
+        requestBaselineUnits,
         maxCostUnitsPerRequest,
         maxDeltaUnitsPerCheckpoint,
       );

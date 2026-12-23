@@ -153,19 +153,20 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
     expect(reg.status).toBe(201);
 
     // First attempt without commitment returns 402 with exact requiredCumulativeUnits
+    const body1 = JSON.stringify({
+      model: "anthropic/claude-sonnet-4",
+      messages: [{ role: "user", content: "Explain L1 MPP channels" }],
+      stream: true,
+    });
     const firstAttempt = await app.request("/v1/chat/completions", {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
-        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp, body: body1 }),
         "x-mpp-mode": "stream-checkpoint",
       },
-      body: JSON.stringify({
-        model: "anthropic/claude-sonnet-4",
-        messages: [{ role: "user", content: "Explain L1 MPP channels" }],
-        stream: true,
-      }),
+      body: body1,
     });
     expect(firstAttempt.status).toBe(402);
     expect(firstAttempt.headers.get("www-authenticate")).toContain("Payment");
@@ -188,14 +189,10 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
-        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp, body: body1 }),
         "x-mpp-mode": "stream-checkpoint",
       },
-      body: JSON.stringify({
-        model: "anthropic/claude-sonnet-4",
-        messages: [{ role: "user", content: "Explain L1 MPP channels" }],
-        stream: true,
-      }),
+      body: body1,
     });
     expect(streamRes.status).toBe(200);
 
@@ -257,19 +254,20 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
     });
 
     // Authorize only the first window
+    const body2 = JSON.stringify({
+      model: "anthropic/claude-sonnet-4",
+      messages: [{ role: "user", content: "Hello" }],
+      stream: true,
+    });
     const c402 = await app.request("/v1/chat/completions", {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
-        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp, body: body2 }),
         "x-mpp-mode": "stream-checkpoint",
       },
-      body: JSON.stringify({
-        model: "anthropic/claude-sonnet-4",
-        messages: [{ role: "user", content: "Hello" }],
-        stream: true,
-      }),
+      body: body2,
     });
     const { requiredCumulativeUnits } = (await c402.json()) as {
       requiredCumulativeUnits: string;
@@ -290,14 +288,10 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
-        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp, body: body2 }),
         "x-mpp-mode": "stream-checkpoint",
       },
-      body: JSON.stringify({
-        model: "anthropic/claude-sonnet-4",
-        messages: [{ role: "user", content: "Hello" }],
-        stream: true,
-      }),
+      body: body2,
     });
 
     const parsed = await consumeSseResponse(streamRes);
@@ -351,38 +345,40 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
     });
 
     // Turn 1 (non-streaming Mode B)
+    const turn1Body = JSON.stringify({
+      model: "openai/gpt-4o-mini",
+      messages: [{ role: "user", content: "Turn 1" }],
+      stream: false,
+      max_tokens: 16,
+    });
     const turn1 = await app.request("/v1/chat/completions", {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
-        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp, body: turn1Body }),
       },
-      body: JSON.stringify({
-        model: "openai/gpt-4o-mini",
-        messages: [{ role: "user", content: "Turn 1" }],
-        stream: false,
-        max_tokens: 16,
-      }),
+      body: turn1Body,
     });
     expect(turn1.status).toBe(200);
     const t1Json = (await turn1.json()) as { inferenx_receipt: SignedMppReceipt };
     expect(verifyReceipt(t1Json.inferenx_receipt, gatewayKp.publicKey())).toBe(true);
 
     // Turn 2 succeeds immediately with zero new commitment thanks to roll-forward credit
+    const turn2Body = JSON.stringify({
+      model: "openai/gpt-4o-mini",
+      messages: [{ role: "user", content: "Turn 2" }],
+      stream: false,
+      max_tokens: 16,
+    });
     const turn2 = await app.request("/v1/chat/completions", {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
-        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp, body: turn2Body }),
       },
-      body: JSON.stringify({
-        model: "openai/gpt-4o-mini",
-        messages: [{ role: "user", content: "Turn 2" }],
-        stream: false,
-        max_tokens: 16,
-      }),
+      body: turn2Body,
     });
     expect(turn2.status).toBe(200);
     const t2Json = (await turn2.json()) as { inferenx_receipt: SignedMppReceipt };

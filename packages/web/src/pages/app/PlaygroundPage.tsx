@@ -8,7 +8,7 @@ import {
   Sparkles,
   Wallet,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
@@ -86,6 +86,7 @@ export function PlaygroundPage() {
   const [receipt, setReceipt] = useState<ReceiptSummary | null>(null);
   const [paymentRequired, setPaymentRequired] = useState<PaymentRequiredState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const lastSignedUnitsRef = useRef<Map<string, bigint>>(new Map());
 
   useEffect(() => {
     let cancelled = false;
@@ -156,6 +157,16 @@ export function PlaygroundPage() {
     setError(null);
     setWireLog([]);
 
+    const requestBody = JSON.stringify({
+      model,
+      stream: true,
+      messages: [{ role: "user", content: prompt }],
+    });
+    const requestBaselineUnits = session?.channelId
+      ? (lastSignedUnitsRef.current.get(session.channelId) ?? 0n)
+      : 0n;
+    let lastSignedUnits = requestBaselineUnits;
+
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "X-MPP-Mode": "stream-checkpoint",
@@ -166,11 +177,12 @@ export function PlaygroundPage() {
       if (session.commitmentSecret) {
         Object.assign(
           headers,
-          buildBrowserAuthHeaders({
+          await buildBrowserAuthHeaders({
             method: "POST",
             path: "/v1/chat/completions",
             channelId: session.channelId,
             commitmentSecret: session.commitmentSecret,
+            body: requestBody,
           }),
         );
       }
@@ -182,11 +194,6 @@ export function PlaygroundPage() {
     );
 
     try {
-      const requestBody = JSON.stringify({
-        model,
-        stream: true,
-        messages: [{ role: "user", content: prompt }],
-      });
 
       let res = await fetch(`${gatewayUrl}/v1/chat/completions`, {
         method: "POST",
@@ -230,7 +237,6 @@ export function PlaygroundPage() {
         const rawBody = await res.text();
         let estimatedUsd = "$0.0002";
         let requiredCumulativeUnits: string | undefined;
-        let currentCommittedUnits: string | undefined;
         let depositedUnits: string | undefined;
         try {
           const parsed = JSON.parse(rawBody) as {
@@ -243,7 +249,6 @@ export function PlaygroundPage() {
             estimatedUsd = formatUsdFromUnits(parsed.requiredDeltaUnits);
           }
           requiredCumulativeUnits = parsed.requiredCumulativeUnits;
-          currentCommittedUnits = parsed.currentCommittedUnits;
           depositedUnits = parsed.depositedUnits;
         } catch {
           // keep default estimate
@@ -263,9 +268,13 @@ export function PlaygroundPage() {
         ) {
           try {
             const reqUnits = BigInt(requiredCumulativeUnits);
-            const curUnits = BigInt(currentCommittedUnits ?? "0");
-            const stepDelta = reqUnits > curUnits ? reqUnits - curUnits : 0n;
-            if (stepDelta > MAX_AUTO_SIGN_DELTA_UNITS || stepDelta > MAX_AUTO_SIGN_REQUEST_UNITS) {
+            const stepDelta = reqUnits > lastSignedUnits ? reqUnits - lastSignedUnits : 0n;
+            const requestDelta = reqUnits > requestBaselineUnits ? reqUnits - requestBaselineUnits : 0n;
+            if (
+              reqUnits <= 0n ||
+              stepDelta > MAX_AUTO_SIGN_DELTA_UNITS ||
+              requestDelta > MAX_AUTO_SIGN_REQUEST_UNITS
+            ) {
               throw new Error(
                 `Requested commitment delta (${formatUsdFromUnits(stepDelta.toString())}) exceeds browser auto-sign cap.`,
               );
@@ -294,10 +303,24 @@ export function PlaygroundPage() {
               setError(`Channel commitment rejected (${commitRes.status}): ${commitErr}`);
               return;
             }
+            lastSignedUnits = reqUnits;
+            lastSignedUnitsRef.current.set(session.channelId, reqUnits);
             pushLog(
               "COMMIT",
               `Auto-signed & accepted ${requiredCumulativeUnits} units · retrying stream`,
             );
+            if (session.commitmentSecret) {
+              Object.assign(
+                headers,
+                await buildBrowserAuthHeaders({
+                  method: "POST",
+                  path: "/v1/chat/completions",
+                  channelId: session.channelId,
+                  commitmentSecret: session.commitmentSecret,
+                  body: requestBody,
+                }),
+              );
+            }
             res = await fetch(`${gatewayUrl}/v1/chat/completions`, {
               method: "POST",
               headers,
@@ -379,11 +402,17 @@ export function PlaygroundPage() {
             );
             if (session?.channelId && session.commitmentSecret && cp.requiredCumulativeUnits) {
               try {
-                if (cp.channelId && cp.channelId !== session.channelId) {
-                  throw new Error("Checkpoint channelId does not match active session channel.");
+                if (!cp.channelId || cp.channelId !== session.channelId) {
+                  throw new Error("Checkpoint channelId missing or does not match active session channel.");
                 }
                 const reqUnits = BigInt(cp.requiredCumulativeUnits);
-                if (reqUnits <= 0n || reqUnits > MAX_AUTO_SIGN_REQUEST_UNITS * 10n) {
+                const stepDelta = reqUnits > lastSignedUnits ? reqUnits - lastSignedUnits : 0n;
+                const requestDelta = reqUnits > requestBaselineUnits ? reqUnits - requestBaselineUnits : 0n;
+                if (
+                  reqUnits <= 0n ||
+                  stepDelta > MAX_AUTO_SIGN_DELTA_UNITS ||
+                  requestDelta > MAX_AUTO_SIGN_REQUEST_UNITS
+                ) {
                   throw new Error("Checkpoint commitment exceeds browser auto-sign safety limit.");
                 }
                 const kp = Keypair.fromSecret(session.commitmentSecret);
@@ -405,6 +434,8 @@ export function PlaygroundPage() {
                   },
                 );
                 if (commitRes.ok) {
+                  lastSignedUnits = reqUnits;
+                  lastSignedUnitsRef.current.set(session.channelId, reqUnits);
                   pushLog(
                     "COMMIT",
                     `Signed & accepted ${cp.requiredCumulativeUnits} units`,

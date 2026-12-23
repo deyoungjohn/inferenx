@@ -1,26 +1,34 @@
+import { createHash } from "node:crypto";
 import { Keypair } from "@stellar/stellar-sdk";
 
 export const CHANNEL_AUTH_TIMESTAMP_HEADER = "x-inferenx-auth-ts";
 export const CHANNEL_AUTH_SIGNATURE_HEADER = "x-inferenx-auth-sig";
-export const DEFAULT_AUTH_MAX_SKEW_MS = 5 * 60 * 1000;
+export const DEFAULT_AUTH_MAX_SKEW_MS = 60 * 1000;
 
 export interface ChannelAuthPayload {
   method: string;
   path: string;
   channelId: string;
   timestamp: string;
+  body?: string;
+}
+
+export function sha256Hex(input: string | Buffer): string {
+  return createHash("sha256").update(input).digest("hex");
 }
 
 /**
- * Produces canonical domain-separated bytes for channel proof-of-possession auth.
+ * Produces canonical domain-separated bytes for channel proof-of-possession auth,
+ * binding HTTP method, path, channelId, timestamp, and SHA-256 hash of the raw request body.
  */
 export function buildChannelAuthMessage(payload: ChannelAuthPayload): Buffer {
   const canonical = [
-    "inferenx:auth:v1",
+    "inferenx:auth:v2",
     payload.method.toUpperCase(),
     payload.path,
     payload.channelId,
     payload.timestamp,
+    sha256Hex(payload.body ?? ""),
   ].join(":");
   return Buffer.from(canonical, "utf8");
 }
@@ -33,6 +41,7 @@ export function signChannelAuthHeaders(params: {
   path: string;
   channelId: string;
   commitmentKeypair: Keypair | string;
+  body?: string;
   timestamp?: string;
 }): Record<string, string> {
   const keypair =
@@ -45,6 +54,7 @@ export function signChannelAuthHeaders(params: {
     path: params.path,
     channelId: params.channelId,
     timestamp,
+    body: params.body,
   });
   const signatureHex = Buffer.from(keypair.sign(msg)).toString("hex");
   return {
@@ -61,6 +71,7 @@ export function verifyChannelAuthHeaders(params: {
   path: string;
   channelId: string;
   commitmentPublicKey: string;
+  body?: string;
   timestamp?: string | null;
   signatureHex?: string | null;
   maxSkewMs?: number;
@@ -91,6 +102,7 @@ export function verifyChannelAuthHeaders(params: {
       path: params.path,
       channelId: params.channelId,
       timestamp: tsRaw,
+      body: params.body,
     });
     const ok = kp.verify(msg, Buffer.from(sigHex, "hex"));
     return ok ? { valid: true } : { valid: false, reason: "Invalid channel auth signature" };

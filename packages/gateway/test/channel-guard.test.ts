@@ -77,6 +77,7 @@ describe("Gateway HTTP lifecycle & security guards", () => {
       DEFAULT_ASSET_CONTRACT: TOKEN_ID,
       GATEWAY_RECIPIENT_PUBLIC_KEY: recipient,
       MAX_CHANNEL_DEPOSIT_UNITS: "50000000",
+      AUTO_SETTLE_THRESHOLD_UNITS: "100000",
     });
 
     const chain = new MockChainChannelService({

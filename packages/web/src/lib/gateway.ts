@@ -202,6 +202,7 @@ export function getChainRpcUrl(network: "testnet" | "mainnet"): string {
 }
 
 let inMemoryFunderSecret: string | undefined;
+let inMemoryCommitmentSecret: string | undefined;
 
 export function loadBrowserSession(): BrowserSession | null {
   try {
@@ -215,6 +216,9 @@ export function loadBrowserSession(): BrowserSession | null {
     if (!parsed.funderSecret && inMemoryFunderSecret) {
       parsed.funderSecret = inMemoryFunderSecret;
     }
+    if (!parsed.commitmentSecret && inMemoryCommitmentSecret) {
+      parsed.commitmentSecret = inMemoryCommitmentSecret;
+    }
     return parsed;
   } catch {
     return null;
@@ -227,14 +231,16 @@ export function saveBrowserSession(session: BrowserSession | null): void {
   }
   if (!session) {
     inMemoryFunderSecret = undefined;
+    inMemoryCommitmentSecret = undefined;
     if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(SESSION_KEY);
     return;
   }
   inMemoryFunderSecret = session.funderSecret;
-  // Never persist funderSecret to Web Storage on Mainnet
+  inMemoryCommitmentSecret = session.commitmentSecret;
+  // Never persist private secrets to Web Storage on Mainnet
   const toPersist: BrowserSession =
     session.network === "mainnet"
-      ? { ...session, funderSecret: undefined }
+      ? { ...session, funderSecret: undefined, commitmentSecret: undefined }
       : { ...session };
   if (typeof sessionStorage !== "undefined") {
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(toPersist));
@@ -254,19 +260,24 @@ function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function buildBrowserAuthHeaders(params: {
+export async function buildBrowserAuthHeaders(params: {
   method: string;
   path: string;
   channelId: string;
   commitmentSecret: string;
-}): Record<string, string> {
+  body?: string;
+}): Promise<Record<string, string>> {
   const timestamp = String(Date.now());
+  const bodyBytes = new TextEncoder().encode(params.body ?? "");
+  const digest = await crypto.subtle.digest("SHA-256", bodyBytes);
+  const bodyHash = bytesToHex(new Uint8Array(digest));
   const canonical = [
-    "inferenx:auth:v1",
+    "inferenx:auth:v2",
     params.method.toUpperCase(),
     params.path,
     params.channelId,
     timestamp,
+    bodyHash,
   ].join(":");
   const kp = Keypair.fromSecret(params.commitmentSecret);
   const msg = new TextEncoder().encode(canonical);
@@ -307,7 +318,7 @@ export function verifyReceiptBrowser(
     ) {
       return false;
     }
-    if (expectedGatewayPublicKey && receipt.gatewayPublicKey !== expectedGatewayPublicKey) {
+    if (!expectedGatewayPublicKey || receipt.gatewayPublicKey !== expectedGatewayPublicKey) {
       return false;
     }
     const canonical = JSON.stringify({
@@ -376,7 +387,7 @@ export async function postChannelAction(
   commitmentSecret?: string,
 ): Promise<Record<string, unknown>> {
   const headers: Record<string, string> = commitmentSecret
-    ? buildBrowserAuthHeaders({
+    ? await buildBrowserAuthHeaders({
         method: "POST",
         path: `/v1/channels/${channelId}/${action}`,
         channelId,

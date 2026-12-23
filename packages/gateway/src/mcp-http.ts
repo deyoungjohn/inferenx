@@ -158,7 +158,7 @@ function buildToolList(isTestnet: boolean) {
           authSignatureHex: {
             type: "string",
             description:
-              "64-byte hex ed25519 signature over inferenx:auth:v1:POST:/mcp/inferenx_chat:<channelId>:<authTimestamp>.",
+              "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_chat:<channelId>:<authTimestamp>:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.",
           },
           commitmentCumulativeUnits: {
             type: "string",
@@ -190,7 +190,7 @@ function buildToolList(isTestnet: boolean) {
           authSignatureHex: {
             type: "string",
             description:
-              "64-byte hex ed25519 signature over inferenx:auth:v1:POST:/mcp/inferenx_settle_channel:<channelId>:<authTimestamp>.",
+              "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_settle_channel:<channelId>:<authTimestamp>:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.",
           },
         },
         required: ["channelId", "authTimestamp", "authSignatureHex"],
@@ -214,7 +214,7 @@ function buildToolList(isTestnet: boolean) {
           authSignatureHex: {
             type: "string",
             description:
-              "64-byte hex ed25519 signature over inferenx:auth:v1:POST:/mcp/inferenx_close_channel:<channelId>:<authTimestamp>.",
+              "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_close_channel:<channelId>:<authTimestamp>:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.",
           },
         },
         required: ["channelId", "authTimestamp", "authSignatureHex"],
@@ -354,8 +354,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               return c.req.header("cf-connecting-ip")?.trim() || c.req.header("x-real-ip")?.trim() || "local";
             }
             if (config.trustProxy === "caddy") {
-              const realIp = c.req.header("x-real-ip")?.trim();
-              if (realIp) return realIp;
+              // Always use the rightmost X-Forwarded-For entry appended by Caddy (client-unspoofable)
               const xff = c.req.header("x-forwarded-for");
               if (xff) {
                 const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);

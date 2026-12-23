@@ -712,14 +712,32 @@ return {"OK", tostring(nextSends)}
 
 export class RedisChannelStore implements ChannelStore {
   private readonly redis: Redis;
+  private readonly keyPrefix: string;
 
-  constructor(redisUrlOrClient: string | Redis) {
+  constructor(redisUrlOrClient: string | Redis, network: L1Network = "testnet") {
     this.redis =
       typeof redisUrlOrClient === "string" ? new Redis(redisUrlOrClient) : redisUrlOrClient;
+    this.keyPrefix = `inferenx:${network}`;
   }
 
   private channelKey(channelId: string): string {
-    return `inferenx:channel:${channelId}`;
+    return `${this.keyPrefix}:channel:${channelId}`;
+  }
+
+  private get channelsIndexKey(): string {
+    return `${this.keyPrefix}:channels:index`;
+  }
+
+  private get globalStatsKey(): string {
+    return `${this.keyPrefix}:stats:global`;
+  }
+
+  private get settledByAssetKey(): string {
+    return `${this.keyPrefix}:stats:settledByAsset`;
+  }
+
+  private get recentTxsKey(): string {
+    return `${this.keyPrefix}:txs:recent`;
   }
 
   async registerChannel(record: StoredChannelRecord): Promise<StoredChannelRecord> {
@@ -745,7 +763,7 @@ export class RedisChannelStore implements ChannelStore {
       LUA_REGISTER_IF_ABSENT,
       2,
       key,
-      "inferenx:channels:index",
+      this.channelsIndexKey,
       ...flatArgs,
     )) as [string];
     if (res[0] === "EXISTS") {
@@ -771,7 +789,7 @@ export class RedisChannelStore implements ChannelStore {
   }
 
   async listChannels(): Promise<StoredChannelRecord[]> {
-    const ids = await this.redis.smembers("inferenx:channels:index");
+    const ids = await this.redis.smembers(this.channelsIndexKey);
     const records = await Promise.all(ids.map((id) => this.getChannel(id)));
     return records.filter((r): r is StoredChannelRecord => r !== null);
   }
@@ -985,18 +1003,18 @@ export class RedisChannelStore implements ChannelStore {
   async recordRequestMetrics(promptTokens: number, completionTokens: number): Promise<void> {
     await this.redis
       .multi()
-      .hincrby("inferenx:stats:global", "totalRequests", 1)
-      .hincrby("inferenx:stats:global", "totalPromptTokens", promptTokens)
-      .hincrby("inferenx:stats:global", "totalCompletionTokens", completionTokens)
+      .hincrby(this.globalStatsKey, "totalRequests", 1)
+      .hincrby(this.globalStatsKey, "totalPromptTokens", promptTokens)
+      .hincrby(this.globalStatsKey, "totalCompletionTokens", completionTokens)
       .exec();
   }
 
   async getStats(network: L1Network): Promise<GatewayStats> {
     const [channels, rawStats] = await Promise.all([
       this.listChannels(),
-      this.redis.hgetall("inferenx:stats:global"),
+      this.redis.hgetall(this.globalStatsKey),
     ]);
-    const settledRaw = await this.redis.hgetall("inferenx:stats:settledByAsset");
+    const settledRaw = await this.redis.hgetall(this.settledByAssetKey);
     return {
       network,
       totalChannels: channels.length,
@@ -1009,7 +1027,7 @@ export class RedisChannelStore implements ChannelStore {
   }
 
   async getRecentTxs(limit: number = 25): Promise<RecentTxRecord[]> {
-    const items = await this.redis.lrange("inferenx:txs:recent", 0, limit - 1);
+    const items = await this.redis.lrange(this.recentTxsKey, 0, limit - 1);
     return items.map((s) => JSON.parse(s) as RecentTxRecord);
   }
 
@@ -1019,15 +1037,15 @@ export class RedisChannelStore implements ChannelStore {
 
   private async incrementSettledAsset(assetCode: string, delta: bigint): Promise<void> {
     if (delta <= 0n) return;
-    const current = BigInt((await this.redis.hget("inferenx:stats:settledByAsset", assetCode)) ?? "0");
-    await this.redis.hset("inferenx:stats:settledByAsset", assetCode, (current + delta).toString());
+    const current = BigInt((await this.redis.hget(this.settledByAssetKey, assetCode)) ?? "0");
+    await this.redis.hset(this.settledByAssetKey, assetCode, (current + delta).toString());
   }
 
   private async pushTx(tx: RecentTxRecord): Promise<void> {
     await this.redis
       .multi()
-      .lpush("inferenx:txs:recent", JSON.stringify(tx))
-      .ltrim("inferenx:txs:recent", 0, 199)
+      .lpush(this.recentTxsKey, JSON.stringify(tx))
+      .ltrim(this.recentTxsKey, 0, 199)
       .exec();
   }
 

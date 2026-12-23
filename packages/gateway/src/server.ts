@@ -30,14 +30,16 @@ const localDbPath =
     config.network === "testnet" ? "../.data/channels-testnet.json" : "../.data/channels.json",
   );
 const store = config.redisUrl
-  ? new RedisChannelStore(config.redisUrl)
+  ? new RedisChannelStore(config.redisUrl, config.network)
   : new FileBackedChannelStore(localDbPath);
 const chain = new RpcChainChannelService(config);
 
 const app = createGatewayApp({ config, store, chain });
+// R4-6: Bind exclusively to loopback by default so external traffic must pass through Caddy TLS
+const hostname = process.env.HOST?.trim() || "127.0.0.1";
 
-serve({ fetch: app.fetch, port: config.port }, (info) => {
+serve({ fetch: app.fetch, hostname, port: config.port }, (info) => {
   console.log(
-    `[inferenx-gateway] Listening on http://localhost:${info.port} (network=${config.network}, factory=${config.channelFactoryContract || "unset"}, recipient=${config.gatewayRecipientPublicKey || "UNSET"})`,
+    `[inferenx-gateway] Listening on http://${hostname}:${info.port} (network=${config.network}, factory=${config.channelFactoryContract || "unset"}, recipient=${config.gatewayRecipientPublicKey || "UNSET"})`,
   );
 });

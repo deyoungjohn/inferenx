@@ -513,7 +513,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             return c.json(jsonRpcOk(id, toolErr("Invalid channelId format.")), 200);
           }
           const stored = await store.getChannel(channelId);
-          if (!stored) {
+          if (!stored || stored.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
           }
           const payload = {
@@ -572,7 +572,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           }
 
           const stored = await store.getChannel(channelId);
-          if (!stored) {
+          if (!stored || stored.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} is not registered.`)), 200);
           }
           const auth = verifyChannelAuthHeaders({
@@ -699,7 +699,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           }
           const { channelId, authTimestamp, authSignatureHex } = parsed.data;
           const stored = await store.getChannel(channelId);
-          if (!stored) {
+          if (!stored || stored.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
           }
           const auth = verifyChannelAuthHeaders({
@@ -768,7 +768,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           }
           const { channelId, authTimestamp, authSignatureHex } = parsed.data;
           const existing = await store.getChannel(channelId);
-          if (!existing) {
+          if (!existing || existing.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
           }
           const auth = verifyChannelAuthHeaders({

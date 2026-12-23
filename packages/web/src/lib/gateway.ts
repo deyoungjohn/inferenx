@@ -21,6 +21,7 @@ export interface GatewayHealth {
   gatewayRecipientPublicKey?: string;
   experimentalUnauditedContract: boolean;
   maxChannelDepositUnits: string;
+  minRefundWaitingPeriodLedgers?: number;
   uptimeSeconds: number;
 }
 
@@ -517,7 +518,10 @@ export async function openChannelInBrowser(
   crypto.getRandomValues(salt);
 
   const initialDepositUnits = params.initialDepositUnits ?? 10_000_000n;
-  const refundWaitingPeriodLedgers = params.refundWaitingPeriodLedgers ?? 10;
+  const refundWaitingPeriodLedgers =
+    params.refundWaitingPeriodLedgers ??
+    health.minRefundWaitingPeriodLedgers ??
+    (health.network === "mainnet" ? 17_280 : 10);
 
   const server = new rpc.Server(rpcUrl);
   const account = await server.getAccount(params.funderPublicKey);

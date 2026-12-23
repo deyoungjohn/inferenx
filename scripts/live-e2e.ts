@@ -6,6 +6,73 @@ import {
   type L1Network,
 } from "../packages/shared/src/index.js";
 
+const useColor =
+  process.env.FORCE_COLOR === "1" ||
+  (Boolean(process.stdout.isTTY) && !process.env.NO_COLOR);
+
+const wrap = (code: string, text: string) =>
+  useColor ? `\x1b[${code}m${text}\x1b[0m` : text;
+
+const c = {
+  banner: (s: string) => wrap("1;36", s),      // bold cyan
+  step: (s: string) => wrap("1;34", s),        // bold blue
+  label: (s: string) => wrap("90", s),         // muted gray
+  value: (s: string) => wrap("1;97", s),       // bright white bold
+  id: (s: string) => wrap("37", s),            // white
+  url: (s: string) => wrap("4;36", s),         // underlined cyan
+  responseHdr: (s: string) => wrap("1;32", s), // bold green
+  responseBody: (s: string) => wrap("97", s),  // bright white
+  ok: (s: string) => wrap("32", s),            // green
+  okBold: (s: string) => wrap("1;32", s),      // bold green
+  warn: (s: string) => wrap("33", s),          // yellow
+  err: (s: string) => wrap("1;31", s),         // bold red
+  magenta: (s: string) => wrap("35", s),       // magenta (checkpoints / protocol)
+};
+
+function isTransientRpcError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+  return (
+    msg.includes("RPC_UNAVAILABLE") ||
+    msg.includes("TRY_AGAIN_LATER") ||
+    msg.includes("(502)") ||
+    msg.includes("(503)") ||
+    msg.includes("(504)") ||
+    msg.includes("(429)") ||
+    lower.includes("fetch failed") ||
+    lower.includes("timeout") ||
+    lower.includes("timed out") ||
+    lower.includes("econnreset") ||
+    lower.includes("socket hang up")
+  );
+}
+
+async function withRetry<T>(
+  label: string,
+  fn: () => Promise<T>,
+  attempts = 5,
+): Promise<T> {
+  const delays = [2_000, 3_500, 5_000, 8_000];
+  let lastErr: unknown;
+  for (let i = 1; i <= attempts; i += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientRpcError(err) || i === attempts) {
+        throw err;
+      }
+      const delayMs = delays[Math.min(i - 1, delays.length - 1)]!;
+      const shortMsg = (err instanceof Error ? err.message : String(err)).slice(0, 120);
+      console.log(
+        `   ${c.warn(`[retry ${i}/${attempts - 1}]`)} ${c.label(`${label} hit transient RPC error (${shortMsg}); retrying in ${Math.round(delayMs / 1000)}s…`)}`,
+      );
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  throw lastErr;
+}
+
 interface NetworkPreset {
   network: L1Network;
   gatewayUrl: string;
@@ -91,15 +158,15 @@ function parseArgs(argv: string[]) {
 function printUsage(): void {
   console.log(
     [
-      "Inferenx Live End-to-End Verification Script",
+      c.banner("Inferenx Live End-to-End Verification Script"),
       "",
-      "Usage:",
+      c.step("Usage:"),
       "  pnpm run e2e:live -- --mainnet [--deposit 0.50] [--model openai/gpt-4o-mini] [--keep-open]",
       "  pnpm run e2e:live -- --testnet [--deposit 1.00] [--model nvidia/nemotron-3.5-super-vl:free]",
       "",
-      "Environment:",
+      c.step("Environment:"),
       "  INFERENX_FUNDER_SECRET   Funded Stellar secret key (S...). Required on --mainnet.",
-      "                           Optional on --testnet (auto-funds fresh keypair via Friendbot if omitted).",
+      "                           Optional on --testnet (auto-funds via Friendbot).",
     ].join("\n"),
   );
 }
@@ -133,13 +200,17 @@ async function main(): Promise<void> {
   if (secretFromEnv) {
     funder = Keypair.fromSecret(secretFromEnv);
     if (preset.network === "testnet" && preset.faucetUrl) {
-      console.log(`Ensuring Testnet wallet ${funder.publicKey()} is funded via Friendbot...`);
-      await fundViaFriendbot(preset.faucetUrl, funder.publicKey());
+      console.log(
+        c.label(`Ensuring Testnet wallet ${funder.publicKey()} is funded via Friendbot...`),
+      );
+      await withRetry("Friendbot", () => fundViaFriendbot(preset.faucetUrl!, funder.publicKey()), 3);
     }
   } else if (preset.network === "testnet" && preset.faucetUrl) {
     funder = Keypair.random();
-    console.log(`No INFERENX_FUNDER_SECRET set — funding fresh Testnet wallet ${funder.publicKey()} via Friendbot...`);
-    await fundViaFriendbot(preset.faucetUrl, funder.publicKey());
+    console.log(
+      c.label(`No INFERENX_FUNDER_SECRET set — funding fresh Testnet wallet ${funder.publicKey()} via Friendbot...`),
+    );
+    await withRetry("Friendbot", () => fundViaFriendbot(preset.faucetUrl!, funder.publicKey()), 3);
   } else {
     throw new Error(
       [
@@ -156,15 +227,15 @@ async function main(): Promise<void> {
     networkPassphrase: preset.networkPassphrase,
   });
 
-  console.log(`=== Inferenx Live E2E (${preset.network.toUpperCase()}) ===`);
-  console.log("Gateway: ", preset.gatewayUrl);
-  console.log("RPC:     ", preset.rpcUrl);
-  console.log("Funder:  ", funder.publicKey());
-  console.log("Deposit: ", `${depositStr} ${preset.assetCode} (${depositUnits.toString()} units)`);
-  console.log("Model:   ", model);
+  console.log(c.banner(`=== Inferenx Live E2E (${preset.network.toUpperCase()}) ===`));
+  console.log(`${c.label("Gateway:  ")} ${c.url(preset.gatewayUrl)}`);
+  console.log(`${c.label("RPC:      ")} ${c.url(preset.rpcUrl)}`);
+  console.log(`${c.label("Funder:   ")} ${c.id(funder.publicKey())}`);
+  console.log(`${c.label("Deposit:  ")} ${c.value(`${depositStr} ${preset.assetCode}`)} ${c.label(`(${depositUnits.toString()} units)`)}`);
+  console.log(`${c.label("Model:    ")} ${c.value(model)}`);
 
   // 1. Probe live /health
-  const health = (await client.getHealth()) as {
+  const health = (await withRetry("/health", () => client.getHealth())) as {
     status?: string;
     network?: string;
     channelFactoryContract?: string;
@@ -187,27 +258,29 @@ async function main(): Promise<void> {
     );
   }
 
-  console.log("Factory: ", health.channelFactoryContract);
-  console.log("Asset:   ", health.defaultAssetContract);
-  console.log("Recipient:", health.gatewayRecipientPublicKey);
+  console.log(`${c.label("Factory:  ")} ${c.id(health.channelFactoryContract)}`);
+  console.log(`${c.label("Asset:    ")} ${c.id(health.defaultAssetContract)}`);
+  console.log(`${c.label("Recipient:")} ${c.id(health.gatewayRecipientPublicKey)}`);
 
-  // 2. Open & register on-chain payment channel
-  console.log("\n1. Opening payment channel on-chain & registering with gateway...");
-  const opened = await client.openChannel({
-    factoryContractId: health.channelFactoryContract,
-    assetContractId: health.defaultAssetContract,
-    assetCode: preset.assetCode,
-    funderKeypair: funder,
-    recipientPublicKey: health.gatewayRecipientPublicKey,
-    initialDepositUnits: depositUnits,
-    refundWaitingPeriodLedgers: health.minRefundWaitingPeriodLedgers,
-  });
-  console.log("   Channel ID: ", opened.channelId);
-  console.log("   Contract:   ", opened.contractUrl);
-  console.log("   Open Tx:    ", opened.explorerUrl);
+  // 2. Open & register on-chain payment channel (with RPC retry)
+  console.log(`\n${c.step("1. Opening payment channel on-chain & registering with gateway...")}`);
+  const opened = await withRetry("openChannel", () =>
+    client.openChannel({
+      factoryContractId: health.channelFactoryContract!,
+      assetContractId: health.defaultAssetContract!,
+      assetCode: preset.assetCode,
+      funderKeypair: funder,
+      recipientPublicKey: health.gatewayRecipientPublicKey!,
+      initialDepositUnits: depositUnits,
+      refundWaitingPeriodLedgers: health.minRefundWaitingPeriodLedgers,
+    }),
+  );
+  console.log(`   ${c.label("Channel ID:")} ${c.ok(opened.channelId)}`);
+  console.log(`   ${c.label("Contract:  ")} ${c.url(opened.contractUrl)}`);
+  console.log(`   ${c.label("Open Tx:   ")} ${c.url(opened.explorerUrl)}`);
 
   // 3. Stream metered Mode A completion
-  console.log("\n2. Streaming Mode A metered completion...");
+  console.log(`\n${c.step("2. Streaming Mode A metered completion...")}`);
   const checkpoints: Array<{ tokensEmitted: number; requiredCumulativeUnits: string }> = [];
   const streamRes = await client.chatCompletionsStream({
     channelId: opened.channelId,
@@ -230,65 +303,76 @@ async function main(): Promise<void> {
     );
   }
 
-  console.log("\n--- Model Response ---");
-  console.log(streamRes.content.trim() || "(empty visible content)");
-  console.log("----------------------");
+  console.log(`\n${c.responseHdr("--- Model Response ---")}`);
+  console.log(c.responseBody(streamRes.content.trim() || "(empty visible content)"));
+  console.log(c.responseHdr("----------------------"));
   console.log(
-    "   Checkpoints:",
-    checkpoints.length === 0
-      ? "0 (covered by initial commitment)"
-      : checkpoints
-          .map((c) => `emitted=${c.tokensEmitted} -> cumulative=${c.requiredCumulativeUnits} units`)
-          .join(" | "),
+    `   ${c.label("Checkpoints:")} ${
+      checkpoints.length === 0
+        ? c.magenta("0 (covered by initial commitment)")
+        : c.magenta(
+            checkpoints
+              .map((cp) => `emitted=${cp.tokensEmitted} -> cumulative=${cp.requiredCumulativeUnits} units`)
+              .join(" | "),
+          )
+    }`,
   );
   console.log(
-    "   Receipt:    ",
-    `cost=${streamRes.receipt.costUnits} units (${formatBaseUnitsToDecimal(BigInt(streamRes.receipt.costUnits))} ${preset.assetCode}), tokens=${streamRes.receipt.promptTokens}+${streamRes.receipt.completionTokens}, verified=${streamRes.receiptVerified}`,
+    `   ${c.label("Receipt:    ")} ${c.ok(
+      `cost=${streamRes.receipt.costUnits} units (${formatBaseUnitsToDecimal(BigInt(streamRes.receipt.costUnits))} ${preset.assetCode}), tokens=${streamRes.receipt.promptTokens}+${streamRes.receipt.completionTokens}, verified=${streamRes.receiptVerified}`,
+    )}`,
   );
 
   // 4. Inspect channel status
-  console.log("\n3. Checking channel status...");
-  const status = (await client.getChannelStatus(opened.channelId)) as Record<string, unknown>;
+  console.log(`\n${c.step("3. Checking channel status...")}`);
+  const status = (await withRetry("getChannelStatus", () =>
+    client.getChannelStatus(opened.channelId),
+  )) as Record<string, unknown>;
   console.log(
-    "   Status:     ",
-    JSON.stringify({
-      status: status.status,
-      depositedUnits: status.depositedUnits,
-      latestCommittedUnits: status.latestCommittedUnits,
-      balanceUnits: status.balanceUnits,
-      tokensMetered: status.tokensMetered,
-    }),
+    `   ${c.label("Status:     ")} ${c.id(
+      JSON.stringify({
+        status: status.status,
+        depositedUnits: status.depositedUnits,
+        latestCommittedUnits: status.latestCommittedUnits,
+        balanceUnits: status.balanceUnits,
+        tokensMetered: status.tokensMetered,
+      }),
+    )}`,
   );
 
   // 5. Try incremental settle (non-fatal if micro-turn is below min settle threshold)
-  console.log("\n4. Testing incremental on-chain settle()...");
+  console.log(`\n${c.step("4. Testing incremental on-chain settle()...")}`);
   try {
     const settleRes = (await client.settleChannel(
       opened.channelId,
       opened.commitmentKeypair,
     )) as Record<string, unknown>;
-    console.log("   Settle Tx:  ", String(settleRes.explorerUrl ?? settleRes.txHash ?? "ok"));
+    console.log(
+      `   ${c.label("Settle Tx:  ")} ${c.url(String(settleRes.explorerUrl ?? settleRes.txHash ?? "ok"))}`,
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.log(`   Settle note: skipped (${msg})`);
+    console.log(`   ${c.warn(`Settle note: skipped (${msg})`)}`);
   }
 
   // 6. Cooperative close to settle final balance & refund remaining deposit
   if (args.keepOpen) {
-    console.log("\n5. Skipping close() because --keep-open was set.");
+    console.log(`\n${c.step("5. Cooperative close()")}`);
+    console.log(`   ${c.warn("Skipped because --keep-open was set.")}`);
   } else {
-    console.log("\n5. Executing cooperative close() to settle & refund unspent balance...");
-    const closeRes = (await client.closeChannel(
-      opened.channelId,
-      opened.commitmentKeypair,
+    console.log(`\n${c.step("5. Executing cooperative close() to settle & refund unspent balance...")}`);
+    const closeRes = (await withRetry("closeChannel", () =>
+      client.closeChannel(opened.channelId, opened.commitmentKeypair),
     )) as Record<string, unknown>;
-    console.log("   Close Tx:   ", String(closeRes.explorerUrl ?? closeRes.txHash ?? "ok"));
+    console.log(
+      `   ${c.label("Close Tx:   ")} ${c.url(String(closeRes.explorerUrl ?? closeRes.txHash ?? "ok"))}`,
+    );
   }
 
-  console.log(`\n=== Live ${preset.network.toUpperCase()} E2E Complete ===`);
+  console.log(`\n${c.okBold(`=== Live ${preset.network.toUpperCase()} E2E Complete ===`)}`);
 }
 
 main().catch((err) => {
-  console.error("\nLive E2E failed:", err instanceof Error ? err.message : err);
+  console.error(`\n${c.err("Live E2E failed:")} ${c.err(err instanceof Error ? err.message : String(err))}`);
   process.exit(1);
 });

@@ -368,7 +368,23 @@ async function main(): Promise<void> {
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.log(`   ${c.warn(`Settle note: skipped (${msg})`)}`);
+    if (msg.includes("SETTLE_THRESHOLD_NOT_MET")) {
+      const deltaMatch = msg.match(/"unsettledDeltaUnits":"(\d+)"/);
+      const minMatch = msg.match(/"minSettleUnits":"(\d+)"/);
+      const deltaUsd = deltaMatch
+        ? (Number(deltaMatch[1]) / 10_000_000 < 0.01
+            ? "<$0.01"
+            : `$${(Number(deltaMatch[1]) / 10_000_000).toFixed(2)}`)
+        : "<$0.01";
+      const minUsd = minMatch
+        ? `$${(Number(minMatch[1]) / 10_000_000).toFixed(2)}`
+        : "$2.00";
+      console.log(
+        `   ${c.ok("Dust guard verified:")} ${c.label(`unsettled ${deltaUsd} is below the ${minUsd} incremental settle floor — settling via cooperative close() in Step 5.`)}`,
+      );
+    } else {
+      console.log(`   ${c.warn(`Settle note: skipped (${msg})`)}`);
+    }
   }
 
   // 6. Cooperative close to settle final balance & refund remaining deposit

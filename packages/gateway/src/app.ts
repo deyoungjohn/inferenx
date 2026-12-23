@@ -410,6 +410,53 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   });
 
   /**
+   * Lists channels registered with this gateway for a specific funder wallet (`?from=G...`).
+   * Never enumerates all wallets when `from` is omitted.
+   */
+  app.get("/v1/channels", async (c) => {
+    const from = c.req.query("from")?.trim() ?? "";
+    if (!from) {
+      return c.json({ network: config.network, data: [] });
+    }
+    const parsedFrom = AccountPublicKeySchema.safeParse(from);
+    if (!parsedFrom.success) {
+      return c.json(
+        { error: "INVALID_REQUEST", message: "Invalid Stellar funder public key." },
+        400,
+      );
+    }
+    const all = await store.listChannels();
+    const matching = all
+      .filter((ch) => ch.funder === from && ch.network === config.network)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((ch) => {
+        const dep = BigInt(ch.depositedUnits || "0");
+        const committed = BigInt(ch.latestCommittedUnits || "0");
+        const bal = dep > committed ? dep - committed : 0n;
+        return {
+          channelId: ch.channelId,
+          network: ch.network,
+          status: ch.status,
+          from: ch.funder,
+          to: ch.recipient,
+          token: ch.token,
+          assetCode: ch.assetCode,
+          commitmentKey: ch.commitmentKey,
+          depositedUnits: ch.depositedUnits,
+          withdrawnUnits: ch.withdrawnUnits,
+          balanceUnits: bal.toString(),
+          latestCommittedUnits: ch.latestCommittedUnits,
+          billedUnits: ch.billedUnits,
+          refundWaitingPeriodLedgers: ch.refundWaitingPeriodLedgers,
+          closeEffectiveAtLedger: ch.closeEffectiveAtLedger,
+          tokensMetered: ch.tokensMetered,
+          updatedAt: ch.updatedAt,
+        };
+      });
+    return c.json({ network: config.network, data: matching });
+  });
+
+  /**
    * Registers an already-deployed on-chain `one-way-channel` with the gateway.
    * Create-once: rejects overwrites of existing channel records.
    * Verifies contract WASM provenance, on-chain recipient, strict token allowlist,

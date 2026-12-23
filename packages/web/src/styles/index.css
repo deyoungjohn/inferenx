@@ -23,15 +23,16 @@
   --slate-11: #b0b4ba;
   --slate-12: #edeef0;
 
-  /* Expo.dev Semantic Surfaces & Borders */
-  --bg-screen: #0c0d0e;
-  --bg-default: var(--slate-1);
-  --bg-subtle: var(--slate-2);
-  --bg-element: var(--slate-3);
-  --bg-hover: var(--slate-4);
-  --bg-selected: var(--slate-5);
-  --border-default: var(--slate-6);
-  --border-secondary: var(--slate-5);
+  /* Expo.dev Dashboard Semantic Surfaces & Borders */
+  --bg-shell: #131416;
+  --bg-screen: #0b0c0d;
+  --bg-default: #0e0f11;
+  --bg-subtle: #111214;
+  --bg-element: #1a1c1f;
+  --bg-hover: #222529;
+  --bg-selected: #282b30;
+  --border-default: #26292e;
+  --border-secondary: #1e2024;
 
   /* Expo.dev Accent & Functional Scales */
   --blue-3: #0d2847;
@@ -65,6 +66,7 @@
   --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
 
+  --color-shell: var(--bg-shell);
   --color-bg: var(--bg-screen);
   --color-surface: var(--bg-subtle);
   --color-surface-2: var(--bg-element);
@@ -77,17 +79,18 @@
   --color-fg-secondary: var(--slate-11);
   --color-muted: var(--slate-10);
 
-  --color-accent: var(--blue-9);
-  --color-accent-ink: #ffffff;
-  --color-link: var(--blue-11);
+  /* Strict monochrome in-app palette: white & black only (colors reserved for status/errors) */
+  --color-accent: #ffffff;
+  --color-accent-ink: #0b0c0d;
+  --color-link: #edeef0;
 
   --color-success: var(--green-11);
   --color-warning: var(--amber-11);
   --color-danger: var(--red-11);
-  --color-preview: var(--purple-11);
+  --color-preview: #edeef0;
 
-  --radius-card: 16px;
-  --radius-control: 10px;
+  --radius-card: 10px;
+  --radius-control: 8px;
 }
 
 @layer base {

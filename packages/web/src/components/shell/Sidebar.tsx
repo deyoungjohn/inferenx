@@ -117,16 +117,10 @@ function NavList({
                 "group relative flex items-center gap-2.5 rounded-control px-2.5 py-2 text-[13px] font-medium transition-colors",
                 collapsed && "justify-center px-2",
                 active
-                  ? "border border-line bg-surface-2 text-fg"
-                  : "border border-transparent text-fg-secondary hover:bg-surface-2/70 hover:text-fg",
+                  ? "border border-line bg-surface-3 text-fg"
+                  : "border border-transparent text-fg-secondary hover:bg-surface-2 hover:text-fg",
               )}
             >
-              {active && (
-                <span
-                  aria-hidden
-                  className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-accent"
-                />
-              )}
               <Icon
                 className={cn(
                   "h-4 w-4 shrink-0 transition-colors",
@@ -270,11 +264,11 @@ export function Sidebar({
     : PRIMARY_NAV;
 
   return (
-    <aside className="hidden shrink-0 md:block md:py-4 md:pl-4">
+    <aside className="hidden shrink-0 md:block">
       <div
         className={cn(
-          "sticky top-4 flex h-[calc(100dvh-2rem)] flex-col rounded-card border border-line-subtle bg-surface shadow-card transition-[width] duration-200",
-          collapsed ? "w-[72px] px-2.5 py-3.5" : "w-60 p-3.5",
+          "sticky top-0 flex h-dvh flex-col bg-shell transition-[width] duration-200",
+          collapsed ? "w-[68px] px-2.5 py-4" : "w-[236px] px-3.5 py-4",
         )}
       >
         {/* Brand header */}
@@ -394,7 +388,7 @@ export function MobileNav({
             onClick={onOpenWalletSheet}
             className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-well px-2.5 py-1.5 text-[11px] text-fg-secondary"
           >
-            <Wallet className="h-3.5 w-3.5 text-link" />
+            <Wallet className="h-3.5 w-3.5 text-fg-secondary" />
             {session?.channelId
               ? shortenAddress(session.channelId, 4, 4)
               : "Wallet"}

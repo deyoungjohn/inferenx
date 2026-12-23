@@ -115,7 +115,7 @@ export function OverviewPage() {
           label="Settled Volume"
           value={stats ? formatUsdFromUnits(totalSettledUnits) : "$0.00"}
           tone="accent"
-          hint={`${totalSettledUnits.toString()} units on-chain`}
+          hint="Settled on-chain" 
         />
       </div>
 
@@ -161,7 +161,7 @@ export function OverviewPage() {
                       {shortenAddress(tx.channelId, 6, 5)}
                     </td>
                     <td className="py-2.5 pr-3 tabular-nums text-fg">
-                      {tx.amountUnits} units
+                      {formatUsdFromUnits(tx.amountUnits)}
                     </td>
                     <td className="py-2.5 text-right">
                       <a

@@ -28,9 +28,7 @@ export function KpiCard({
         ? "text-warning"
         : tone === "danger"
           ? "text-danger"
-          : tone === "accent"
-            ? "text-link"
-            : "text-fg";
+          : "text-fg";
 
   return (
     <Card className="p-4">

@@ -36,9 +36,10 @@ function formatExitWindow(ledgers: number): string {
 
 export function ChannelsPage() {
   const { gatewayUrl, session, health, activeNetwork, openWalletSheet } = useAppShell();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [walletChannels, setWalletChannels] = useState<ChannelStatusResponse[]>([]);
   const [loadingList, setLoadingList] = useState(false);
-  const [selectedChannelId, setSelectedChannelId] = useState<string>(() => session?.channelId ?? "");
+  const [selectedChannelId, setSelectedChannelId] = useState<string>(() => searchParams.get("channel") || session?.channelId || "");
   const [manualOpen, setManualOpen] = useState(false);
   const [manualInput, setManualInput] = useState("");
   const [status, setStatus] = useState<ChannelStatusResponse | null>(null);

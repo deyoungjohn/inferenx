@@ -8,15 +8,87 @@ import {
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { cn } from "../../lib/cn";
-import { type BrowserSession, formatUsdFromUnits, shortenAddress } from "../../lib/gateway";
+import {
+  type BrowserSession,
+  type NetworkMode,
+  formatUsdFromUnits,
+  shortenAddress,
+} from "../../lib/gateway";
 import { InferenxLogo } from "../brand/InferenxLogo";
 import { FOOTER_NAV, PRIMARY_NAV, type NavItem, isNavActive } from "./Nav";
 
 interface SidebarProps {
   session: BrowserSession | null;
-  network: "testnet" | "mainnet";
+  network: NetworkMode;
   prepaidBalanceUnits?: string | null;
+  onSwitchNetwork: (next: NetworkMode) => void;
   onOpenWalletSheet: () => void;
+}
+
+function NetworkToggle({
+  network,
+  collapsed,
+  onSwitchNetwork,
+}: {
+  network: NetworkMode;
+  collapsed?: boolean;
+  onSwitchNetwork: (next: NetworkMode) => void;
+}) {
+  if (collapsed) {
+    const next: NetworkMode = network === "mainnet" ? "testnet" : "mainnet";
+    return (
+      <button
+        type="button"
+        onClick={() => onSwitchNetwork(next)}
+        title={`Network: ${network === "mainnet" ? "Mainnet" : "Testnet"} (click to switch to ${next})`}
+        className="mb-3 flex h-8 w-full items-center justify-center rounded-control border border-line-subtle bg-well text-[10px] font-semibold uppercase text-fg-secondary transition-colors hover:border-line hover:text-fg"
+      >
+        <span
+          className={cn(
+            "h-2 w-2 rounded-full",
+            network === "mainnet" ? "bg-success" : "bg-warning",
+          )}
+        />
+      </button>
+    );
+  }
+
+  return (
+    <div
+      role="group"
+      aria-label="Network selector"
+      className="mb-3 grid grid-cols-2 gap-1 rounded-control border border-line-subtle bg-well p-1"
+    >
+      {(["mainnet", "testnet"] as const).map((mode) => {
+        const active = network === mode;
+        return (
+          <button
+            key={mode}
+            type="button"
+            onClick={() => onSwitchNetwork(mode)}
+            className={cn(
+              "flex items-center justify-center gap-1.5 rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors",
+              active
+                ? "border border-line bg-surface-2 text-fg shadow-xs"
+                : "border border-transparent text-muted hover:text-fg-secondary",
+            )}
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                active
+                  ? mode === "mainnet"
+                    ? "bg-success"
+                    : "bg-warning"
+                  : "bg-muted/50",
+              )}
+            />
+            {mode === "mainnet" ? "Mainnet" : "Testnet"}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 function NavList({
@@ -116,7 +188,7 @@ function WalletTrigger({
   onOpenWalletSheet,
 }: {
   session: BrowserSession | null;
-  network: "testnet" | "mainnet";
+  network: NetworkMode;
   collapsed?: boolean;
   onOpenWalletSheet: () => void;
 }) {
@@ -128,8 +200,8 @@ function WalletTrigger({
       : "Connect Wallet";
 
   const sublabel = connected
-    ? `L1 ${network.toUpperCase()}`
-    : "Web3 Wallet Kit";
+    ? `Stellar ${network === "mainnet" ? "Mainnet" : "Testnet"}`
+    : "Stellar Wallet Kit";
 
   return (
     <button
@@ -164,6 +236,7 @@ export function Sidebar({
   session,
   network,
   prepaidBalanceUnits,
+  onSwitchNetwork,
   onOpenWalletSheet,
 }: SidebarProps) {
   const { pathname } = useLocation();
@@ -237,6 +310,13 @@ export function Sidebar({
           </button>
         </div>
 
+        {/* Mainnet / Testnet toggle */}
+        <NetworkToggle
+          network={network}
+          collapsed={collapsed}
+          onSwitchNetwork={onSwitchNetwork}
+        />
+
         {/* Search filter */}
         {!collapsed && (
           <div className="relative mb-3">
@@ -282,6 +362,7 @@ export function MobileNav({
   session,
   network,
   prepaidBalanceUnits,
+  onSwitchNetwork,
   onOpenWalletSheet,
 }: SidebarProps) {
   const { pathname } = useLocation();
@@ -297,13 +378,26 @@ export function MobileNav({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={() => onSwitchNetwork(network === "mainnet" ? "testnet" : "mainnet")}
+            className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-well px-2 py-1.5 text-[11px] font-medium text-fg-secondary"
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                network === "mainnet" ? "bg-success" : "bg-warning",
+              )}
+            />
+            {network === "mainnet" ? "Mainnet" : "Testnet"}
+          </button>
+          <button
+            type="button"
             onClick={onOpenWalletSheet}
             className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-well px-2.5 py-1.5 text-[11px] text-fg-secondary"
           >
             <Wallet className="h-3.5 w-3.5 text-link" />
             {session?.channelId
               ? shortenAddress(session.channelId, 4, 4)
-              : network.toUpperCase()}
+              : "Wallet"}
           </button>
           <button
             type="button"
@@ -336,6 +430,13 @@ export function MobileNav({
                 <X className="h-4 w-4" />
               </button>
             </div>
+            <NetworkToggle
+              network={network}
+              onSwitchNetwork={(next) => {
+                onSwitchNetwork(next);
+                setOpen(false);
+              }}
+            />
             <div className="flex-1 overflow-y-auto">
               <NavList items={PRIMARY_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />
               <PrepaidBalanceCard

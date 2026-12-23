@@ -5,20 +5,44 @@ set -euo pipefail
 # Run from WSL anywhere once symlinked into ~/bin/inferenx.sh:
 #   inferenx.sh --deploy
 #   inferenx.sh --update
+#   inferenx.sh --testnet --env
+#   inferenx.sh --testnet --update
 #   inferenx.sh --backup
 
 SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 REPO_ROOT="${INFERENX_REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
+TARGET_NETWORK="mainnet"
+ARGS=()
+for arg in "$@"; do
+  if [[ "$arg" == "--testnet" ]]; then
+    TARGET_NETWORK="testnet"
+  elif [[ "$arg" == "--mainnet" ]]; then
+    TARGET_NETWORK="mainnet"
+  else
+    ARGS+=("$arg")
+  fi
+done
+set -- "${ARGS[@]}"
+
 SSH_HOST="${DEPLOY_SSH_HOST:-lightsail}"
-DOMAIN="${DEPLOY_DOMAIN:-api.inferenx.incepture.dev}"
 REMOTE_DIR="${DEPLOY_REMOTE_DIR:-/home/ubuntu/inferenx}"
 REMOTE_BACKUP_DIR="${DEPLOY_REMOTE_BACKUP_DIR:-/home/ubuntu/backups/inferenx}"
 LOCAL_BACKUP_DIR="${REPO_ROOT}/backups"
-PM2_APP="${DEPLOY_PM2_APP:-inferenx-gateway}"
-GATEWAY_PORT="${DEPLOY_GATEWAY_PORT:-8787}"
 CADDYFILE_PATH="${DEPLOY_CADDYFILE:-/etc/caddy/Caddyfile}"
+
+if [[ "$TARGET_NETWORK" == "testnet" ]]; then
+  DOMAIN="${DEPLOY_DOMAIN:-testnet-api.inferenx.incepture.dev}"
+  PM2_APP="${DEPLOY_PM2_APP:-inferenx-gateway-testnet}"
+  GATEWAY_PORT="${DEPLOY_GATEWAY_PORT:-8788}"
+  ENV_FILE_NAME="${DEPLOY_ENV_FILE:-.env.testnet}"
+else
+  DOMAIN="${DEPLOY_DOMAIN:-api.inferenx.incepture.dev}"
+  PM2_APP="${DEPLOY_PM2_APP:-inferenx-gateway}"
+  GATEWAY_PORT="${DEPLOY_GATEWAY_PORT:-8787}"
+  ENV_FILE_NAME="${DEPLOY_ENV_FILE:-.env}"
+fi
 
 # Non-interactive SSH shells skip ~/.bashrc, so hydrate PATH for fnm/pnpm/pm2
 # and prefer our isolated user-local pnpm 10 binary without touching global pnpm.
@@ -41,32 +65,37 @@ if command -v node >/dev/null 2>&1; then
 fi
 '
 
-log()  { printf "\033[1;36m[inferenx]\033[0m %s\n" "$*"; }
+log()  { printf "\033[1;36m[inferenx:%s]\033[0m %s\n" "$TARGET_NETWORK" "$*"; }
 ok()   { printf "\033[1;32m[ok]\033[0m %s\n" "$*"; }
 warn() { printf "\033[1;33m[warn]\033[0m %s\n" "$*"; }
 err()  { printf "\033[1;31m[error]\033[0m %s\n" "$*" >&2; exit 1; }
 
 usage() {
   cat <<EOF
-Usage: inferenx.sh <command> [options]
+Usage: inferenx.sh [--mainnet|--testnet] <command> [options]
+
+Network target flags (default: --mainnet):
+  --mainnet             Target api.inferenx.incepture.dev (port 8787, pm2: inferenx-gateway, .env)
+  --testnet             Target testnet-api.inferenx.incepture.dev (port 8788, pm2: inferenx-gateway-testnet, .env.testnet)
 
 Commands (run from WSL; operates on '${SSH_HOST}' -> https://${DOMAIN}):
   --deploy              Deploy app on server (skips already-installed tools, appends Caddy block safely, starts pm2)
-  --update              Sync latest code to server, install/build, reload gateway, verify /health
-  --sync-env, --env     Upload local .env to server (chmod 600) and reload gateway
-  --backup              Snapshot remote .data/channels.json + .env on server and download to ./backups/
+  --update              Sync latest code to server, install/build, reload gateway, ensure Caddy block exists, verify /health
+  --sync-env, --env     Upload local ${ENV_FILE_NAME} to server (chmod 600) and start/restart gateway
+  --backup              Snapshot remote .data/* + .env/.env.testnet on server and download to ./backups/
   --restore <file>      Restore a backup .tar.gz archive to server and restart gateway
   --status              Show pm2 status, Caddy status, disk usage, and live /health JSON
   --logs [lines]        Tail live pm2 logs (default: 100 lines)
-  --restart             Restart only the inferenx-gateway process on server
+  --restart             Restart only ${PM2_APP} on server
   --test                Probe live HTTPS endpoints (/health, /v1/models, /v1/stats, /llms.txt, agent.json)
   --help                Show this help
 
 Environment overrides:
   DEPLOY_SSH_HOST       SSH alias/host (default: lightsail)
-  DEPLOY_DOMAIN         Public HTTPS domain (default: inferenx.incepture.dev)
+  DEPLOY_DOMAIN         Public HTTPS domain (default: api.inferenx.incepture.dev / testnet-api.inferenx.incepture.dev)
   DEPLOY_REMOTE_DIR     Remote install directory (default: auto-detected \$HOME/inferenx)
   DEPLOY_CADDYFILE      Remote Caddyfile path (default: /etc/caddy/Caddyfile)
+  DEPLOY_ENV_FILE       Local/remote env filename (default: .env / .env.testnet)
 EOF
 }
 
@@ -109,18 +138,18 @@ REMOTE
 }
 
 sync_env() {
-  local local_env="${REPO_ROOT}/.env"
-  [[ -f "$local_env" ]] || err "Local .env not found at ${local_env}."
+  local local_env="${REPO_ROOT}/${ENV_FILE_NAME}"
+  [[ -f "$local_env" ]] || err "Local ${ENV_FILE_NAME} not found at ${local_env}."
 
-  log "Uploading .env to ${SSH_HOST}:${REMOTE_DIR}/.env..."
+  log "Uploading ${ENV_FILE_NAME} to ${SSH_HOST}:${REMOTE_DIR}/${ENV_FILE_NAME}..."
   ssh "$SSH_HOST" "mkdir -p '${REMOTE_DIR}'"
-  scp -q "$local_env" "${SSH_HOST}:${REMOTE_DIR}/.env"
-  ssh "$SSH_HOST" "chmod 600 '${REMOTE_DIR}/.env'"
+  scp -q "$local_env" "${SSH_HOST}:${REMOTE_DIR}/${ENV_FILE_NAME}"
+  ssh "$SSH_HOST" "chmod 600 '${REMOTE_DIR}/${ENV_FILE_NAME}'"
 
   if grep -q '^CHAIN_NETWORK=testnet' "$local_env" && ! grep -q '^ALLOW_PUBLIC_TESTNET=true' "$local_env"; then
-    warn "CHAIN_NETWORK=testnet without ALLOW_PUBLIC_TESTNET=true in .env: production gateway will refuse to boot unless you opt in explicitly."
+    warn "CHAIN_NETWORK=testnet without ALLOW_PUBLIC_TESTNET=true in ${ENV_FILE_NAME}: production gateway will refuse to boot unless you opt in explicitly."
   fi
-  ok ".env synced (chmod 600)"
+  ok "${ENV_FILE_NAME} synced (chmod 600)"
 }
 
 check_server_deps() {
@@ -161,7 +190,7 @@ REMOTE
 }
 
 configure_caddy() {
-  log "Appending Caddy site block for https://${DOMAIN} -> 127.0.0.1:${GATEWAY_PORT} (append-only)..."
+  log "Ensuring Caddy site block for https://${DOMAIN} -> 127.0.0.1:${GATEWAY_PORT} (append-only)..."
   ssh "$SSH_HOST" bash -s -- "$DOMAIN" "$GATEWAY_PORT" "$CADDYFILE_PATH" <<'REMOTE'
 set -euo pipefail
 DOMAIN="$1"
@@ -202,25 +231,27 @@ fi
 
 sudo systemctl reload caddy
 REMOTE
-  ok "Caddy updated safely (append-only) for https://${DOMAIN}"
+  ok "Caddy verified/updated safely (append-only) for https://${DOMAIN}"
 }
 
 build_and_reload() {
-  log "Installing packages, building monorepo, and reloading ${PM2_APP} on ${SSH_HOST}..."
-  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" <<REMOTE
+  log "Installing packages, building monorepo, and reloading ${PM2_APP} (${ENV_FILE_NAME}) on ${SSH_HOST}..."
+  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" "$ENV_FILE_NAME" <<REMOTE
 set -euo pipefail
 ${REMOTE_ENV_INIT}
 REMOTE_DIR="\$1"
 PM2_APP="\$2"
+ENV_FILE_NAME="\$3"
 
 cd "\$REMOTE_DIR"
 pnpm install --frozen-lockfile
 pnpm run build
 
 if pm2 describe "\$PM2_APP" >/dev/null 2>&1; then
-  NODE_ENV=production pm2 reload "\$PM2_APP" --update-env || NODE_ENV=production pm2 restart "\$PM2_APP" --update-env
+  INFERENX_ENV_FILE="\$ENV_FILE_NAME" NODE_ENV=production pm2 reload "\$PM2_APP" --update-env || \
+    INFERENX_ENV_FILE="\$ENV_FILE_NAME" NODE_ENV=production pm2 restart "\$PM2_APP" --update-env
 else
-  NODE_ENV=production pm2 start packages/gateway/dist/server.js --name "\$PM2_APP" --cwd "\$REMOTE_DIR"
+  INFERENX_ENV_FILE="\$ENV_FILE_NAME" NODE_ENV=production pm2 start packages/gateway/dist/server.js --name "\$PM2_APP" --cwd "\$REMOTE_DIR" --update-env
 fi
 pm2 save
 REMOTE
@@ -255,16 +286,28 @@ cmd_update() {
   check_server_deps
   sync_code
   build_and_reload
+  configure_caddy
   check_health
 }
 
 cmd_sync_env() {
   resolve_remote_home
   sync_env
-  ssh "$SSH_HOST" bash -s -- "$PM2_APP" <<REMOTE
+  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" "$ENV_FILE_NAME" <<REMOTE
 set -euo pipefail
 ${REMOTE_ENV_INIT}
-NODE_ENV=production pm2 restart "\$1" --update-env
+REMOTE_DIR="\$1"
+PM2_APP="\$2"
+ENV_FILE_NAME="\$3"
+if pm2 describe "\$PM2_APP" >/dev/null 2>&1; then
+  INFERENX_ENV_FILE="\$ENV_FILE_NAME" NODE_ENV=production pm2 restart "\$PM2_APP" --update-env
+elif [[ -f "\$REMOTE_DIR/packages/gateway/dist/server.js" ]]; then
+  cd "\$REMOTE_DIR"
+  INFERENX_ENV_FILE="\$ENV_FILE_NAME" NODE_ENV=production pm2 start packages/gateway/dist/server.js --name "\$PM2_APP" --cwd "\$REMOTE_DIR" --update-env
+  pm2 save
+else
+  echo "Note: \$PM2_APP not started yet (build not present). Run 'inferenx.sh --${TARGET_NETWORK} --update' next."
+fi
 REMOTE
   check_health
 }
@@ -286,9 +329,10 @@ mkdir -p "$BACKUP_DIR"
 cd "$REMOTE_DIR"
 PATHS=()
 [[ -f ".env" ]] && PATHS+=(".env")
+[[ -f ".env.testnet" ]] && PATHS+=(".env.testnet")
 [[ -d "packages/gateway/.data" ]] && PATHS+=("packages/gateway/.data")
 if [[ "${#PATHS[@]}" -eq 0 ]]; then
-  echo "Nothing to back up (.env and packages/gateway/.data not found)." >&2
+  echo "Nothing to back up (.env, .env.testnet, and packages/gateway/.data not found)." >&2
   exit 1
 fi
 umask 077
@@ -310,17 +354,19 @@ cmd_restore() {
   local remote_archive
   remote_archive="$(ssh "$SSH_HOST" "mktemp /tmp/inferenx-restore-XXXXXX.tar.gz")"
   scp -q "$archive" "${SSH_HOST}:${remote_archive}"
-  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" "$remote_archive" <<REMOTE
+  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" "$ENV_FILE_NAME" "$remote_archive" <<REMOTE
 set -euo pipefail
 ${REMOTE_ENV_INIT}
 REMOTE_DIR="\$1"
 PM2_APP="\$2"
-REMOTE_ARCHIVE="\$3"
+ENV_FILE_NAME="\$3"
+REMOTE_ARCHIVE="\$4"
 trap 'rm -f "\$REMOTE_ARCHIVE"' EXIT
 mkdir -p "\$REMOTE_DIR"
 tar -xzf "\$REMOTE_ARCHIVE" -C "\$REMOTE_DIR"
 [[ -f "\$REMOTE_DIR/.env" ]] && chmod 600 "\$REMOTE_DIR/.env"
-NODE_ENV=production pm2 restart "\$PM2_APP" --update-env
+[[ -f "\$REMOTE_DIR/.env.testnet" ]] && chmod 600 "\$REMOTE_DIR/.env.testnet"
+INFERENX_ENV_FILE="\$ENV_FILE_NAME" NODE_ENV=production pm2 restart "\$PM2_APP" --update-env
 REMOTE
   ok "Restore complete"
   check_health
@@ -337,7 +383,7 @@ sudo systemctl is-active caddy
 echo '--- Disk ---'
 df -h /
 REMOTE
-  echo "--- Live /health ---"
+  echo "--- Live /health (${DOMAIN}) ---"
   curl -fsS "https://${DOMAIN}/health" || ssh "$SSH_HOST" "curl -fsS http://127.0.0.1:${GATEWAY_PORT}/health"
   printf "\n"
 }
@@ -354,10 +400,10 @@ REMOTE
 
 cmd_restart() {
   resolve_remote_home
-  ssh "$SSH_HOST" bash -s -- "$PM2_APP" <<REMOTE
+  ssh "$SSH_HOST" bash -s -- "$PM2_APP" "$ENV_FILE_NAME" <<REMOTE
 set -euo pipefail
 ${REMOTE_ENV_INIT}
-NODE_ENV=production pm2 restart "\$1" --update-env
+INFERENX_ENV_FILE="\$2" NODE_ENV=production pm2 restart "\$1" --update-env
 REMOTE
   check_health
 }

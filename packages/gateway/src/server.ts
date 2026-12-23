@@ -1,13 +1,16 @@
 import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(__dirname, "../../..");
 
-for (const envPath of [
-  resolve(__dirname, "../../../.env"),
-  resolve(__dirname, "../.env"),
-]) {
+const customEnvFile = process.env.INFERENX_ENV_FILE?.trim();
+const envCandidates = customEnvFile
+  ? [isAbsolute(customEnvFile) ? customEnvFile : resolve(repoRoot, customEnvFile)]
+  : [resolve(repoRoot, ".env"), resolve(__dirname, "../.env")];
+
+for (const envPath of envCandidates) {
   if (existsSync(envPath) && typeof process.loadEnvFile === "function") {
     process.loadEnvFile(envPath);
   }
@@ -22,7 +25,10 @@ import { FileBackedChannelStore, RedisChannelStore } from "./store.js";
 const config = loadGatewayConfig();
 const localDbPath =
   process.env.LOCAL_DB_PATH?.trim() ||
-  resolve(__dirname, "../.data/channels.json");
+  resolve(
+    __dirname,
+    config.network === "testnet" ? "../.data/channels-testnet.json" : "../.data/channels.json",
+  );
 const store = config.redisUrl
   ? new RedisChannelStore(config.redisUrl)
   : new FileBackedChannelStore(localDbPath);

@@ -8,6 +8,9 @@ import {
   type GlassSearchItem,
   LiquidGlassSearch,
 } from "../../components/ui/LiquidGlassSearch";
+import { Pagination } from "../../components/ui/Pagination";
+
+const MODELS_PAGE_SIZE = 10;
 import {
   FALLBACK_FREE_MODELS,
   type OpenRouterModel,
@@ -25,6 +28,7 @@ export function ModelsPage() {
   const [models, setModels] = useState<OpenRouterModel[]>(FALLBACK_FREE_MODELS);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
 
   async function loadModels() {
     setLoading(true);
@@ -73,6 +77,17 @@ export function ModelsPage() {
         m.provider.toLowerCase().includes(q),
     );
   }, [models, query]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / MODELS_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageModels = useMemo(() => {
+    const start = (safePage - 1) * MODELS_PAGE_SIZE;
+    return filtered.slice(start, start + MODELS_PAGE_SIZE);
+  }, [filtered, safePage]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, isTestnet]);
 
   return (
     <div className="space-y-6">
@@ -151,7 +166,7 @@ export function ModelsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-line-subtle">
-              {filtered.slice(0, 120).map((m) => (
+              {pageModels.map((m) => (
                 <tr key={m.id} className="hover:bg-surface-2/40">
                   <td className="py-2.5 pr-3 font-medium text-fg">{m.name}</td>
                   <td className="py-2.5 pr-3 text-fg-secondary">{m.provider}</td>
@@ -187,6 +202,20 @@ export function ModelsPage() {
             </tbody>
           </table>
         </div>
+
+        {totalPages > 1 && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-4">
+            <p className="text-[12px] tabular-nums text-muted">
+              Showing {(safePage - 1) * MODELS_PAGE_SIZE + 1}–
+              {Math.min(safePage * MODELS_PAGE_SIZE, filtered.length)} of {filtered.length} models
+            </p>
+            <Pagination
+              totalPages={totalPages}
+              page={safePage}
+              onPageChange={setPage}
+            />
+          </div>
+        )}
       </SectionCard>
     </div>
   );

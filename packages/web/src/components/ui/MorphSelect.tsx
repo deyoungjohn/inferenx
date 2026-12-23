@@ -1,6 +1,9 @@
 import { Check, ChevronDown, Sparkles } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
+import { Pagination } from "./Pagination";
+
+const SELECT_PAGE_SIZE = 10;
 
 export interface MorphSelectOption {
   value: string;
@@ -32,16 +35,33 @@ export function MorphSelect({
   className,
 }: MorphSelectProps) {
   const [open, setOpen] = useState(false);
+  const [page, setPage] = useState(1);
   const [activeIndex, setActiveIndex] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const selected = options.find((o) => o.value === value);
+  const totalPages = Math.max(1, Math.ceil(options.length / SELECT_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageOptions = useMemo(() => {
+    const start = (safePage - 1) * SELECT_PAGE_SIZE;
+    return options.slice(start, start + SELECT_PAGE_SIZE);
+  }, [options, safePage]);
 
   useEffect(() => {
     if (!open) return;
     const idx = options.findIndex((o) => o.value === value);
-    setActiveIndex(idx >= 0 ? idx : 0);
+    if (idx >= 0) {
+      setPage(Math.floor(idx / SELECT_PAGE_SIZE) + 1);
+      setActiveIndex(idx % SELECT_PAGE_SIZE);
+    } else {
+      setPage(1);
+      setActiveIndex(0);
+    }
   }, [open, options, value]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [safePage]);
 
   useEffect(() => {
     if (!open) return;
@@ -71,15 +91,15 @@ export function MorphSelect({
     }
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActiveIndex((prev) => (prev + 1) % Math.max(options.length, 1));
+      setActiveIndex((prev) => (prev + 1) % Math.max(pageOptions.length, 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActiveIndex(
-        (prev) => (prev - 1 + Math.max(options.length, 1)) % Math.max(options.length, 1),
+        (prev) => (prev - 1 + Math.max(pageOptions.length, 1)) % Math.max(pageOptions.length, 1),
       );
-    } else if (e.key === "Enter" && options[activeIndex]) {
+    } else if (e.key === "Enter" && pageOptions[activeIndex]) {
       e.preventDefault();
-      onChange(options[activeIndex].value);
+      onChange(pageOptions[activeIndex].value);
       setOpen(false);
     }
   }
@@ -143,11 +163,11 @@ export function MorphSelect({
             : "pointer-events-none -translate-y-1.5 scale-[0.98] opacity-0",
         )}
       >
-        <ul role="listbox" className="max-h-64 overflow-y-auto p-1.5">
-          {options.length === 0 ? (
+        <ul role="listbox" className="max-h-72 overflow-y-auto p-1.5">
+          {pageOptions.length === 0 ? (
             <li className="px-3 py-4 text-center text-[12px] text-muted">{emptyLabel}</li>
           ) : (
-            options.map((opt, idx) => {
+            pageOptions.map((opt, idx) => {
               const isSelected = opt.value === value;
               const isHighlighted = idx === activeIndex;
               return (
@@ -191,6 +211,22 @@ export function MorphSelect({
             })
           )}
         </ul>
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] bg-[#111215]/90 px-3 py-2">
+            <span className="text-[11px] tabular-nums text-muted">
+              Page {safePage} of {totalPages}
+            </span>
+            <Pagination
+              compact
+              preventFocusLoss
+              siblings={0}
+              boundaries={1}
+              totalPages={totalPages}
+              page={safePage}
+              onPageChange={setPage}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

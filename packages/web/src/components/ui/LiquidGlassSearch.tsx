@@ -1,6 +1,9 @@
 import { CornerDownLeft, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
+import { Pagination } from "./Pagination";
+
+const SEARCH_PAGE_SIZE = 10;
 
 export interface GlassSearchItem {
   value: string;
@@ -38,6 +41,7 @@ export function LiquidGlassSearch({
   const [query, setQuery] = useState("");
   const [focused, setFocused] = useState(false);
   const [activeLayer, setActiveLayer] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
   const [highlightIdx, setHighlightIdx] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -47,7 +51,7 @@ export function LiquidGlassSearch({
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     const scoped = activeLayer ? items.filter((i) => i.layer === activeLayer) : items;
-    if (!q) return scoped.slice(0, 12);
+    if (!q) return scoped;
 
     const scored = scoped
       .map((item) => {
@@ -66,16 +70,28 @@ export function LiquidGlassSearch({
       .filter((r) => r.score > 0)
       .sort((a, b) => b.score - a.score || a.item.label.localeCompare(b.item.label));
 
-    return scored.slice(0, 12).map((r) => r.item);
+    return scored.map((r) => r.item);
   }, [items, query, activeLayer]);
+
+  const totalPages = Math.max(1, Math.ceil(results.length / SEARCH_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageResults = useMemo(() => {
+    const start = (safePage - 1) * SEARCH_PAGE_SIZE;
+    return results.slice(start, start + SEARCH_PAGE_SIZE);
+  }, [results, safePage]);
 
   const showResults = focused && (query.trim().length > 0 || activeLayer !== null);
   const showDroplets =
     focused && query.trim().length === 0 && activeLayer === null && visibleDroplets.length > 0;
 
   useEffect(() => {
+    setPage(1);
     setHighlightIdx(0);
-  }, [query, activeLayer]);
+  }, [query, activeLayer, items]);
+
+  useEffect(() => {
+    setHighlightIdx(0);
+  }, [safePage]);
 
   useEffect(() => {
     function onOutside(e: MouseEvent) {
@@ -116,17 +132,17 @@ export function LiquidGlassSearch({
       setActiveLayer(null);
       return;
     }
-    if (!showResults || results.length === 0) return;
+    if (!showResults || pageResults.length === 0) return;
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setHighlightIdx((p) => (p + 1) % results.length);
+      setHighlightIdx((p) => (p + 1) % pageResults.length);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setHighlightIdx((p) => (p - 1 + results.length) % results.length);
-    } else if (e.key === "Enter" && results[highlightIdx]) {
+      setHighlightIdx((p) => (p - 1 + pageResults.length) % pageResults.length);
+    } else if (e.key === "Enter" && pageResults[highlightIdx]) {
       e.preventDefault();
-      handleSelect(results[highlightIdx]);
+      handleSelect(pageResults[highlightIdx]);
     }
   }
 
@@ -211,11 +227,11 @@ export function LiquidGlassSearch({
             : "pointer-events-none -translate-y-1.5 scale-[0.98] opacity-0",
         )}
       >
-        <ul role="listbox" className="max-h-64 overflow-y-auto p-1.5">
-          {results.length === 0 ? (
+        <ul role="listbox" className="max-h-72 overflow-y-auto p-1.5">
+          {pageResults.length === 0 ? (
             <li className="px-3 py-4 text-center text-[12px] text-muted">{emptyText}</li>
           ) : (
-            results.map((item, idx) => {
+            pageResults.map((item, idx) => {
               const active = idx === highlightIdx;
               return (
                 <li key={item.value} role="option" aria-selected={active}>
@@ -253,6 +269,22 @@ export function LiquidGlassSearch({
             })
           )}
         </ul>
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] bg-[#111215]/90 px-3 py-2">
+            <span className="text-[11px] tabular-nums text-muted">
+              Page {safePage} of {totalPages}
+            </span>
+            <Pagination
+              compact
+              preventFocusLoss
+              siblings={0}
+              boundaries={1}
+              totalPages={totalPages}
+              page={safePage}
+              onPageChange={setPage}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

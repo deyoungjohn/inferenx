@@ -1,4 +1,3 @@
-import { signChannelAuthHeaders } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { createGatewayApp } from "../src/app.js";
@@ -272,14 +271,5 @@ describe("Round 4 Post-Mainnet Security Regression Suite (R4-1..R4-8)", () => {
     const commitBody = (await commitRes.json()) as { error: string };
     expect(commitBody.error).toBe("DEPOSIT_EXCEEDS_CAP");
 
-    // Verify auth header helper stays unused-warning free
-    const headers = signChannelAuthHeaders({
-      method: "POST",
-      path: "/v1/chat/completions",
-      channelId: mainnetChannelId,
-      commitmentSecret: commitmentKp.secret(),
-      body: "{}",
-    });
-    expect(headers["X-Inferenx-Auth-Sig"]).toBeTruthy();
   });
 });

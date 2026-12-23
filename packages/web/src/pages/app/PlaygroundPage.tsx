@@ -323,7 +323,7 @@ export function PlaygroundPage() {
       if (res.status === 402) {
         const challenge = res.headers.get("WWW-Authenticate") ?? "";
         const rawBody = await res.text();
-        let estimatedUsd = "$0.0002";
+        let estimatedUsd = "<$0.01";
         let requiredCumulativeUnits: string | undefined;
         let depositedUnits: string | undefined;
         try {
@@ -395,7 +395,7 @@ export function PlaygroundPage() {
             lastSignedUnitsRef.current.set(session.channelId, reqUnits);
             pushLog(
               "COMMIT",
-              `Auto-signed & accepted ${requiredCumulativeUnits} units · retrying stream`,
+              `Auto-signed & accepted ${formatUsdFromUnits(requiredCumulativeUnits)} · retrying stream`,
             );
             if (session.commitmentSecret) {
               Object.assign(
@@ -489,7 +489,7 @@ export function PlaygroundPage() {
             };
             pushLog(
               "CHECKPOINT",
-              `requiredCumulative=${cp.requiredCumulativeUnits ?? "?"} units (tokens=${cp.tokensEmitted ?? cp.tokensSoFar ?? "?"})`,
+              `cumulative=${formatUsdFromUnits(cp.requiredCumulativeUnits)} (tokens=${cp.tokensEmitted ?? cp.tokensSoFar ?? "?"})`,
             );
             if (session?.channelId && session.commitmentSecret && cp.requiredCumulativeUnits) {
               try {
@@ -529,7 +529,7 @@ export function PlaygroundPage() {
                   lastSignedUnitsRef.current.set(session.channelId, reqUnits);
                   pushLog(
                     "COMMIT",
-                    `Signed & accepted ${cp.requiredCumulativeUnits} units`,
+                    `Signed & accepted ${formatUsdFromUnits(cp.requiredCumulativeUnits)}`,
                   );
                 } else {
                   pushLog("ERROR", `Commit rejected (${commitRes.status})`);
@@ -582,7 +582,7 @@ export function PlaygroundPage() {
             setReceipt({ ...r, verified: isVerified });
             pushLog(
               isVerified ? "RECEIPT" : "ERROR",
-              `cost=${r.costUnits ?? "?"} units · tokens=${r.promptTokens ?? 0}+${r.completionTokens ?? 0} · sig=${isVerified ? "verified" : "UNVERIFIED"}`,
+              `cost=${formatUsdFromUnits(r.costUnits)} · tokens=${r.promptTokens ?? 0}+${r.completionTokens ?? 0} · sig=${isVerified ? "verified" : "UNVERIFIED"}`,
             );
             continue;
           }

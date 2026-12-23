@@ -113,7 +113,7 @@ export function AppShellLayout() {
         refreshHealth,
       }}
     >
-      <div className="min-h-dvh overflow-x-clip bg-bg text-fg md:flex">
+      <div className="min-h-dvh overflow-x-clip bg-shell text-fg md:flex">
         <Sidebar
           session={session}
           network={activeNetwork}
@@ -121,7 +121,7 @@ export function AppShellLayout() {
           onSwitchNetwork={switchNetwork}
           onOpenWalletSheet={() => setWalletOpen(true)}
         />
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
           <MobileNav
             session={session}
             network={activeNetwork}
@@ -129,7 +129,8 @@ export function AppShellLayout() {
             onSwitchNetwork={switchNetwork}
             onOpenWalletSheet={() => setWalletOpen(true)}
           />
-          <main className="mx-auto w-full min-w-0 max-w-[1280px] flex-1 px-4 py-5 sm:px-6 md:px-7 md:py-6">
+          <div className="flex min-w-0 flex-1 flex-col bg-bg md:rounded-[12px] md:border md:border-line-subtle">
+          <main className="mx-auto w-full min-w-0 max-w-[1240px] flex-1 px-4 py-5 sm:px-6 md:px-8 md:py-7">
             {/* Unaudited Contract Safety Banner */}
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-control border border-line-subtle bg-well/90 px-3.5 py-2 text-[12px] text-fg-secondary">
               <div className="flex items-center gap-2">
@@ -158,6 +159,7 @@ export function AppShellLayout() {
 
             <Outlet />
           </main>
+          </div>
         </div>
 
         <WalletSheet

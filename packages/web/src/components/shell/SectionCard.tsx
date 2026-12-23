@@ -25,22 +25,20 @@ export function SectionCard({
   const desc = description ?? subtitle;
 
   return (
-    <Card id={id} className={cn("p-5", className)}>
-      <div className="mb-4 flex items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+    <Card id={id} className={cn("overflow-hidden", className)}>
+      <div className="flex items-center justify-between gap-4 border-b border-line-subtle bg-well/60 px-5 py-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {Icon && (
-            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-line-subtle bg-surface-2 text-fg-secondary">
-              <Icon className="h-3.5 w-3.5" />
-            </span>
+            <Icon className="h-4 w-4 shrink-0 text-muted" />
           )}
           <div className="min-w-0">
-            <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-fg">{title}</h2>
+            <h2 className="text-[13px] font-medium tracking-[-0.01em] text-fg">{title}</h2>
             {desc && <p className="mt-0.5 text-[12px] text-muted">{desc}</p>}
           </div>
         </div>
         {action && <div className="shrink-0 whitespace-nowrap">{action}</div>}
       </div>
-      {children}
+      <div className="p-5">{children}</div>
     </Card>
   );
 }

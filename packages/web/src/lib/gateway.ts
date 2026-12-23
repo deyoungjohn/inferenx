@@ -429,9 +429,11 @@ export function shortenAddress(addr: string, head = 4, tail = 4): string {
 
 export function formatBaseUnits(unitsStr: string | bigint): string {
   const val = typeof unitsStr === "bigint" ? unitsStr : BigInt(unitsStr || "0");
-  const whole = val / 10_000_000n;
-  const frac = (val % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "");
-  return frac ? `${whole}.${frac}` : whole.toString();
+  const num = Number(val) / 10_000_000;
+  return num.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
 export async function fetchGatewayHealth(baseUrl = getGatewayUrl()): Promise<GatewayHealth> {
@@ -460,6 +462,19 @@ export async function fetchChannelStatus(
   const res = await fetch(`${baseUrl}/v1/channels/${encodeURIComponent(channelId)}`);
   if (!res.ok) throw new Error(`Channel lookup failed (${res.status}): ${await res.text()}`);
   return (await res.json()) as ChannelStatusResponse;
+}
+
+export async function fetchWalletChannels(
+  funderPublicKey: string,
+  baseUrl = getGatewayUrl(),
+): Promise<ChannelStatusResponse[]> {
+  if (!funderPublicKey.trim()) return [];
+  const res = await fetch(
+    `${baseUrl}/v1/channels?from=${encodeURIComponent(funderPublicKey.trim())}`,
+  );
+  if (!res.ok) return [];
+  const json = (await res.json()) as { data?: ChannelStatusResponse[] };
+  return Array.isArray(json.data) ? json.data : [];
 }
 
 export async function postChannelAction(
@@ -715,7 +730,7 @@ export function formatUsdFromUnits(units: string | bigint | null | undefined): s
     const raw = typeof units === "bigint" ? units : BigInt(units || "0");
     if (raw <= 0n) return "$0.00";
     const usd = Number(raw) / 10_000_000;
-    if (usd < 0.01) return `$${usd.toFixed(4)}`;
+    if (usd < 0.01) return "<$0.01";
     return `$${usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   } catch {
     return "$0.00";

@@ -1,4 +1,4 @@
-import { ArrowRight, ExternalLink, RefreshCw, Terminal, Wallet } from "lucide-react";
+import { ArrowRight, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
@@ -75,16 +75,14 @@ export function OverviewPage() {
             <button
               type="button"
               onClick={() => void loadStats()}
-              className="inline-flex items-center gap-1.5 rounded-control border border-line bg-surface-2 px-3 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3"
+              className="inline-flex items-center rounded-control border border-line bg-surface-2 px-3 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              Refresh
+              {loading ? "Refreshing…" : "Refresh"}
             </button>
             <Link
               to="/app/playground"
-              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+              className="inline-flex items-center rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
             >
-              <Terminal className="h-3.5 w-3.5" />
               Open Playground
             </Link>
           </>
@@ -228,9 +226,8 @@ export function OverviewPage() {
               <button
                 type="button"
                 onClick={openWalletSheet}
-                className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                className="inline-flex items-center rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
               >
-                <Wallet className="h-3.5 w-3.5" />
                 Connect Channel
               </button>
             </div>

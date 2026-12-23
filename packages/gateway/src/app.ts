@@ -47,7 +47,7 @@ const ChatCompletionsBodySchema = ChatCompletionRequestSchema.extend({
 });
 
 const MAX_OUTPUT_TOKENS = 32_768;
-const DEFAULT_OUTPUT_TOKENS = 512;
+const DEFAULT_OUTPUT_TOKENS = 2048;
 
 export interface GatewayDependencies {
   config: GatewayConfig;

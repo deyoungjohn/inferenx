@@ -1,4 +1,4 @@
-import { CheckCircle2, ExternalLink, RefreshCw, Search, ShieldAlert } from "lucide-react";
+import { CheckCircle2, ExternalLink, Search, ShieldAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { KpiCard } from "../../components/shell/KpiCard";
@@ -109,10 +109,9 @@ export function ChannelsPage() {
           <button
             type="submit"
             disabled={loading}
-            className="inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center justify-center rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Inspect
+            {loading ? "Inspecting…" : "Inspect"}
           </button>
         </form>
 

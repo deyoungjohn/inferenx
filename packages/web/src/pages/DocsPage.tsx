@@ -1,4 +1,4 @@
-import { ArrowRight, ExternalLink, Terminal } from "lucide-react";
+import { ExternalLink, Terminal } from "lucide-react";
 import { Link } from "react-router-dom";
 import { InferenxLogo } from "../components/brand/InferenxLogo";
 import { VERIFIED_TESTNET_FACTORY, VERIFIED_TESTNET_TXS } from "../lib/gateway";
@@ -32,10 +32,9 @@ export function DocsPage() {
           </div>
           <Link
             to="/app"
-            className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+            className="inline-flex items-center rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
           >
             Open App
-            <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
       </header>

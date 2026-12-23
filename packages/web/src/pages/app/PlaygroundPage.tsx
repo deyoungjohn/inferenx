@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   ExternalLink,
   Lock,
-  Play,
   ShieldAlert,
   Sparkles,
   Wallet,
@@ -19,6 +18,7 @@ import {
 } from "../../components/ui/LiquidGlassSearch";
 import { MorphSelect, type MorphSelectOption } from "../../components/ui/MorphSelect";
 import {
+  type NetworkMode,
   buildBrowserAuthHeaders,
   formatUsdFromUnits,
   shortenAddress,
@@ -61,41 +61,128 @@ interface PaymentRequiredState {
   reason: string;
 }
 
+const DEFAULT_PROMPT =
+  "Explain in two sentences how L1 Settlement one-way payment channels enable pay-per-token AI.";
+
+interface PlaygroundSnapshot {
+  model: string;
+  prompt: string;
+  output: string;
+  wireLog: WireEntry[];
+  receipt: ReceiptSummary | null;
+  paymentRequired: PaymentRequiredState | null;
+  error: string | null;
+}
+
+function playgroundStorageKey(net: NetworkMode): string {
+  return `inferenx.playground.v1.${net}`;
+}
+
+function loadPlaygroundSnapshot(net: NetworkMode, requestedModel: string | null): PlaygroundSnapshot {
+  const fallback: PlaygroundSnapshot = {
+    model: requestedModel || "nvidia/nemotron-3.5-super-vl:free",
+    prompt: DEFAULT_PROMPT,
+    output: "",
+    wireLog: [],
+    receipt: null,
+    paymentRequired: null,
+    error: null,
+  };
+  try {
+    const raw = window.sessionStorage.getItem(playgroundStorageKey(net));
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<PlaygroundSnapshot>;
+    return {
+      model: requestedModel || (typeof parsed.model === "string" && parsed.model ? parsed.model : fallback.model),
+      prompt: typeof parsed.prompt === "string" ? parsed.prompt : fallback.prompt,
+      output: typeof parsed.output === "string" ? parsed.output : "",
+      wireLog: Array.isArray(parsed.wireLog) ? parsed.wireLog : [],
+      receipt: parsed.receipt ?? null,
+      paymentRequired: parsed.paymentRequired ?? null,
+      error: typeof parsed.error === "string" ? parsed.error : null,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function savePlaygroundSnapshot(net: NetworkMode, snap: PlaygroundSnapshot): void {
+  try {
+    window.sessionStorage.setItem(playgroundStorageKey(net), JSON.stringify(snap));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 function nowStamp(): string {
   return new Date().toISOString().slice(11, 23);
 }
 
 export function PlaygroundPage() {
-  const { gatewayUrl, session, openWalletSheet, health } = useAppShell();
+  const { gatewayUrl, session, openWalletSheet, health, activeNetwork } = useAppShell();
   const [searchParams] = useSearchParams();
 
-  const network = health?.network ?? session?.network ?? "testnet";
+  const network = activeNetwork;
   const isTestnet = network === "testnet";
+  const requestedModelParam = searchParams.get("model");
+
+  const initialSnap = useMemo(
+    () => loadPlaygroundSnapshot(network, requestedModelParam),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   const [models, setModels] = useState<OpenRouterModel[]>(FALLBACK_FREE_MODELS);
-  const [model, setModel] = useState(
-    () => searchParams.get("model") || "nvidia/nemotron-3.5-super-vl:free",
-  );
-  const [prompt, setPrompt] = useState(
-    "Explain in two sentences how L1 Settlement one-way payment channels enable pay-per-token AI.",
-  );
+  const [model, setModel] = useState(initialSnap.model);
+  const [prompt, setPrompt] = useState(initialSnap.prompt);
   const [streaming, setStreaming] = useState(false);
   const [thinking, setThinking] = useState(false);
-  const [output, setOutput] = useState("");
-  const [wireLog, setWireLog] = useState<WireEntry[]>([]);
-  const [receipt, setReceipt] = useState<ReceiptSummary | null>(null);
-  const [paymentRequired, setPaymentRequired] = useState<PaymentRequiredState | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [output, setOutput] = useState(initialSnap.output);
+  const [wireLog, setWireLog] = useState<WireEntry[]>(initialSnap.wireLog);
+  const [receipt, setReceipt] = useState<ReceiptSummary | null>(initialSnap.receipt);
+  const [paymentRequired, setPaymentRequired] = useState<PaymentRequiredState | null>(
+    initialSnap.paymentRequired,
+  );
+  const [error, setError] = useState<string | null>(initialSnap.error);
   const lastSignedUnitsRef = useRef<Map<string, bigint>>(new Map());
+  const hydratedNetworkRef = useRef<NetworkMode>(network);
+
+  // Restore saved state whenever the user switches between Mainnet and Testnet tabs
+  useEffect(() => {
+    if (hydratedNetworkRef.current === network) return;
+    const snap = loadPlaygroundSnapshot(network, requestedModelParam);
+    setModel(snap.model);
+    setPrompt(snap.prompt);
+    setOutput(snap.output);
+    setWireLog(snap.wireLog);
+    setReceipt(snap.receipt);
+    setPaymentRequired(snap.paymentRequired);
+    setError(snap.error);
+    setThinking(false);
+    hydratedNetworkRef.current = network;
+  }, [network, requestedModelParam]);
+
+  // Persist current network's playground state on changes
+  useEffect(() => {
+    if (hydratedNetworkRef.current !== network) return;
+    savePlaygroundSnapshot(network, {
+      model,
+      prompt,
+      output,
+      wireLog,
+      receipt,
+      paymentRequired,
+      error,
+    });
+  }, [network, model, prompt, output, wireLog, receipt, paymentRequired, error]);
 
   useEffect(() => {
     let cancelled = false;
     fetchLiveOpenRouterModels(isTestnet).then((list) => {
       if (cancelled || list.length === 0) return;
       setModels(list);
-      const requested = searchParams.get("model");
-      if (requested && list.some((m) => m.id === requested)) {
-        setModel(requested);
+      if (requestedModelParam && list.some((m) => m.id === requestedModelParam)) {
+        setModel(requestedModelParam);
         return;
       }
       setModel((curr) => {
@@ -107,7 +194,7 @@ export function PlaygroundPage() {
     return () => {
       cancelled = true;
     };
-  }, [isTestnet, searchParams]);
+  }, [isTestnet, requestedModelParam]);
 
   const providerLayers = useMemo(() => {
     const counts = new Map<string, number>();
@@ -160,6 +247,7 @@ export function PlaygroundPage() {
     const requestBody = JSON.stringify({
       model,
       stream: true,
+      max_tokens: 2048,
       messages: [{ role: "user", content: prompt }],
     });
     const requestBaselineUnits = session?.channelId
@@ -367,6 +455,8 @@ export function PlaygroundPage() {
       const decoder = new TextDecoder();
       let buffer = "";
       let currentEvent = "message";
+      let sawThinking = false;
+      let sawVisibleOutput = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -394,11 +484,12 @@ export function PlaygroundPage() {
             const cp = JSON.parse(dataStr) as {
               channelId?: string;
               requiredCumulativeUnits?: string;
+              tokensEmitted?: number;
               tokensSoFar?: number;
             };
             pushLog(
               "CHECKPOINT",
-              `requiredCumulative=${cp.requiredCumulativeUnits ?? "?"} units (tokens=${cp.tokensSoFar ?? "?"})`,
+              `requiredCumulative=${cp.requiredCumulativeUnits ?? "?"} units (tokens=${cp.tokensEmitted ?? cp.tokensSoFar ?? "?"})`,
             );
             if (session?.channelId && session.commitmentSecret && cp.requiredCumulativeUnits) {
               try {
@@ -459,6 +550,7 @@ export function PlaygroundPage() {
           }
 
           if (currentEvent === "mpp_thinking") {
+            sawThinking = true;
             setThinking(true);
             continue;
           }
@@ -504,12 +596,18 @@ export function PlaygroundPage() {
             const delta = parsed.choices?.[0]?.delta;
             const piece = delta?.content ?? delta?.reasoning ?? delta?.reasoning_content ?? "";
             if (piece) {
+              sawVisibleOutput = true;
               setOutput((prev) => prev + piece);
             }
           } catch {
             // ignore non-JSON SSE keepalives
           }
         }
+      }
+      if (sawThinking && !sawVisibleOutput) {
+        setOutput(
+          "This reasoning model used its output token budget on internal reasoning before producing a final answer. Try a more concise prompt or another model.",
+        );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -536,9 +634,8 @@ export function PlaygroundPage() {
           <button
             type="button"
             onClick={openWalletSheet}
-            className="inline-flex items-center gap-1.5 rounded-control border border-line bg-surface-2 px-3 py-1.5 text-[12px] text-fg transition-colors hover:bg-surface-3"
+            className="inline-flex items-center rounded-control border border-line bg-surface-2 px-3 py-1.5 text-[12px] text-fg transition-colors hover:bg-surface-3"
           >
-            <Wallet className="h-3.5 w-3.5 text-fg-secondary" />
             {session?.channelId
               ? `Channel ${shortenAddress(session.channelId, 5, 4)}`
               : session?.funderPublicKey
@@ -633,9 +730,8 @@ export function PlaygroundPage() {
                 type="button"
                 disabled={streaming || !prompt.trim()}
                 onClick={() => void handleSend()}
-                className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2 text-[13px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="inline-flex items-center rounded-full bg-white px-5 py-2 text-[13px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
               >
-                <Play className="h-3.5 w-3.5" />
                 {streaming ? "Streaming…" : "Send Stream"}
               </button>
             </div>
@@ -676,9 +772,8 @@ export function PlaygroundPage() {
                   <button
                     type="button"
                     onClick={openWalletSheet}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                    className="inline-flex items-center rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
                   >
-                    <Wallet className="h-3.5 w-3.5" />
                     Connect Wallet
                   </button>
                 </div>

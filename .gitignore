@@ -4,6 +4,7 @@ coverage/
 *.tsbuildinfo
 .env
 .env.local
+.env.testnet
 .env.*.local
 bundles/
 .cloud-mode-freeze

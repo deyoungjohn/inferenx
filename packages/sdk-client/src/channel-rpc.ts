@@ -20,12 +20,12 @@ export interface RpcNetworkConfig {
 
 export function getL1ExpertTxUrl(network: L1Network, txHash: string): string {
   const seg = network === "mainnet" ? "public" : "testnet";
-  return `https://explorer.inferenx.dev/explorer/${seg}/tx/${txHash}`;
+  return `https://stellar.expert/explorer/${seg}/tx/${txHash}`;
 }
 
 export function getL1ExpertContractUrl(network: L1Network, contractId: string): string {
   const seg = network === "mainnet" ? "public" : "testnet";
-  return `https://explorer.inferenx.dev/explorer/${seg}/contract/${contractId}`;
+  return `https://stellar.expert/explorer/${seg}/contract/${contractId}`;
 }
 
 export async function submitContractOperation(
@@ -37,7 +37,7 @@ export async function submitContractOperation(
   const account = await server.getAccount(signer.publicKey());
 
   const rawTx = new TransactionBuilder(account, {
-    fee: "100",
+    fee: net.network === "mainnet" ? "100000" : "10000",
     networkPassphrase: net.networkPassphrase,
   })
     .addOperation(operation)
@@ -47,11 +47,11 @@ export async function submitContractOperation(
   const prepared = await server.prepareTransaction(rawTx);
   prepared.sign(signer);
   const sendRes = await server.sendTransaction(prepared);
-  if (sendRes.status === "ERROR") {
-    throw new Error(`Contract sendTransaction error: ${JSON.stringify(sendRes)}`);
+  if (sendRes.status === "ERROR" || sendRes.status === "TRY_AGAIN_LATER") {
+    throw new Error(`Contract sendTransaction failed (${sendRes.status}): ${JSON.stringify(sendRes)}`);
   }
 
-  for (let i = 0; i < 30; i += 1) {
+  for (let i = 0; i < 40; i += 1) {
     const status = await server.getTransaction(sendRes.hash);
     if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
       return {

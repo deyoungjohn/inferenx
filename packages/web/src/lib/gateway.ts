@@ -528,7 +528,7 @@ export async function openChannelInBrowser(
   const factory = new Contract(health.channelFactoryContract);
 
   const rawTx = new TransactionBuilder(account, {
-    fee: "100",
+    fee: health.network === "mainnet" ? "100000" : "10000",
     networkPassphrase,
   })
     .addOperation(

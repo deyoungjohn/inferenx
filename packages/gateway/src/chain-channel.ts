@@ -341,7 +341,7 @@ export class RpcChainChannelService implements ChainChannelService {
     const sigBytes = Buffer.from(signatureHex, "hex");
 
     const rawTx = new TransactionBuilder(account, {
-      fee: "100",
+      fee: this.config.network === "mainnet" ? "100000" : "10000",
       networkPassphrase: this.config.networkPassphrase,
     })
       .addOperation(

@@ -13,6 +13,7 @@ import {
   refundChannelOnChain,
   signChannelCommitment,
   topUpChannelOnChain,
+  type RpcFallbackEvent,
   type RpcNetworkConfig,
 } from "./channel-rpc.js";
 
@@ -22,6 +23,14 @@ export type CommitmentSignerFn = (
   commitmentKeypair: Keypair,
 ) => Promise<string>;
 
+export interface ClientRetryEvent {
+  operation: string;
+  attempt: number;
+  maxAttempts: number;
+  delayMs: number;
+  reason: string;
+}
+
 export interface InferenxClientOptions {
   gatewayUrl: string;
   network?: L1Network;
@@ -29,6 +38,8 @@ export interface InferenxClientOptions {
   fallbackRpcUrl?: string;
   networkPassphrase?: string;
   fetchImpl?: typeof fetch;
+  onRetry?: (event: ClientRetryEvent) => void;
+  onRpcFallback?: (event: RpcFallbackEvent) => void;
   /**
    * Optional custom commitment signer override (defaults to Contract prepare_commitment simulation).
    */
@@ -79,6 +90,7 @@ export class InferenxClient {
   private readonly gatewayUrl: string;
   private readonly net: RpcNetworkConfig;
   private readonly fetchImpl: typeof fetch;
+  private readonly onRetry?: (event: ClientRetryEvent) => void;
   private readonly commitmentSigner: CommitmentSignerFn;
   private readonly knownCommitmentKeys = new Map<string, Keypair>();
   private readonly lastSignedUnits = new Map<string, bigint>();
@@ -94,8 +106,10 @@ export class InferenxClient {
       networkPassphrase:
         options.networkPassphrase ??
         (network === "testnet" ? "Test SDF Network ; September 2015" : ""),
+      onRpcFallback: options.onRpcFallback,
     };
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.onRetry = options.onRetry;
     this.commitmentSigner =
       options.commitmentSigner ??
       ((channelId, cumulativeAmountUnits, commitmentKeypair) =>
@@ -243,6 +257,13 @@ export class InferenxClient {
         }
       }
       const delayMs = retryDelaysMs[Math.min(attempt - 1, retryDelaysMs.length - 1)]!;
+      this.onRetry?.({
+        operation: "registerChannel",
+        attempt,
+        maxAttempts,
+        delayMs,
+        reason: lastError,
+      });
       await new Promise((r) => setTimeout(r, delayMs));
     }
 

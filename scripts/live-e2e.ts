@@ -225,6 +225,18 @@ async function main(): Promise<void> {
     network: preset.network,
     rpcUrl: preset.rpcUrl,
     networkPassphrase: preset.networkPassphrase,
+    onRetry: ({ operation, attempt, maxAttempts, delayMs, reason }) => {
+      const shortReason = reason.slice(0, 120);
+      console.log(
+        `   ${c.warn(`[retry ${attempt}/${maxAttempts - 1}]`)} ${c.label(`${operation} hit transient error (${shortReason}); retrying in ${(delayMs / 1000).toFixed(1)}s…`)}`,
+      );
+    },
+    onRpcFallback: ({ operation, fallbackUrl, reason }) => {
+      const shortReason = reason.slice(0, 100);
+      console.log(
+        `   ${c.warn("[rpc fallback]")} ${c.label(`${operation} public RPC failed (${shortReason}); switching to ${fallbackUrl}…`)}`,
+      );
+    },
   });
 
   console.log(c.banner(`=== Inferenx Live E2E (${preset.network.toUpperCase()}) ===`));
@@ -242,7 +254,11 @@ async function main(): Promise<void> {
     defaultAssetContract?: string;
     gatewayRecipientPublicKey?: string;
     minRefundWaitingPeriodLedgers?: number;
+    rpcProxyAvailable?: boolean;
   };
+  if (health.rpcProxyAvailable) {
+    console.log(`${c.label("Fallback: ")} ${c.url(`${preset.gatewayUrl}/v1/rpc`)} ${c.ok("(enabled)")}`);
+  }
 
   if (
     health.status !== "ok" ||

@@ -137,13 +137,15 @@ export function buildDefaultAssetRegistry(
 ): AssetMetadata[] {
   const presets = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
   const result: AssetMetadata[] = [];
-  const seen = new Set<string>();
+  const seenContracts = new Set<string>();
+  const seenCodes = new Set<string>();
 
   if (defaultAssetContractId) {
     const matchedPreset = presets.find((a) => a.contractId === defaultAssetContractId);
     if (matchedPreset) {
       result.push({ ...matchedPreset });
-      seen.add(matchedPreset.contractId);
+      seenContracts.add(matchedPreset.contractId);
+      seenCodes.add(matchedPreset.code);
     } else {
       result.push({
         code: "USDC",
@@ -157,14 +159,16 @@ export function buildDefaultAssetRegistry(
         hasAuthRequired: false,
         enabled: true,
       });
-      seen.add(defaultAssetContractId);
+      seenContracts.add(defaultAssetContractId);
+      seenCodes.add("USDC");
     }
   }
 
   for (const asset of presets) {
-    if (!seen.has(asset.contractId)) {
+    if (!seenContracts.has(asset.contractId) && !seenCodes.has(asset.code)) {
       result.push({ ...asset });
-      seen.add(asset.contractId);
+      seenContracts.add(asset.contractId);
+      seenCodes.add(asset.code);
     }
   }
 
@@ -235,11 +239,17 @@ export function loadAssetRegistryFromEnv(
     if (!Array.isArray(parsed)) {
       throw new TypeError("EXTRA_ASSETS_JSON must be a JSON array of AssetMetadata");
     }
-    const seen = new Set(registry.map((a) => a.contractId));
+    const seenContracts = new Set(registry.map((a) => a.contractId));
+    const seenCodes = new Set(registry.map((a) => a.code));
     for (const item of parsed) {
-      if (item.network === network && !seen.has(item.contractId)) {
+      if (
+        item.network === network &&
+        !seenContracts.has(item.contractId) &&
+        !seenCodes.has(item.code)
+      ) {
         registry.push(item);
-        seen.add(item.contractId);
+        seenContracts.add(item.contractId);
+        seenCodes.add(item.code);
       }
     }
   }

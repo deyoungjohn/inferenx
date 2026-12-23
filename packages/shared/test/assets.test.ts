@@ -61,13 +61,14 @@ describe("SEP-41 asset registry and validation", () => {
     expect(res.errors.length).toBe(3);
   });
 
-  it("hydrates default + extra assets filtered by active network from env", () => {
+  it("hydrates default multi-stablecoins + extra assets filtered by active network from env", () => {
+    const extraContractId = "C" + "E".repeat(55);
     const extra: AssetMetadata[] = [
       {
-        code: "EURC",
-        name: "Euro Coin",
+        code: "USDe",
+        name: "Ethena USDe",
         network: "mainnet",
-        contractId: VALID_CONTRACT_ID,
+        contractId: extraContractId,
         issuer: VALID_ISSUER,
         decimals: 7,
         allowlisted: true,
@@ -76,10 +77,10 @@ describe("SEP-41 asset registry and validation", () => {
         enabled: true,
       },
       {
-        code: "USDT0",
-        name: "USDT0 Testnet",
+        code: "USDe",
+        name: "USDe Testnet",
         network: "testnet",
-        contractId: VALID_CONTRACT_ID,
+        contractId: "C" + "T".repeat(55),
         issuer: "",
         decimals: 7,
         allowlisted: true,
@@ -95,6 +96,12 @@ describe("SEP-41 asset registry and validation", () => {
       EXTRA_ASSETS_JSON: JSON.stringify(extra),
     });
 
-    expect(mainnetRegistry.map((a) => a.code)).toEqual(["USDC", "EURC"]);
+    expect(mainnetRegistry.map((a) => a.code)).toEqual([
+      "USDC",
+      "PYUSD",
+      "USDT0",
+      "EURC",
+      "USDe",
+    ]);
   });
 });

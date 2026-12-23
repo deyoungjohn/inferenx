@@ -257,7 +257,11 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       if (!channelId) {
         throw new Error("No active channelId. Pass channelId or open a channel first.");
       }
-      return client.closeChannel(channelId);
+      const storedSecrets = channelSecrets.get(channelId);
+      const kp =
+        storedSecrets?.commitmentKeypair ??
+        (defaultCommitmentSecret ? Keypair.fromSecret(defaultCommitmentSecret) : undefined);
+      return client.closeChannel(channelId, kp);
     },
   };
 

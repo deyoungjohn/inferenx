@@ -12,10 +12,15 @@ export interface GatewayConfig {
   rpcUrl: string;
   networkPassphrase: string;
   channelFactoryContract: string;
+  expectedChannelWasmHash: string;
   defaultAssetContract: string;
   gatewayRecipientPublicKey: string;
   gatewaySignerSecretKey: string;
   mppSecretKey: string;
+  operatorApiKey: string;
+  publicBaseUrl: string;
+  corsAllowedOrigins: string[];
+  rateLimitMaxPerMinute: number;
   maxChannelDepositUnits: bigint;
   autoSettleThresholdUnits: bigint;
   maxFeeBumpUnits: bigint;
@@ -27,25 +32,29 @@ export interface GatewayConfig {
   allowPublicTestnet: boolean;
 }
 
+const DEV_PLACEHOLDER_MPP_SECRET = "dev-insecure-mpp-secret-replace-in-prod";
+
 export const TESTNET_DEFAULTS = {
   rpcUrl: "",
   networkPassphrase: "Test SDF Network ; September 2015",
   channelFactoryContract: "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN",
-  // Native NATIVE SAC on Testnet (override with Testnet USDC SAC in .env)
+  // Native SAC on Testnet (override with Testnet USDC SAC in .env)
   defaultAssetContract: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
 } as const;
 
 export const MAINNET_DEFAULTS = {
   rpcUrl: "",
-  networkPassphrase: "Public Global L1 Network ; September 2015",
+  networkPassphrase: "",
 } as const;
 
 /**
  * Loads and validates gateway configuration.
  *
- * SECURITY GUARDRAIL: Refuses to start in production (`NODE_ENV=production`) on Testnet
- * unless `ALLOW_PUBLIC_TESTNET=true` is explicitly set. This prevents a funded production
- * OpenRouter API key from ever being drained by free Testnet tokens.
+ * SECURITY GUARDRAILS:
+ * 1. Refuses to start in production (`NODE_ENV=production`) on Testnet unless
+ *    `ALLOW_PUBLIC_TESTNET=true` is explicitly set.
+ * 2. Fails fast in production if required keys, contracts, RPC URL, network
+ *    passphrase (Mainnet), or MPP_SECRET_KEY are missing or use dev placeholders.
  */
 export function loadGatewayConfig(
   env: Record<string, string | undefined> = process.env,
@@ -62,22 +71,27 @@ export function loadGatewayConfig(
     );
   }
 
-  const rpcUrl =
+  const rpcUrl = (
     env.CHAIN_RPC_URL ??
-    (network === "mainnet" ? MAINNET_DEFAULTS.rpcUrl : TESTNET_DEFAULTS.rpcUrl);
-  const networkPassphrase =
+    (network === "mainnet" ? MAINNET_DEFAULTS.rpcUrl : TESTNET_DEFAULTS.rpcUrl)
+  ).trim();
+
+  const networkPassphrase = (
     env.CHAIN_NETWORK_PASSPHRASE ??
     (network === "mainnet"
       ? MAINNET_DEFAULTS.networkPassphrase
-      : TESTNET_DEFAULTS.networkPassphrase);
+      : TESTNET_DEFAULTS.networkPassphrase)
+  ).trim();
 
-  const channelFactoryContract =
+  const channelFactoryContract = (
     env.CHANNEL_FACTORY_CONTRACT ??
-    (network === "testnet" ? TESTNET_DEFAULTS.channelFactoryContract : "");
+    (network === "testnet" ? TESTNET_DEFAULTS.channelFactoryContract : "")
+  ).trim();
 
-  const defaultAssetContract =
+  const defaultAssetContract = (
     env.DEFAULT_ASSET_CONTRACT ??
-    (network === "testnet" ? TESTNET_DEFAULTS.defaultAssetContract : "");
+    (network === "testnet" ? TESTNET_DEFAULTS.defaultAssetContract : "")
+  ).trim();
 
   const assets = loadAssetRegistryFromEnv({
     ...env,
@@ -91,6 +105,50 @@ export function loadGatewayConfig(
       ? upstreamRaw
       : "openrouter";
 
+  const gatewaySignerSecretKey = env.GATEWAY_SIGNER_SECRET_KEY?.trim() ?? "";
+  const gatewayRecipientPublicKey = (() => {
+    const explicit = env.GATEWAY_RECIPIENT_PUBLIC_KEY?.trim() ?? "";
+    if (explicit && StrKey.isValidEd25519PublicKey(explicit)) return explicit;
+    if (explicit) {
+      console.warn(
+        `[inferenx-gateway] Ignoring invalid GATEWAY_RECIPIENT_PUBLIC_KEY (${explicit.length} chars); falling back to GATEWAY_SIGNER_SECRET_KEY.`,
+      );
+    }
+    if (gatewaySignerSecretKey.startsWith("S")) {
+      try {
+        return Keypair.fromSecret(gatewaySignerSecretKey).publicKey();
+      } catch {
+        return "";
+      }
+    }
+    return "";
+  })();
+
+  const mppSecretKey = (env.MPP_SECRET_KEY ?? DEV_PLACEHOLDER_MPP_SECRET).trim();
+
+  if (nodeEnv === "production") {
+    const missing: string[] = [];
+    if (!gatewayRecipientPublicKey) missing.push("GATEWAY_RECIPIENT_PUBLIC_KEY");
+    if (!gatewaySignerSecretKey) missing.push("GATEWAY_SIGNER_SECRET_KEY");
+    if (!channelFactoryContract) missing.push("CHANNEL_FACTORY_CONTRACT");
+    if (!defaultAssetContract) missing.push("DEFAULT_ASSET_CONTRACT");
+    if (!rpcUrl) missing.push("CHAIN_RPC_URL");
+    if (!networkPassphrase) missing.push("CHAIN_NETWORK_PASSPHRASE");
+    if (!mppSecretKey || mppSecretKey === DEV_PLACEHOLDER_MPP_SECRET) {
+      missing.push("MPP_SECRET_KEY (non-placeholder)");
+    }
+    if (missing.length > 0) {
+      throw new Error(
+        `SECURITY GUARDRAIL: Missing required production configuration: ${missing.join(", ")}`,
+      );
+    }
+  }
+
+  const corsAllowedOrigins = (env.CORS_ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
   return {
     nodeEnv,
     port: Number(env.PORT ?? "8787"),
@@ -98,27 +156,15 @@ export function loadGatewayConfig(
     rpcUrl,
     networkPassphrase,
     channelFactoryContract,
+    expectedChannelWasmHash: env.EXPECTED_CHANNEL_WASM_HASH?.trim().toLowerCase() ?? "",
     defaultAssetContract,
-    gatewayRecipientPublicKey: (() => {
-      const explicit = env.GATEWAY_RECIPIENT_PUBLIC_KEY?.trim() ?? "";
-      if (explicit && StrKey.isValidEd25519PublicKey(explicit)) return explicit;
-      if (explicit) {
-        console.warn(
-          `[inferenx-gateway] Ignoring invalid GATEWAY_RECIPIENT_PUBLIC_KEY (${explicit.length} chars); falling back to GATEWAY_SIGNER_SECRET_KEY.`,
-        );
-      }
-      const secret = env.GATEWAY_SIGNER_SECRET_KEY?.trim() ?? "";
-      if (secret.startsWith("S")) {
-        try {
-          return Keypair.fromSecret(secret).publicKey();
-        } catch {
-          return "";
-        }
-      }
-      return "";
-    })(),
-    gatewaySignerSecretKey: env.GATEWAY_SIGNER_SECRET_KEY?.trim() ?? "",
-    mppSecretKey: env.MPP_SECRET_KEY ?? "dev-insecure-mpp-secret-replace-in-prod",
+    gatewayRecipientPublicKey,
+    gatewaySignerSecretKey,
+    mppSecretKey,
+    operatorApiKey: env.OPERATOR_API_KEY?.trim() ?? "",
+    publicBaseUrl: env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, "") ?? "",
+    corsAllowedOrigins,
+    rateLimitMaxPerMinute: Math.max(10, Number(env.RATE_LIMIT_MAX_PER_MINUTE ?? "120")),
     maxChannelDepositUnits: BigInt(env.MAX_CHANNEL_DEPOSIT_UNITS ?? "50000000"),
     autoSettleThresholdUnits: BigInt(env.AUTO_SETTLE_THRESHOLD_UNITS ?? "20000000"),
     maxFeeBumpUnits: BigInt(env.MAX_FEE_BUMP_UNITS ?? "1000000"),

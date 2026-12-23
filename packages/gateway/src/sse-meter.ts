@@ -81,6 +81,7 @@ export interface StreamMeterContext {
   request: UpstreamChatRequest;
   mode: "stream-checkpoint" | "turn-based";
   promptTokensEstimate: number;
+  reservedUnits?: bigint;
   store: ChannelStore;
   upstream: UpstreamProvider;
   commitNotifier: CommitNotifier;
@@ -112,6 +113,17 @@ function formatOpenAiChunk(
 
 function formatNamedSseEvent(eventName: string, data: unknown): string {
   return `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+function sanitizeUpstreamError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes("(429)") || raw.includes("429")) {
+    return "Upstream provider is temporarily rate-limited (HTTP 429). Please retry shortly.";
+  }
+  if (raw.includes("(503)") || raw.includes("503")) {
+    return "Upstream provider is temporarily unavailable (HTTP 503). Please retry shortly.";
+  }
+  return "Upstream inference request failed. Please retry.";
 }
 
 /**
@@ -159,6 +171,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
   const requestId = `req_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const streamId = `str_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const abortController = new AbortController();
+  const reservedUnits = ctx.reservedUnits ?? 0n;
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -170,10 +183,15 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
       let finalPromptTokens = ctx.promptTokensEstimate;
       let finalCompletionTokens = 0;
       let paymentAborted = false;
+      let reconciled = false;
       let nextCheckpointAt = ctx.metering.checkpointIntervalTokens;
 
       const initialChannel = await ctx.store.getChannel(ctx.channelId);
       const baseBilledUnits = BigInt(initialChannel?.billedUnits ?? "0");
+      const otherReservedUnits =
+        BigInt(initialChannel?.reservedUnits ?? "0") > reservedUnits
+          ? BigInt(initialChannel?.reservedUnits ?? "0") - reservedUnits
+          : 0n;
 
       try {
         for await (const chunk of ctx.upstream.streamChatCompletion(
@@ -185,7 +203,9 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
             if (chunk.content.length > 0) {
               enqueue(formatOpenAiChunk(requestId, ctx.model.id, chunk.content, null));
             } else if (chunk.reasoning) {
-              enqueue(formatNamedSseEvent("mpp_thinking", { streamId, tokensEmitted: emittedTokens }));
+              enqueue(
+                formatNamedSseEvent("mpp_thinking", { streamId, tokensEmitted: emittedTokens }),
+              );
             }
 
             // Mode A: enforce mid-stream checkpoints every checkpointIntervalTokens
@@ -197,7 +217,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                 ctx.model.inputPriceUnitsPer1M,
                 ctx.model.outputPriceUnitsPer1M,
               );
-              const requiredCumulative = baseBilledUnits + projectedTurnCost;
+              const requiredCumulative = baseBilledUnits + otherReservedUnits + projectedTurnCost;
 
               const currentRec = await ctx.store.getChannel(ctx.channelId);
               const currentCommitted = BigInt(currentRec?.latestCommittedUnits ?? "0");
@@ -255,12 +275,14 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
           ctx.model.outputPriceUnitsPer1M,
         );
 
-        const updatedChannel = await ctx.store.recordBilledUsage(
+        const updatedChannel = await ctx.store.reconcileBudget(
           ctx.channelId,
+          reservedUnits,
           exactCostUnits,
           finalPromptTokens,
           finalCompletionTokens,
         );
+        reconciled = true;
 
         const receipt: SignedMppReceipt = signReceipt(
           {
@@ -279,10 +301,22 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         enqueue(formatNamedSseEvent("mpp_receipt", receipt));
         enqueue("data: [DONE]\n\n");
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Upstream stream error";
-        enqueue(formatNamedSseEvent("error", { error: "UPSTREAM_ERROR", message }));
+        console.error("[inferenx-gateway] Upstream stream error:", err);
+        if (!reconciled && reservedUnits > 0n) {
+          await ctx.store.reconcileBudget(ctx.channelId, reservedUnits, 0n, 0, 0).catch(() => {});
+          reconciled = true;
+        }
+        enqueue(
+          formatNamedSseEvent("error", {
+            error: "UPSTREAM_ERROR",
+            message: sanitizeUpstreamError(err),
+          }),
+        );
         enqueue("data: [DONE]\n\n");
       } finally {
+        if (!reconciled && reservedUnits > 0n) {
+          await ctx.store.reconcileBudget(ctx.channelId, reservedUnits, 0n, 0, 0).catch(() => {});
+        }
         controller.close();
       }
     },
@@ -301,6 +335,7 @@ export async function runNonStreamingCompletion(ctx: {
   model: InternalModelConfig;
   request: UpstreamChatRequest;
   promptTokensEstimate: number;
+  reservedUnits?: bigint;
   store: ChannelStore;
   upstream: UpstreamProvider;
   receiptSigner: Keypair;
@@ -309,70 +344,80 @@ export async function runNonStreamingCompletion(ctx: {
   receipt: SignedMppReceipt;
 }> {
   const requestId = `req_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  const reservedUnits = ctx.reservedUnits ?? 0n;
   let content = "";
   let finishReason = "stop";
   let promptTokens = ctx.promptTokensEstimate;
   let completionTokens = 0;
+  let reconciled = false;
 
-  for await (const chunk of ctx.upstream.streamChatCompletion(ctx.request)) {
-    if (chunk.type === "delta") {
-      content += chunk.content;
-      completionTokens += chunk.tokensDelta;
-    } else if (chunk.type === "done") {
-      finishReason = chunk.finishReason;
-      promptTokens = chunk.promptTokens;
-      completionTokens = chunk.completionTokens;
+  try {
+    for await (const chunk of ctx.upstream.streamChatCompletion(ctx.request)) {
+      if (chunk.type === "delta") {
+        content += chunk.content;
+        completionTokens += chunk.tokensDelta;
+      } else if (chunk.type === "done") {
+        finishReason = chunk.finishReason;
+        promptTokens = chunk.promptTokens;
+        completionTokens = chunk.completionTokens;
+      }
     }
-  }
 
-  const exactCostUnits = calculateTokenCostUnits(
-    promptTokens,
-    completionTokens,
-    ctx.model.inputPriceUnitsPer1M,
-    ctx.model.outputPriceUnitsPer1M,
-  );
-
-  const updated = await ctx.store.recordBilledUsage(
-    ctx.channelId,
-    exactCostUnits,
-    promptTokens,
-    completionTokens,
-  );
-
-  const receipt = signReceipt(
-    {
-      requestId,
-      channelId: ctx.channelId,
-      model: ctx.model.id,
+    const exactCostUnits = calculateTokenCostUnits(
       promptTokens,
       completionTokens,
-      costUnits: exactCostUnits.toString(),
-      cumulativeCommittedUnits: updated?.latestCommittedUnits ?? "0",
-      timestamp: new Date().toISOString(),
-    },
-    ctx.receiptSigner,
-  );
+      ctx.model.inputPriceUnitsPer1M,
+      ctx.model.outputPriceUnitsPer1M,
+    );
 
-  return {
-    receipt,
-    body: {
-      id: requestId,
-      object: "chat.completion",
-      created: Math.floor(Date.now() / 1000),
-      model: ctx.model.id,
-      choices: [
-        {
-          index: 0,
-          message: { role: "assistant", content },
-          finish_reason: finishReason,
-        },
-      ],
-      usage: {
-        prompt_tokens: promptTokens,
-        completion_tokens: completionTokens,
-        total_tokens: promptTokens + completionTokens,
+    const updated = await ctx.store.reconcileBudget(
+      ctx.channelId,
+      reservedUnits,
+      exactCostUnits,
+      promptTokens,
+      completionTokens,
+    );
+    reconciled = true;
+
+    const receipt = signReceipt(
+      {
+        requestId,
+        channelId: ctx.channelId,
+        model: ctx.model.id,
+        promptTokens,
+        completionTokens,
+        costUnits: exactCostUnits.toString(),
+        cumulativeCommittedUnits: updated?.latestCommittedUnits ?? "0",
+        timestamp: new Date().toISOString(),
       },
-      inferenx_receipt: receipt,
-    },
-  };
+      ctx.receiptSigner,
+    );
+
+    return {
+      receipt,
+      body: {
+        id: requestId,
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: ctx.model.id,
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content },
+            finish_reason: finishReason,
+          },
+        ],
+        usage: {
+          prompt_tokens: promptTokens,
+          completion_tokens: completionTokens,
+          total_tokens: promptTokens + completionTokens,
+        },
+        inferenx_receipt: receipt,
+      },
+    };
+  } finally {
+    if (!reconciled && reservedUnits > 0n) {
+      await ctx.store.reconcileBudget(ctx.channelId, reservedUnits, 0n, 0, 0).catch(() => {});
+    }
+  }
 }

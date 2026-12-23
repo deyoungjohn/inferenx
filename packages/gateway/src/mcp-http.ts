@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
 import {
+  ContractIdSchema,
+  UnitsStringSchema,
+  calculateTokenCostUnits,
+  verifyChannelAuthHeaders,
+} from "@inferenx/shared";
+import {
   Account,
   Contract,
   Keypair,
@@ -9,8 +15,8 @@ import {
   rpc,
   scValToNative,
 } from "@stellar/stellar-sdk";
-import { calculateTokenCostUnits } from "@inferenx/shared";
 import type { Hono } from "hono";
+import { z } from "zod";
 import type { ChainChannelService } from "./chain-channel.js";
 import type { GatewayConfig } from "./config.js";
 import { type ModelCatalog, serializeModelPricing } from "./models.js";
@@ -36,8 +42,24 @@ interface JsonRpcRequest {
 
 const PROTOCOL_VERSION = "2025-03-26";
 const SERVER_INFO = { name: "inferenx-mcp", version: "0.1.0" };
-const SIMULATION_DUMMY_ACCOUNT =
-  "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
+const McpChatArgsSchema = z.object({
+  channelId: ContractIdSchema,
+  prompt: z.string().trim().min(1).max(32_000),
+  model: z.string().min(1).optional(),
+  systemPrompt: z.string().max(8_000).optional(),
+  maxTokens: z.number().int().min(1).max(32_768).default(512),
+  authTimestamp: z.string().regex(/^\d+$/),
+  authSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i),
+  commitmentCumulativeUnits: UnitsStringSchema.optional(),
+  commitmentSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i).optional(),
+});
+
+const McpAuthChannelArgsSchema = z.object({
+  channelId: ContractIdSchema,
+  authTimestamp: z.string().regex(/^\d+$/),
+  authSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i),
+});
 
 function buildToolList(isTestnet: boolean) {
   const tools = [
@@ -73,7 +95,7 @@ function buildToolList(isTestnet: boolean) {
           {
             name: "inferenx_open_testnet_channel",
             description:
-              "Zero-setup Testnet sandbox helper: funds an ephemeral Testnet wallet via faucet, opens a 1-way payment channel on-chain, registers it with the gateway, and returns channelId + commitmentSecret so the agent can immediately call inferenx_chat.",
+              "Zero-setup Testnet sandbox helper: funds an ephemeral Testnet wallet via faucet, opens a 1-way payment channel on-chain, registers it with the gateway, and returns channelId + commitmentKeypair for local signing.",
             inputSchema: {
               type: "object",
               properties: {
@@ -104,7 +126,7 @@ function buildToolList(isTestnet: boolean) {
     {
       name: "inferenx_chat",
       description:
-        "Run a pay-per-token LLM completion over an open Inferenx payment channel. Returns the clean final answer in content and separates billing/receipt telemetry into structuredContent.",
+        "Run a pay-per-token LLM completion over an open Inferenx payment channel. Clients sign auth and commitments locally (private keys are never sent over HTTP). Returns clean final answer in content and billing/receipt telemetry in structuredContent.",
       inputSchema: {
         type: "object",
         properties: {
@@ -126,21 +148,33 @@ function buildToolList(isTestnet: boolean) {
           },
           maxTokens: {
             type: "integer",
-            description: "Optional maximum output tokens (default 512).",
+            description: "Maximum output tokens (1..32768, default 512).",
           },
-          commitmentSecret: {
+          authTimestamp: {
+            type: "string",
+            description: "Unix epoch milliseconds signed for proof-of-possession.",
+          },
+          authSignatureHex: {
             type: "string",
             description:
-              "Optional S... commitment secret key to auto-authorize the turn commitment if the channel needs additional prepaid credit.",
+              "64-byte hex ed25519 signature over inferenx:auth:v1:POST:/mcp/inferenx_chat:<channelId>:<authTimestamp>.",
+          },
+          commitmentCumulativeUnits: {
+            type: "string",
+            description: "Optional pre-signed cumulative commitment amount in base units.",
+          },
+          commitmentSignatureHex: {
+            type: "string",
+            description: "Optional 64-byte hex ed25519 signature for commitmentCumulativeUnits.",
           },
         },
-        required: ["channelId", "prompt"],
+        required: ["channelId", "prompt", "authTimestamp", "authSignatureHex"],
       },
     },
     {
       name: "inferenx_settle_channel",
       description:
-        "Trigger incremental on-chain settle() on an open channel without closing it.",
+        "Trigger incremental on-chain settle() on an open channel without closing it (requires proof-of-possession signature).",
       inputSchema: {
         type: "object",
         properties: {
@@ -148,14 +182,23 @@ function buildToolList(isTestnet: boolean) {
             type: "string",
             description: "56-character C... payment channel contract ID.",
           },
+          authTimestamp: {
+            type: "string",
+            description: "Unix epoch milliseconds signed for proof-of-possession.",
+          },
+          authSignatureHex: {
+            type: "string",
+            description:
+              "64-byte hex ed25519 signature over inferenx:auth:v1:POST:/mcp/inferenx_settle_channel:<channelId>:<authTimestamp>.",
+          },
         },
-        required: ["channelId"],
+        required: ["channelId", "authTimestamp", "authSignatureHex"],
       },
     },
     {
       name: "inferenx_close_channel",
       description:
-        "Cooperatively close an Inferenx payment channel, settling earned funds and refunding the remaining deposit to the funder.",
+        "Cooperatively close an Inferenx payment channel, settling earned funds and refunding the remaining deposit to the funder (requires proof-of-possession signature).",
       inputSchema: {
         type: "object",
         properties: {
@@ -163,114 +206,79 @@ function buildToolList(isTestnet: boolean) {
             type: "string",
             description: "56-character C... payment channel contract ID.",
           },
+          authTimestamp: {
+            type: "string",
+            description: "Unix epoch milliseconds signed for proof-of-possession.",
+          },
+          authSignatureHex: {
+            type: "string",
+            description:
+              "64-byte hex ed25519 signature over inferenx:auth:v1:POST:/mcp/inferenx_close_channel:<channelId>:<authTimestamp>.",
+          },
         },
-        required: ["channelId"],
+        required: ["channelId", "authTimestamp", "authSignatureHex"],
       },
     },
   ];
   return tools;
 }
 
-async function signCommitmentRpc(
-  config: GatewayConfig,
-  channelId: string,
-  cumulativeAmountUnits: bigint,
-  commitmentKeypair: Keypair,
-): Promise<string> {
-  const server = new rpc.Server(config.rpcUrl);
-  const ch = new Contract(channelId);
-  const dummy = new Account(SIMULATION_DUMMY_ACCOUNT, "0");
-  const simTx = new TransactionBuilder(dummy, {
-    fee: "100",
-    networkPassphrase: config.networkPassphrase,
-  })
-    .addOperation(
-      ch.call("prepare_commitment", nativeToScVal(cumulativeAmountUnits, { type: "i128" })),
-    )
-    .setTimeout(30)
-    .build();
-  const sim = await server.simulateTransaction(simTx);
-  if (rpc.Api.isSimulationError(sim) || !sim.result?.retval) {
-    throw new Error(
-      `prepare_commitment failed: ${rpc.Api.isSimulationError(sim) ? sim.error : "missing retval"}`,
-    );
-  }
-  const rawBytes = scValToNative(sim.result.retval) as Uint8Array;
-  const sig = commitmentKeypair.sign(Buffer.from(rawBytes));
-  return Buffer.from(sig).toString("hex");
+function jsonRpcOk(id: string | number | null | undefined, result: unknown) {
+  return { jsonrpc: "2.0", id: id ?? null, result };
 }
 
-function parseDecimalToUnits(decimalStr: string): bigint {
-  const cleaned = decimalStr.trim();
-  const [wholePart = "0", fracPart = ""] = cleaned.split(".");
-  const whole = BigInt(wholePart || "0");
-  const frac = BigInt(fracPart.padEnd(7, "0").slice(0, 7));
-  return whole * 10_000_000n + frac;
-}
-
-function jsonRpcOk(id: string | number | null, result: unknown) {
-  return { jsonrpc: "2.0", id, result };
-}
-
-function jsonRpcErr(id: string | number | null, code: number, message: string) {
-  return { jsonrpc: "2.0", id, error: { code, message } };
+function jsonRpcErr(id: string | number | null | undefined, code: number, message: string) {
+  return { jsonrpc: "2.0", id: id ?? null, error: { code, message } };
 }
 
 function toolOk(text: string, structuredContent?: Record<string, unknown>) {
   return {
     content: [{ type: "text", text }],
     ...(structuredContent ? { structuredContent } : {}),
+    isError: false,
   };
 }
 
 function toolErr(message: string) {
   return {
-    isError: true,
     content: [{ type: "text", text: message }],
+    isError: true,
   };
 }
 
 /**
- * Mounts a stateless MCP 2025-03-26 Streamable HTTP endpoint at `/mcp`
- * so any remote MCP client (Claude Code, Cursor, Windsurf, OpenAI Agents, etc.)
- * can connect directly with a single URL and zero repo cloning.
+ * Mounts a stateless MCP Streamable HTTP endpoint (`POST /mcp`, `GET /mcp`, `DELETE /mcp`)
+ * directly on the Inferenx gateway so remote AI agents can connect over HTTPS without cloning
+ * or transmitting private keys over the wire.
  */
 export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
   const { config, store, chain, upstream, modelCatalog, receiptSigner } = deps;
+  const faucetBuckets = new Map<string, { count: number; resetAt: number }>();
 
   app.get("/mcp", (c) => {
-    return c.json(
-      {
-        name: SERVER_INFO.name,
-        version: SERVER_INFO.version,
-        protocolVersion: PROTOCOL_VERSION,
-        transport: "streamable-http",
-        network: config.network,
-        endpoint: "/mcp",
-        usage: "Send MCP JSON-RPC 2.0 requests via POST /mcp (initialize, tools/list, tools/call).",
-      },
-      200,
-    );
+    return c.json({
+      name: SERVER_INFO.name,
+      version: SERVER_INFO.version,
+      protocolVersion: PROTOCOL_VERSION,
+      transport: "streamable-http",
+      endpoint: "/mcp",
+      network: config.network,
+      tools: buildToolList(config.network === "testnet").map((t) => t.name),
+    });
   });
 
-  app.delete("/mcp", (c) => c.body(null, 200));
+  app.delete("/mcp", (c) => c.body(null, 204));
 
   app.post("/mcp", async (c) => {
-    const body = (await c.req.json().catch(() => null)) as JsonRpcRequest | null;
-    if (!body || typeof body.method !== "string") {
-      return c.json(jsonRpcErr(null, -32600, "Invalid JSON-RPC request"), 400);
+    const raw = (await c.req.json().catch(() => null)) as JsonRpcRequest | null;
+    if (!raw || typeof raw !== "object" || raw.jsonrpc !== "2.0" || !raw.method) {
+      return c.json(jsonRpcErr(null, -32600, "Invalid JSON-RPC 2.0 request"), 400);
     }
 
-    const id = body.id ?? null;
-    const method = body.method;
-    const params = body.params ?? {};
+    const { id, method, params = {} } = raw;
 
-    if (method === "notifications/initialized" || method.startsWith("notifications/")) {
+    if (method === "notifications/initialized" || method === "notifications/cancelled") {
       return c.body(null, 202);
-    }
-
-    if (method === "ping") {
-      return c.json(jsonRpcOk(id, {}), 200);
     }
 
     if (method === "initialize") {
@@ -284,8 +292,17 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
       );
     }
 
+    if (method === "ping") {
+      return c.json(jsonRpcOk(id, {}), 200);
+    }
+
     if (method === "tools/list") {
-      return c.json(jsonRpcOk(id, { tools: buildToolList(config.network === "testnet") }), 200);
+      return c.json(
+        jsonRpcOk(id, {
+          tools: buildToolList(config.network === "testnet"),
+        }),
+        200,
+      );
     }
 
     if (method === "tools/call") {
@@ -307,33 +324,21 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
         }
 
         if (toolName === "inferenx_list_models") {
-          const limit = Math.min(100, Math.max(1, Number(args.limit ?? 20)));
+          const limit = Math.min(Math.max(Number(args.limit ?? 20), 1), 100);
           const onlyFree =
             typeof args.onlyFree === "boolean" ? args.onlyFree : config.network === "testnet";
-          const all = await modelCatalog.listModels();
-          const filtered = onlyFree
-            ? all.filter(
-                (m) =>
-                  m.id === "openrouter/free" ||
-                  m.id.endsWith(":free") ||
-                  (m.inputPriceUnitsPer1M === 0n && m.outputPriceUnitsPer1M === 0n),
-              )
-            : all;
-          const items = filtered
-            .filter((m) => !m.id.startsWith("~") && !m.id.startsWith("scaledown/toolcall"))
-            .slice(0, limit)
-            .map(serializeModelPricing);
-          return c.json(
-            jsonRpcOk(
-              id,
-              toolOk(JSON.stringify({ network: config.network, count: items.length, models: items }, null, 2), {
-                network: config.network,
-                count: items.length,
-                models: items,
-              }),
-            ),
-            200,
-          );
+          let models = await modelCatalog.listModels();
+          if (onlyFree) {
+            models = models.filter(
+              (m) =>
+                m.id === "openrouter/free" ||
+                m.id.endsWith(":free") ||
+                (m.inputPriceUnitsPer1M === 0n && m.outputPriceUnitsPer1M === 0n),
+            );
+          }
+          const items = models.slice(0, limit).map(serializeModelPricing);
+          const payload = { network: config.network, count: items.length, models: items };
+          return c.json(jsonRpcOk(id, toolOk(JSON.stringify(payload, null, 2), payload)), 200);
         }
 
         if (toolName === "inferenx_open_testnet_channel") {
@@ -343,20 +348,36 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               200,
             );
           }
+          const ip =
+            c.req.header("cf-connecting-ip") ??
+            c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ??
+            "local";
+          const now = Date.now();
+          const bucket = faucetBuckets.get(ip);
+          if (!bucket || now >= bucket.resetAt) {
+            faucetBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
+          } else {
+            bucket.count += 1;
+            if (bucket.count > 5) {
+              return c.json(
+                jsonRpcOk(id, toolErr("Rate limit exceeded for Testnet faucet channel creation.")),
+                200,
+              );
+            }
+          }
+
           const faucetUrl = process.env.FAUCET_URL?.trim();
-          if (!faucetUrl) {
+          if (!faucetUrl || !config.rpcUrl) {
             return c.json(
-              jsonRpcOk(id, toolErr("FAUCET_URL is not configured on this gateway.")),
+              jsonRpcOk(id, toolErr("Gateway missing FAUCET_URL or CHAIN_RPC_URL on Testnet.")),
               200,
             );
           }
-          const depositUnits = parseDecimalToUnits(String(args.depositDecimal ?? "1.0"));
-          if (depositUnits <= 0n || depositUnits > config.maxChannelDepositUnits) {
+          const depositDecimal = String(args.depositDecimal ?? "1.0");
+          const depositUnits = BigInt(Math.max(1, Math.round(Number(depositDecimal) * 1e7)));
+          if (depositUnits > config.maxChannelDepositUnits) {
             return c.json(
-              jsonRpcOk(
-                id,
-                toolErr(`Deposit must be > 0 and <= ${config.maxChannelDepositUnits.toString()} units.`),
-              ),
+              jsonRpcOk(id, toolErr("Requested deposit exceeds gateway deposit cap.")),
               200,
             );
           }
@@ -365,28 +386,29 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           const commitKp = Keypair.random();
           const fRes = await fetch(`${faucetUrl}?addr=${encodeURIComponent(funder.publicKey())}`);
           if (!fRes.ok) {
-            return c.json(jsonRpcOk(id, toolErr(`Testnet faucet failed (${fRes.status}).`)), 200);
+            return c.json(jsonRpcOk(id, toolErr(`Testnet faucet returned HTTP ${fRes.status}`)), 200);
           }
 
           const server = new rpc.Server(config.rpcUrl);
           const account = await server.getAccount(funder.publicKey());
           const factory = new Contract(config.channelFactoryContract);
-          const salt = new Uint8Array(randomBytes(32));
+          const salt = randomBytes(32);
+          const passphrase = config.networkPassphrase || Networks.TESTNET;
 
           const rawTx = new TransactionBuilder(account, {
-            fee: "100",
-            networkPassphrase: Networks.TESTNET,
+            fee: "100000",
+            networkPassphrase: passphrase,
           })
             .addOperation(
               factory.call(
                 "open",
-                nativeToScVal(salt, { type: "bytes" }),
-                nativeToScVal(config.defaultAssetContract, { type: "address" }),
                 nativeToScVal(funder.publicKey(), { type: "address" }),
-                nativeToScVal(commitKp.rawPublicKey(), { type: "bytes" }),
                 nativeToScVal(config.gatewayRecipientPublicKey, { type: "address" }),
+                nativeToScVal(config.defaultAssetContract, { type: "address" }),
                 nativeToScVal(depositUnits, { type: "i128" }),
                 nativeToScVal(10, { type: "u32" }),
+                nativeToScVal(Buffer.from(commitKp.rawPublicKey()), { type: "bytes" }),
+                nativeToScVal(salt, { type: "bytes" }),
               ),
             )
             .setTimeout(60)
@@ -396,34 +418,37 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           prepared.sign(funder);
           const sendRes = await server.sendTransaction(prepared);
           if (sendRes.status === "ERROR") {
-            return c.json(jsonRpcOk(id, toolErr("Channel open transaction submission failed.")), 200);
+            return c.json(jsonRpcOk(id, toolErr("Channel open transaction rejected by RPC.")), 200);
           }
 
           let channelId = "";
-          for (let i = 0; i < 30; i += 1) {
-            const st = await server.getTransaction(sendRes.hash);
-            if (st.status === rpc.Api.GetTransactionStatus.SUCCESS && st.returnValue) {
-              channelId = String(scValToNative(st.returnValue));
+          for (let i = 0; i < 20; i++) {
+            const txInfo = await server.getTransaction(sendRes.hash);
+            if (txInfo.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+              if (txInfo.returnValue) {
+                channelId = String(scValToNative(txInfo.returnValue));
+              }
               break;
             }
-            if (st.status === rpc.Api.GetTransactionStatus.FAILED) {
-              return c.json(jsonRpcOk(id, toolErr(`Channel open tx failed (${sendRes.hash}).`)), 200);
+            if (txInfo.status === rpc.Api.GetTransactionStatus.FAILED) {
+              return c.json(jsonRpcOk(id, toolErr("Channel open transaction failed on-chain.")), 200);
             }
-            await new Promise((r) => setTimeout(r, 1500));
+            await new Promise((r) => setTimeout(r, 1000));
           }
+
           if (!channelId) {
-            return c.json(jsonRpcOk(id, toolErr("Timed out waiting for channel confirmation.")), 200);
+            return c.json(jsonRpcOk(id, toolErr("Timed out waiting for channel open tx.")), 200);
           }
 
           const onChain = await chain.getOnChainState(channelId);
-          await store.registerChannel({
+          await store.registerChannelIfAbsent({
             channelId,
             network: config.network,
             token: onChain.token,
-            assetCode: "NATIVE",
+            assetCode: config.assets[0]?.code ?? "NATIVE",
             funder: onChain.from,
             recipient: onChain.to,
-            commitmentKey: commitKp.publicKey(),
+            commitmentKey: onChain.commitmentKey ?? commitKp.publicKey(),
             depositedUnits: onChain.depositedUnits.toString(),
             withdrawnUnits: onChain.withdrawnUnits.toString(),
             latestCommittedUnits: onChain.withdrawnUnits.toString(),
@@ -432,6 +457,8 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             refundWaitingPeriodLedgers: onChain.refundWaitingPeriodLedgers,
             closeEffectiveAtLedger: null,
             closeSends: 0,
+            billedUnits: "0",
+            reservedUnits: "0",
             tokensMetered: 0,
             updatedAt: new Date().toISOString(),
           });
@@ -449,6 +476,9 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
 
         if (toolName === "inferenx_channel_status") {
           const channelId = String(args.channelId ?? "");
+          if (!ContractIdSchema.safeParse(channelId).success) {
+            return c.json(jsonRpcOk(id, toolErr("Invalid channelId format.")), 200);
+          }
           const stored = await store.getChannel(channelId);
           if (!stored) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
@@ -462,25 +492,33 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             latestCommittedUnits: stored.latestCommittedUnits,
             billedUnits: stored.billedUnits ?? "0",
             tokensMetered: stored.tokensMetered,
+            closeEffectiveAtLedger: stored.closeEffectiveAtLedger,
             updatedAt: stored.updatedAt,
           };
           return c.json(jsonRpcOk(id, toolOk(JSON.stringify(payload, null, 2), payload)), 200);
         }
 
         if (toolName === "inferenx_chat") {
-          const channelId = String(args.channelId ?? "");
-          const prompt = String(args.prompt ?? "").trim();
-          const modelId = String(
-            args.model ?? (config.network === "testnet" ? "openrouter/free" : "openai/gpt-4o-mini"),
-          );
-          const systemPrompt = typeof args.systemPrompt === "string" ? args.systemPrompt : undefined;
-          const maxTokens = typeof args.maxTokens === "number" ? args.maxTokens : 512;
-          const commitmentSecret =
-            typeof args.commitmentSecret === "string" ? args.commitmentSecret.trim() : "";
-
-          if (!channelId || !prompt) {
-            return c.json(jsonRpcOk(id, toolErr("Both channelId and prompt are required.")), 200);
+          const parsed = McpChatArgsSchema.safeParse(args);
+          if (!parsed.success) {
+            return c.json(
+              jsonRpcOk(id, toolErr("Invalid arguments for inferenx_chat.")),
+              200,
+            );
           }
+          const {
+            channelId,
+            prompt,
+            systemPrompt,
+            maxTokens,
+            authTimestamp,
+            authSignatureHex,
+            commitmentCumulativeUnits,
+            commitmentSignatureHex,
+          } = parsed.data;
+          const modelId =
+            parsed.data.model ??
+            (config.network === "testnet" ? "openrouter/free" : "openai/gpt-4o-mini");
 
           const model = await modelCatalog.resolveModel(modelId);
           if (!model) {
@@ -492,7 +530,10 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             (model.inputPriceUnitsPer1M === 0n && model.outputPriceUnitsPer1M === 0n);
           if (config.network === "testnet" && Boolean(config.openRouterApiKey) && !isFreeModel) {
             return c.json(
-              jsonRpcOk(id, toolErr("Only free models are accepted on Testnet (e.g. openrouter/free).")),
+              jsonRpcOk(
+                id,
+                toolErr("Only free models are accepted on Testnet (e.g. openrouter/free)."),
+              ),
               200,
             );
           }
@@ -501,8 +542,47 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!stored) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} is not registered.`)), 200);
           }
-          if (stored.status !== "OPEN") {
-            return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} is ${stored.status}.`)), 200);
+          const auth = verifyChannelAuthHeaders({
+            method: "POST",
+            path: "/mcp/inferenx_chat",
+            channelId,
+            commitmentPublicKey: stored.commitmentKey,
+            timestamp: authTimestamp,
+            signatureHex: authSignatureHex,
+          });
+          if (!auth.valid) {
+            return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
+          }
+          if (stored.status !== "OPEN" || stored.closeEffectiveAtLedger !== null) {
+            return c.json(
+              jsonRpcOk(id, toolErr(`Channel ${channelId} is not open (${stored.status}).`)),
+              200,
+            );
+          }
+
+          if (commitmentCumulativeUnits && commitmentSignatureHex) {
+            const amount = BigInt(commitmentCumulativeUnits);
+            const verification = await chain.verifyCommitment(
+              channelId,
+              stored.commitmentKey,
+              amount,
+              commitmentSignatureHex,
+            );
+            if (!verification.valid) {
+              return c.json(
+                jsonRpcOk(id, toolErr("Invalid commitment signature for channel.")),
+                200,
+              );
+            }
+            const cas = await store.compareAndSwapCommitment(
+              channelId,
+              amount,
+              commitmentSignatureHex,
+              0,
+            );
+            if (!cas.ok) {
+              return c.json(jsonRpcOk(id, toolErr(`Commitment rejected: ${cas.reason}`)), 200);
+            }
           }
 
           const messages = [
@@ -516,40 +596,21 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             model.inputPriceUnitsPer1M,
             model.outputPriceUnitsPer1M,
           );
-          const billedUnits = BigInt(stored.billedUnits ?? "0");
-          const committedUnits = BigInt(stored.latestCommittedUnits);
-          const requiredCumulative = billedUnits + turnCostUnits;
 
-          if (committedUnits < requiredCumulative) {
-            if (!commitmentSecret) {
-              return c.json(
-                jsonRpcOk(
-                  id,
-                  toolErr(
-                    `Payment required: channel needs cumulative commitment >= ${requiredCumulative.toString()} units (current=${committedUnits.toString()}). Submit POST /v1/channels/${channelId}/commit or pass commitmentSecret.`,
-                  ),
+          const reservation = await store.reserveBudget(channelId, turnCostUnits);
+          if (!reservation.ok) {
+            const cur = reservation.record ?? stored;
+            const needed =
+              BigInt(cur.billedUnits ?? "0") + BigInt(cur.reservedUnits ?? "0") + turnCostUnits;
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(
+                  `Payment required: channel needs cumulative commitment >= ${needed.toString()} units (current=${cur.latestCommittedUnits}). Sign locally and submit POST /v1/channels/${channelId}/commit or pass commitmentCumulativeUnits + commitmentSignatureHex.`,
                 ),
-                200,
-              );
-            }
-            const kp = Keypair.fromSecret(commitmentSecret);
-            const sigHex = await signCommitmentRpc(config, channelId, requiredCumulative, kp);
-            const verification = await chain.verifyCommitment(
-              channelId,
-              stored.commitmentKey,
-              requiredCumulative,
-              sigHex,
+              ),
+              200,
             );
-            if (!verification.valid) {
-              return c.json(
-                jsonRpcOk(id, toolErr(verification.reason ?? "Invalid commitment signature for channel.")),
-                200,
-              );
-            }
-            const cas = await store.compareAndSwapCommitment(channelId, requiredCumulative, sigHex, 0);
-            if (!cas.ok) {
-              return c.json(jsonRpcOk(id, toolErr(`Commitment rejected: ${cas.reason}`)), 200);
-            }
           }
 
           const result = await runNonStreamingCompletion({
@@ -557,6 +618,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             model,
             request: { model: model.id, messages, maxTokens },
             promptTokensEstimate,
+            reservedUnits: turnCostUnits,
             store,
             upstream,
             receiptSigner,
@@ -580,10 +642,34 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
         }
 
         if (toolName === "inferenx_settle_channel") {
-          const channelId = String(args.channelId ?? "");
+          const parsed = McpAuthChannelArgsSchema.safeParse(args);
+          if (!parsed.success) {
+            return c.json(
+              jsonRpcOk(id, toolErr("Invalid arguments for inferenx_settle_channel.")),
+              200,
+            );
+          }
+          const { channelId, authTimestamp, authSignatureHex } = parsed.data;
           const stored = await store.getChannel(channelId);
           if (!stored) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
+          }
+          const auth = verifyChannelAuthHeaders({
+            method: "POST",
+            path: "/mcp/inferenx_settle_channel",
+            channelId,
+            commitmentPublicKey: stored.commitmentKey,
+            timestamp: authTimestamp,
+            signatureHex: authSignatureHex,
+          });
+          if (!auth.valid) {
+            return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
+          }
+          if (stored.status !== "OPEN") {
+            return c.json(
+              jsonRpcOk(id, toolErr(`Channel ${channelId} is not open (${stored.status}).`)),
+              200,
+            );
           }
           const latest = BigInt(stored.latestCommittedUnits);
           const withdrawn = BigInt(stored.withdrawnUnits);
@@ -603,28 +689,65 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             explorerUrl: txRes.explorerUrl,
             timestamp: new Date().toISOString(),
           });
-          const out = { ok: true, channelId, settledDeltaUnits: (latest - withdrawn).toString(), txHash: txRes.txHash };
+          const out = {
+            ok: true,
+            channelId,
+            settledDeltaUnits: (latest - withdrawn).toString(),
+            txHash: txRes.txHash,
+          };
           return c.json(jsonRpcOk(id, toolOk(JSON.stringify(out, null, 2), out)), 200);
         }
 
         if (toolName === "inferenx_close_channel") {
-          const channelId = String(args.channelId ?? "");
-          const snapshot = await store.markClosing(channelId);
-          if (!snapshot) {
-            return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
-          }
-          if (snapshot.status === "CLOSED") {
-            return c.json(jsonRpcOk(id, toolOk("Channel already closed.", { alreadyClosed: true, channelId })), 200);
-          }
-          if (!snapshot.latestSignatureHex) {
+          const parsed = McpAuthChannelArgsSchema.safeParse(args);
+          if (!parsed.success) {
             return c.json(
-              jsonRpcOk(id, toolErr("Cannot close with zero signed commitments.")),
+              jsonRpcOk(id, toolErr("Invalid arguments for inferenx_close_channel.")),
               200,
             );
           }
-          await store.incrementCloseSends(channelId, config.maxCloseSends);
+          const { channelId, authTimestamp, authSignatureHex } = parsed.data;
+          const existing = await store.getChannel(channelId);
+          if (!existing) {
+            return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
+          }
+          const auth = verifyChannelAuthHeaders({
+            method: "POST",
+            path: "/mcp/inferenx_close_channel",
+            channelId,
+            commitmentPublicKey: existing.commitmentKey,
+            timestamp: authTimestamp,
+            signatureHex: authSignatureHex,
+          });
+          if (!auth.valid) {
+            return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
+          }
+          const prep = await store.prepareClose(channelId, config.maxCloseSends);
+          if (!prep.ok) {
+            if (prep.reason === "ALREADY_CLOSED") {
+              return c.json(
+                jsonRpcOk(
+                  id,
+                  toolOk("Channel already closed.", { alreadyClosed: true, channelId }),
+                ),
+                200,
+              );
+            }
+            if (prep.reason === "NO_SIGNED_COMMITMENT") {
+              return c.json(
+                jsonRpcOk(id, toolErr("Cannot close with zero signed commitments.")),
+                200,
+              );
+            }
+            return c.json(jsonRpcOk(id, toolErr(`Close rejected: ${prep.reason}`)), 200);
+          }
+          const snapshot = prep.record;
           const finalAmount = BigInt(snapshot.latestCommittedUnits);
-          const txRes = await chain.closeChannel(channelId, finalAmount, snapshot.latestSignatureHex);
+          const txRes = await chain.closeChannel(
+            channelId,
+            finalAmount,
+            snapshot.latestSignatureHex,
+          );
           await store.recordClose(channelId, finalAmount, {
             type: "close",
             channelId,
@@ -634,14 +757,23 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             explorerUrl: txRes.explorerUrl,
             timestamp: new Date().toISOString(),
           });
-          const out = { ok: true, channelId, status: "CLOSED", finalWithdrawnUnits: finalAmount.toString(), txHash: txRes.txHash };
+          const out = {
+            ok: true,
+            channelId,
+            status: "CLOSED",
+            finalWithdrawnUnits: finalAmount.toString(),
+            txHash: txRes.txHash,
+          };
           return c.json(jsonRpcOk(id, toolOk(JSON.stringify(out, null, 2), out)), 200);
         }
 
         return c.json(jsonRpcErr(id, -32601, `Unknown tool: ${toolName}`), 200);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        return c.json(jsonRpcOk(id, toolErr(msg)), 200);
+        console.error("[inferenx-mcp] Tool call failed:", err);
+        return c.json(
+          jsonRpcOk(id, toolErr("Tool execution failed due to an internal error.")),
+          200,
+        );
       }
     }
 

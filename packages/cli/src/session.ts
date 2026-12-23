@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { L1Network } from "@inferenx/shared";
@@ -28,9 +28,10 @@ export function saveSession(
   state: CliSessionState,
   sessionPath: string = defaultSessionPath(),
 ): void {
-  mkdirSync(dirname(sessionPath), { recursive: true });
+  mkdirSync(dirname(sessionPath), { recursive: true, mode: 0o700 });
   writeFileSync(sessionPath, JSON.stringify(state, null, 2) + "\n", {
     encoding: "utf8",
     mode: 0o600,
   });
+  chmodSync(sessionPath, 0o600);
 }

@@ -1,8 +1,10 @@
 import {
+  MppCheckpointEventSchema,
+  signChannelAuthHeaders,
   verifyReceipt,
+  type L1Network,
   type MppCheckpointEvent,
   type SignedMppReceipt,
-  type L1Network,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import {
@@ -52,6 +54,10 @@ export interface StreamChatParams {
   temperature?: number;
   mode?: "stream-checkpoint" | "turn-based";
   expectedGatewayPublicKey?: string;
+  /** Maximum cumulative spend increase allowed for a single request (default 10_000_000n = $1.00). */
+  maxCostUnitsPerRequest?: bigint;
+  /** Maximum single checkpoint delta allowed to be auto-signed (default 2_000_000n = $0.20). */
+  maxDeltaUnitsPerCheckpoint?: bigint;
   onToken?: (token: string) => void;
   onCheckpoint?: (checkpoint: MppCheckpointEvent) => void;
   onReceipt?: (receipt: SignedMppReceipt, verified: boolean) => void;
@@ -65,27 +71,26 @@ export interface StreamChatResult {
   receiptVerified: boolean;
 }
 
+const DEFAULT_MAX_COST_UNITS_PER_REQUEST = 10_000_000n;
+const DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT = 2_000_000n;
+
 export class InferenxClient {
   private readonly gatewayUrl: string;
   private readonly net: RpcNetworkConfig;
   private readonly fetchImpl: typeof fetch;
   private readonly commitmentSigner: CommitmentSignerFn;
+  private readonly knownCommitmentKeys = new Map<string, Keypair>();
+  private readonly lastSignedUnits = new Map<string, bigint>();
 
   constructor(options: InferenxClientOptions) {
     this.gatewayUrl = options.gatewayUrl.replace(/\/+$/, "");
     const network: L1Network = options.network ?? "testnet";
     this.net = {
       network,
-      rpcUrl:
-        options.rpcUrl ??
-        (network === "mainnet"
-          ? ""
-          : ""),
+      rpcUrl: options.rpcUrl ?? "",
       networkPassphrase:
         options.networkPassphrase ??
-        (network === "mainnet"
-          ? "Public Global L1 Network ; September 2015"
-          : "Test SDF Network ; September 2015"),
+        (network === "testnet" ? "Test SDF Network ; September 2015" : ""),
     };
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.commitmentSigner =
@@ -99,28 +104,98 @@ export class InferenxClient {
         }));
   }
 
+  private assertWithinSpendCap(
+    channelId: string,
+    requestedCumulative: bigint,
+    requestBaselineUnits: bigint,
+    maxCostUnitsPerRequest: bigint,
+    maxDeltaUnitsPerCheckpoint: bigint,
+  ): void {
+    if (requestedCumulative <= 0n) {
+      throw new Error(`Refusing to sign non-positive commitment (${requestedCumulative.toString()})`);
+    }
+    const prevSigned = this.lastSignedUnits.get(channelId) ?? requestBaselineUnits;
+    const stepDelta = requestedCumulative > prevSigned ? requestedCumulative - prevSigned : 0n;
+    if (stepDelta > maxDeltaUnitsPerCheckpoint) {
+      throw new Error(
+        `Refusing to auto-sign commitment delta ${stepDelta.toString()} units (exceeds maxDeltaUnitsPerCheckpoint=${maxDeltaUnitsPerCheckpoint.toString()})`,
+      );
+    }
+    const requestSpend =
+      requestedCumulative > requestBaselineUnits ? requestedCumulative - requestBaselineUnits : 0n;
+    if (requestSpend > maxCostUnitsPerRequest) {
+      throw new Error(
+        `Refusing to auto-sign total request spend ${requestSpend.toString()} units (exceeds maxCostUnitsPerRequest=${maxCostUnitsPerRequest.toString()})`,
+      );
+    }
+  }
+
   async getHealth(): Promise<Record<string, unknown>> {
     const res = await this.fetchImpl(`${this.gatewayUrl}/health`);
-    if (!res.ok) throw new Error(`Health check failed (${res.status})`);
+    if (!res.ok) throw new Error(`Gateway /health failed (${res.status})`);
     return (await res.json()) as Record<string, unknown>;
   }
 
   async listModels(): Promise<Record<string, unknown>> {
     const res = await this.fetchImpl(`${this.gatewayUrl}/v1/models`);
-    if (!res.ok) throw new Error(`listModels failed (${res.status})`);
+    if (!res.ok) throw new Error(`Gateway /v1/models failed (${res.status})`);
     return (await res.json()) as Record<string, unknown>;
   }
 
   async listAssets(): Promise<Record<string, unknown>> {
     const res = await this.fetchImpl(`${this.gatewayUrl}/v1/assets`);
-    if (!res.ok) throw new Error(`listAssets failed (${res.status})`);
+    if (!res.ok) throw new Error(`Gateway /v1/assets failed (${res.status})`);
     return (await res.json()) as Record<string, unknown>;
   }
 
-  async getChannelStatus(channelId: string): Promise<Record<string, unknown>> {
-    const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}`);
-    if (!res.ok) throw new Error(`getChannelStatus failed (${res.status}): ${await res.text()}`);
-    return (await res.json()) as Record<string, unknown>;
+  /**
+   * Opens a one-way payment channel on-chain via the ChannelFactory contract
+   * and registers it with the Inferenx gateway.
+   */
+  async openChannel(params: OpenChannelParams): Promise<{
+    channelId: string;
+    txHash: string;
+    explorerUrl: string;
+    contractUrl: string;
+    commitmentKeypair: Keypair;
+    gatewayChannel: Record<string, unknown>;
+  }> {
+    const commitmentKeypair = params.commitmentKeypair ?? Keypair.random();
+
+    const onChain = await openChannelOnChain({
+      net: this.net,
+      factoryContractId: params.factoryContractId,
+      funderKeypair: params.funderKeypair,
+      recipientPublicKey: params.recipientPublicKey,
+      assetContractId: params.assetContractId,
+      initialDepositUnits: params.initialDepositUnits,
+      refundWaitingPeriodLedgers: params.refundWaitingPeriodLedgers ?? 10,
+      commitmentKeypair,
+    });
+
+    const regRes = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        channelId: onChain.channelId,
+        commitmentKey: commitmentKeypair.publicKey(),
+        assetCode: params.assetCode ?? (this.net.network === "mainnet" ? "USDC" : "NATIVE"),
+      }),
+    });
+
+    if (!regRes.ok) {
+      throw new Error(`Gateway channel registration failed (${regRes.status}): ${await regRes.text()}`);
+    }
+
+    const regJson = (await regRes.json()) as { channel: Record<string, unknown> };
+    this.knownCommitmentKeys.set(onChain.channelId, commitmentKeypair);
+    this.lastSignedUnits.set(onChain.channelId, 0n);
+
+    return {
+      ...onChain,
+      commitmentKeypair,
+      gatewayChannel: regJson.channel,
+    };
   }
 
   async registerChannel(params: {
@@ -128,54 +203,26 @@ export class InferenxClient {
     commitmentKey: string;
     assetCode?: string;
   }): Promise<Record<string, unknown>> {
-    const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/register`, {
+    const regRes = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/register`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         channelId: params.channelId,
         commitmentKey: params.commitmentKey,
-        assetCode: params.assetCode ?? "USDC",
+        assetCode: params.assetCode ?? (this.net.network === "mainnet" ? "USDC" : "NATIVE"),
       }),
     });
-    if (!res.ok) {
-      throw new Error(`registerChannel failed (${res.status}): ${await res.text()}`);
+    if (!regRes.ok) {
+      throw new Error(`Gateway channel registration failed (${regRes.status}): ${await regRes.text()}`);
     }
-    return (await res.json()) as Record<string, unknown>;
+    const regJson = (await regRes.json()) as { channel: Record<string, unknown> };
+    return regJson.channel;
   }
 
-  /**
-   * Opens a one-way-channel on L1 via the Factory contract and registers it with the gateway.
-   */
-  async openChannel(params: OpenChannelParams): Promise<{
-    channelId: string;
-    commitmentKeypair: Keypair;
-    contractUrl: string;
-    txHash: string;
-    explorerUrl: string;
-  }> {
-    const commitmentKeypair = params.commitmentKeypair ?? Keypair.random();
-    const opened = await openChannelOnChain({
-      net: this.net,
-      factoryContractId: params.factoryContractId,
-      assetContractId: params.assetContractId,
-      funderKeypair: params.funderKeypair,
-      commitmentKeypair,
-      recipientPublicKey: params.recipientPublicKey,
-      initialDepositUnits: params.initialDepositUnits,
-      refundWaitingPeriodLedgers:
-        params.refundWaitingPeriodLedgers ?? (this.net.network === "mainnet" ? 360 : 10),
-    });
-
-    await this.registerChannel({
-      channelId: opened.channelId,
-      commitmentKey: commitmentKeypair.publicKey(),
-      assetCode: params.assetCode ?? "USDC",
-    });
-
-    return {
-      ...opened,
-      commitmentKeypair,
-    };
+  async getChannelStatus(channelId: string): Promise<Record<string, unknown>> {
+    const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}`);
+    if (!res.ok) throw new Error(`getChannelStatus failed (${res.status}): ${await res.text()}`);
+    return (await res.json()) as Record<string, unknown>;
   }
 
   async topUpChannel(params: {
@@ -236,12 +283,30 @@ export class InferenxClient {
     if (!res.ok) {
       throw new Error(`submitCommitment failed (${res.status}): ${await res.text()}`);
     }
+    this.knownCommitmentKeys.set(channelId, commitmentKeypair);
+    const prev = this.lastSignedUnits.get(channelId) ?? 0n;
+    if (cumulativeAmountUnits > prev) {
+      this.lastSignedUnits.set(channelId, cumulativeAmountUnits);
+    }
     return (await res.json()) as Record<string, unknown>;
   }
 
-  async settleChannel(channelId: string): Promise<Record<string, unknown>> {
+  async settleChannel(
+    channelId: string,
+    commitmentKeypair?: Keypair,
+  ): Promise<Record<string, unknown>> {
+    const kp = commitmentKeypair ?? this.knownCommitmentKeys.get(channelId);
+    const headers: Record<string, string> = kp
+      ? signChannelAuthHeaders({
+          method: "POST",
+          path: `/v1/channels/${channelId}/settle`,
+          channelId,
+          commitmentKeypair: kp,
+        })
+      : {};
     const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}/settle`, {
       method: "POST",
+      headers,
     });
     if (!res.ok) {
       throw new Error(`settleChannel failed (${res.status}): ${await res.text()}`);
@@ -249,9 +314,22 @@ export class InferenxClient {
     return (await res.json()) as Record<string, unknown>;
   }
 
-  async closeChannel(channelId: string): Promise<Record<string, unknown>> {
+  async closeChannel(
+    channelId: string,
+    commitmentKeypair?: Keypair,
+  ): Promise<Record<string, unknown>> {
+    const kp = commitmentKeypair ?? this.knownCommitmentKeys.get(channelId);
+    const headers: Record<string, string> = kp
+      ? signChannelAuthHeaders({
+          method: "POST",
+          path: `/v1/channels/${channelId}/close`,
+          channelId,
+          commitmentKeypair: kp,
+        })
+      : {};
     const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}/close`, {
       method: "POST",
+      headers,
     });
     if (!res.ok) {
       throw new Error(`closeChannel failed (${res.status}): ${await res.text()}`);
@@ -261,12 +339,20 @@ export class InferenxClient {
 
   /**
    * Executes a Mode A (or Mode B) streaming chat completion:
-   *  - Automatically resolves HTTP 402 Payment Required by signing & posting the required cumulative commitment
-   *  - Automatically responds to mid-stream `mpp_checkpoint` SSE events out-of-band
+   *  - Attaches ed25519 proof-of-possession auth headers
+   *  - Automatically resolves HTTP 402 Payment Required within strict spend-cap guardrails
+   *  - Validates `mpp_checkpoint` schema, channelId binding, and spend caps before signing
    *  - Verifies the final `mpp_receipt` ed25519 signature
    */
   async chatCompletionsStream(params: StreamChatParams): Promise<StreamChatResult> {
+    this.knownCommitmentKeys.set(params.channelId, params.commitmentKeypair);
     const mode = params.mode ?? "stream-checkpoint";
+    const maxCostUnitsPerRequest =
+      params.maxCostUnitsPerRequest ?? DEFAULT_MAX_COST_UNITS_PER_REQUEST;
+    const maxDeltaUnitsPerCheckpoint =
+      params.maxDeltaUnitsPerCheckpoint ?? DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT;
+    const requestBaselineUnits = this.lastSignedUnits.get(params.channelId) ?? 0n;
+
     const payload = JSON.stringify({
       model: params.model,
       messages: params.messages,
@@ -275,32 +361,57 @@ export class InferenxClient {
       stream: true,
     });
 
-    const headers: Record<string, string> = {
+    const buildHeaders = (): Record<string, string> => ({
       "content-type": "application/json",
       "x-inferenx-channel-id": params.channelId,
       "x-mpp-mode": mode,
-    };
+      ...signChannelAuthHeaders({
+        method: "POST",
+        path: "/v1/chat/completions",
+        channelId: params.channelId,
+        commitmentKeypair: params.commitmentKeypair,
+      }),
+    });
 
     let res = await this.fetchImpl(`${this.gatewayUrl}/v1/chat/completions`, {
       method: "POST",
-      headers,
+      headers: buildHeaders(),
       body: payload,
     });
 
     if (res.status === 402) {
-      const challenge = (await res.json()) as { requiredCumulativeUnits?: string };
+      const challenge = (await res.json()) as {
+        requiredCumulativeUnits?: string;
+        currentCommittedUnits?: string;
+      };
       if (!challenge.requiredCumulativeUnits) {
         throw new Error(`Received 402 without requiredCumulativeUnits: ${JSON.stringify(challenge)}`);
       }
+      const baseline =
+        challenge.currentCommittedUnits && /^\d+$/.test(challenge.currentCommittedUnits)
+          ? BigInt(challenge.currentCommittedUnits)
+          : requestBaselineUnits;
+      if (baseline > (this.lastSignedUnits.get(params.channelId) ?? 0n)) {
+        this.lastSignedUnits.set(params.channelId, baseline);
+      }
+      const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
+      this.assertWithinSpendCap(
+        params.channelId,
+        requiredUnits,
+        baseline,
+        maxCostUnitsPerRequest,
+        maxDeltaUnitsPerCheckpoint,
+      );
+
       await this.submitCommitment(
         params.channelId,
-        BigInt(challenge.requiredCumulativeUnits),
+        requiredUnits,
         params.commitmentKeypair,
       );
 
       res = await this.fetchImpl(`${this.gatewayUrl}/v1/chat/completions`, {
         method: "POST",
-        headers,
+        headers: buildHeaders(),
         body: payload,
       });
     }
@@ -344,12 +455,25 @@ export class InferenxClient {
             const parsed = JSON.parse(dataStr) as Record<string, unknown>;
 
             if (currentEvent === "mpp_checkpoint") {
-              const cp = parsed as unknown as MppCheckpointEvent;
+              const cp = MppCheckpointEventSchema.parse(parsed);
+              if (cp.channelId !== params.channelId) {
+                throw new Error(
+                  `Refusing to sign checkpoint for mismatched channelId (${cp.channelId} !== ${params.channelId})`,
+                );
+              }
+              const requiredUnits = BigInt(cp.requiredCumulativeUnits);
+              this.assertWithinSpendCap(
+                params.channelId,
+                requiredUnits,
+                requestBaselineUnits,
+                maxCostUnitsPerRequest,
+                maxDeltaUnitsPerCheckpoint,
+              );
               checkpoints.push(cp);
               params.onCheckpoint?.(cp);
               await this.submitCommitment(
-                cp.channelId,
-                BigInt(cp.requiredCumulativeUnits),
+                params.channelId,
+                requiredUnits,
                 params.commitmentKeypair,
               );
             } else if (currentEvent === "mpp_receipt") {
@@ -386,27 +510,58 @@ export class InferenxClient {
   }
 
   /**
-   * Drop-in OpenAI SDK-compatible `fetch` wrapper that attaches channel headers
-   * and transparently signs & retries HTTP 402 Payment Required responses.
+   * Drop-in OpenAI SDK-compatible `fetch` wrapper that attaches channel & PoP auth headers
+   * and transparently signs & retries HTTP 402 Payment Required responses within spend caps.
    */
   createMeteredFetch(params: {
     channelId: string;
     commitmentKeypair: Keypair;
     mode?: "stream-checkpoint" | "turn-based";
+    maxCostUnitsPerRequest?: bigint;
+    maxDeltaUnitsPerCheckpoint?: bigint;
   }): typeof fetch {
+    this.knownCommitmentKeys.set(params.channelId, params.commitmentKeypair);
     const mode = params.mode ?? "stream-checkpoint";
+    const maxCostUnitsPerRequest =
+      params.maxCostUnitsPerRequest ?? DEFAULT_MAX_COST_UNITS_PER_REQUEST;
+    const maxDeltaUnitsPerCheckpoint =
+      params.maxDeltaUnitsPerCheckpoint ?? DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT;
 
     return async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
-      const headers = new Headers(init?.headers);
-      headers.set("x-inferenx-channel-id", params.channelId);
-      headers.set("x-mpp-mode", mode);
+      const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      let path = "/v1/chat/completions";
+      try {
+        path = new URL(urlStr).pathname;
+      } catch {
+        // Keep default path for relative URLs
+      }
+      const method = (init?.method ?? "POST").toUpperCase();
 
-      const firstRes = await this.fetchImpl(input, { ...init, headers });
+      const buildInit = (): RequestInit => {
+        const headers = new Headers(init?.headers);
+        headers.set("x-inferenx-channel-id", params.channelId);
+        headers.set("x-mpp-mode", mode);
+        const auth = signChannelAuthHeaders({
+          method,
+          path,
+          channelId: params.channelId,
+          commitmentKeypair: params.commitmentKeypair,
+        });
+        for (const [k, v] of Object.entries(auth)) {
+          headers.set(k, v);
+        }
+        return { ...init, headers };
+      };
+
+      const firstRes = await this.fetchImpl(input, buildInit());
       if (firstRes.status !== 402) {
         return firstRes;
       }
 
-      const challenge = (await firstRes.json()) as { requiredCumulativeUnits?: string };
+      const challenge = (await firstRes.json()) as {
+        requiredCumulativeUnits?: string;
+        currentCommittedUnits?: string;
+      };
       if (!challenge.requiredCumulativeUnits) {
         return new Response(JSON.stringify(challenge), {
           status: 402,
@@ -414,13 +569,26 @@ export class InferenxClient {
         });
       }
 
+      const baseline =
+        challenge.currentCommittedUnits && /^\d+$/.test(challenge.currentCommittedUnits)
+          ? BigInt(challenge.currentCommittedUnits)
+          : (this.lastSignedUnits.get(params.channelId) ?? 0n);
+      const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
+      this.assertWithinSpendCap(
+        params.channelId,
+        requiredUnits,
+        baseline,
+        maxCostUnitsPerRequest,
+        maxDeltaUnitsPerCheckpoint,
+      );
+
       await this.submitCommitment(
         params.channelId,
-        BigInt(challenge.requiredCumulativeUnits),
+        requiredUnits,
         params.commitmentKeypair,
       );
 
-      return this.fetchImpl(input, { ...init, headers });
+      return this.fetchImpl(input, buildInit());
     };
   }
 }

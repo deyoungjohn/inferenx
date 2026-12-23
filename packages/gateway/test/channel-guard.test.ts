@@ -1,3 +1,4 @@
+import { signChannelAuthHeaders } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { createGatewayApp } from "../src/app.js";
@@ -67,7 +68,8 @@ describe("Gateway HTTP lifecycle & security guards", () => {
   it("runs register -> commit -> settle -> close and updates transparency stats", async () => {
     const recipient = Keypair.random().publicKey();
     const funder = Keypair.random().publicKey();
-    const commitmentKey = Keypair.random().publicKey();
+    const commitmentKp = Keypair.random();
+    const commitmentKey = commitmentKp.publicKey();
 
     const config = loadGatewayConfig({
       NODE_ENV: "development",
@@ -119,14 +121,20 @@ describe("Gateway HTTP lifecycle & security guards", () => {
     expect(okCommit.status).toBe(200);
 
     // Incremental settle keeps channel OPEN
-    const settle = await app.request(`/v1/channels/${CHANNEL_ID}/settle`, { method: "POST" });
+    const settle = await app.request(`/v1/channels/${CHANNEL_ID}/settle`, {
+      method: "POST",
+      headers: signChannelAuthHeaders({ method: "POST", path: `/v1/channels/${CHANNEL_ID}/settle`, channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
+    });
     expect(settle.status).toBe(200);
     const settleJson = (await settle.json()) as { settled: boolean; settledDeltaUnits: string };
     expect(settleJson.settled).toBe(true);
     expect(settleJson.settledDeltaUnits).toBe("250000");
 
     // Cooperative close
-    const close = await app.request(`/v1/channels/${CHANNEL_ID}/close`, { method: "POST" });
+    const close = await app.request(`/v1/channels/${CHANNEL_ID}/close`, {
+      method: "POST",
+      headers: signChannelAuthHeaders({ method: "POST", path: `/v1/channels/${CHANNEL_ID}/close`, channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
+    });
     expect(close.status).toBe(200);
     const closeJson = (await close.json()) as { status: string };
     expect(closeJson.status).toBe("CLOSED");
@@ -146,7 +154,8 @@ describe("Gateway HTTP lifecycle & security guards", () => {
   it("enforces Immediate Dispute Guard (409) when close_start is active on-chain", async () => {
     const recipient = Keypair.random().publicKey();
     const funder = Keypair.random().publicKey();
-    const commitmentKey = Keypair.random().publicKey();
+    const commitmentKp = Keypair.random();
+    const commitmentKey = commitmentKp.publicKey();
 
     const config = loadGatewayConfig({
       NODE_ENV: "development",

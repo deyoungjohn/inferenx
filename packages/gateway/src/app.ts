@@ -1,18 +1,26 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
-  ChannelCommitRequestSchema,
-  ContractIdSchema,
   AccountPublicKeySchema,
+  CHANNEL_AUTH_SIGNATURE_HEADER,
+  CHANNEL_AUTH_TIMESTAMP_HEADER,
+  ChannelCommitRequestSchema,
+  ChatCompletionRequestSchema,
+  ContractIdSchema,
   calculateTokenCostUnits,
   validateAssetForChannel,
+  verifyChannelAuthHeaders,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
+import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
+import type { ChainChannelService } from "./chain-channel.js";
 import type { GatewayConfig } from "./config.js";
 import { buildAgentCard, renderLlmsTxt } from "./discovery.js";
 import { registerMcpHttpRoutes } from "./mcp-http.js";
-import { DEFAULT_MODELS, ModelCatalog, serializeModelPricing } from "./models.js";
+import { ModelCatalog, serializeModelPricing } from "./models.js";
 import { buildMppChallengeHeader } from "./mpp.js";
 import {
   CommitNotifier,
@@ -21,7 +29,6 @@ import {
   runNonStreamingCompletion,
   type MeteringOptions,
 } from "./sse-meter.js";
-import type { ChainChannelService } from "./chain-channel.js";
 import type { ChannelStore } from "./store.js";
 import {
   createUpstreamProvider,
@@ -29,60 +36,89 @@ import {
   type UpstreamProvider,
 } from "./upstream.js";
 
+const RegisterChannelBodySchema = z.object({
+  channelId: ContractIdSchema,
+  commitmentKey: AccountPublicKeySchema,
+  assetCode: z.string().min(1).optional(),
+});
+
+const ChatCompletionsBodySchema = ChatCompletionRequestSchema.extend({
+  max_tokens: z.number().int().positive().max(32_768).optional(),
+});
+
+const MAX_OUTPUT_TOKENS = 32_768;
+const DEFAULT_OUTPUT_TOKENS = 512;
+
 export interface GatewayDependencies {
   config: GatewayConfig;
   store: ChannelStore;
   chain: ChainChannelService;
   upstream?: UpstreamProvider;
-  metering?: Partial<MeteringOptions>;
-  receiptSigner?: Keypair;
   modelCatalog?: ModelCatalog;
+  receiptSigner?: Keypair;
+  metering?: Partial<MeteringOptions>;
 }
 
-const ChatCompletionsBodySchema = z.object({
-  model: z.string().min(1),
-  messages: z
-    .array(
-      z.object({
-        role: z.enum(["system", "user", "assistant", "tool"]),
-        content: z.string(),
-      }),
-    )
-    .min(1),
-  stream: z.boolean().optional().default(false),
-  max_tokens: z.number().int().positive().max(32_768).optional(),
-  temperature: z.number().min(0).max(2).optional(),
-});
+function deriveReceiptSigner(config: GatewayConfig): Keypair {
+  if (config.gatewaySignerSecretKey && config.gatewaySignerSecretKey.startsWith("S")) {
+    try {
+      return Keypair.fromSecret(config.gatewaySignerSecretKey);
+    } catch {
+      // Fall through to deterministic dev signer
+    }
+  }
+  const seed = createHash("sha256").update(config.mppSecretKey).digest();
+  return Keypair.fromRawEd25519Seed(seed);
+}
 
-const RegisterChannelBodySchema = z.object({
-  channelId: ContractIdSchema,
-  commitmentKey: AccountPublicKeySchema,
-  assetCode: z.string().min(1).default("USDC"),
-});
+function maskChannelId(channelId: string): string {
+  if (channelId.length <= 12) return channelId;
+  return `${channelId.slice(0, 6)}...${channelId.slice(-4)}`;
+}
+
+function isValidOperatorKey(provided: string | undefined, expected: string): boolean {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
 
 export function createGatewayApp(deps: GatewayDependencies): Hono {
   const { config, store, chain } = deps;
-  const upstream = deps.upstream ?? createUpstreamProvider(config);
-  const metering: MeteringOptions = {
-    ...DEFAULT_METERING_OPTIONS,
-    ...deps.metering,
-  };
-  const receiptSigner =
-    deps.receiptSigner ??
-    (config.gatewaySignerSecretKey
-      ? Keypair.fromSecret(config.gatewaySignerSecretKey)
-      : Keypair.random());
   const modelCatalog =
     deps.modelCatalog ??
     new ModelCatalog({
       enableLiveOpenRouter: config.upstreamProvider === "openrouter",
     });
+  const upstream: UpstreamProvider = deps.upstream ?? createUpstreamProvider(config);
+
+  const receiptSigner = deps.receiptSigner ?? deriveReceiptSigner(config);
+  const metering: MeteringOptions = {
+    ...DEFAULT_METERING_OPTIONS,
+    ...deps.metering,
+  };
   const commitNotifier = new CommitNotifier();
   const app = new Hono();
+
+  // Security headers & request body limit (512 KB)
+  app.use("*", secureHeaders());
+  app.use(
+    "*",
+    bodyLimit({
+      maxSize: 512 * 1024,
+      onError: (c) => c.json({ error: "PAYLOAD_TOO_LARGE" }, 413),
+    }),
+  );
+
+  // Configurable CORS allowlist (defaults to * in dev if CORS_ALLOWED_ORIGINS is unset)
   app.use(
     "*",
     cors({
-      origin: "*",
+      origin: (origin) => {
+        if (config.corsAllowedOrigins.length === 0) return "*";
+        return config.corsAllowedOrigins.includes(origin) ? origin : "";
+      },
       allowHeaders: [
         "Content-Type",
         "Authorization",
@@ -90,6 +126,9 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         "X-MPP-Channel-Id",
         "X-MPP-Mode",
         "X-Inferenx-Channel-Id",
+        "X-Inferenx-Auth-Ts",
+        "X-Inferenx-Auth-Sig",
+        "X-Inferenx-Operator-Key",
         "Mcp-Session-Id",
       ],
       exposeHeaders: [
@@ -102,7 +141,38 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       ],
     }),
   );
+
+  // Sliding-window per-IP rate limiter
+  const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  app.use("*", async (c, next) => {
+    const ip =
+      c.req.header("cf-connecting-ip") ??
+      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ??
+      "local";
+    const now = Date.now();
+    const bucket = rateBuckets.get(ip);
+    if (!bucket || now >= bucket.resetAt) {
+      rateBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
+    } else {
+      bucket.count += 1;
+      if (bucket.count > config.rateLimitMaxPerMinute) {
+        return c.json({ error: "RATE_LIMITED", message: "Too many requests; retry shortly." }, 429);
+      }
+    }
+    if (rateBuckets.size > 10_000) {
+      for (const [k, v] of rateBuckets.entries()) {
+        if (now >= v.resetAt) rateBuckets.delete(k);
+      }
+    }
+    await next();
+  });
+
   const startedAt = Date.now();
+
+  const resolvePublicOrigin = (reqUrl: string): string => {
+    if (config.publicBaseUrl) return config.publicBaseUrl;
+    return new URL(reqUrl).origin;
+  };
 
   app.get("/health", (c) => {
     return c.json({
@@ -121,7 +191,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
   app.get("/llms.txt", async (c) => {
     const models = await modelCatalog.listModels();
-    const origin = new URL(c.req.url).origin;
+    const origin = resolvePublicOrigin(c.req.url);
     return c.text(renderLlmsTxt(config, models, origin), 200, {
       "Content-Type": "text/plain; charset=utf-8",
     });
@@ -129,7 +199,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
   app.get("/.well-known/agent.json", async (c) => {
     const models = await modelCatalog.listModels();
-    const origin = new URL(c.req.url).origin;
+    const origin = resolvePublicOrigin(c.req.url);
     return c.json(buildAgentCard(config, models, origin));
   });
 
@@ -156,7 +226,9 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
   /**
    * Registers an already-deployed on-chain `one-way-channel` with the gateway.
-   * Verifies on-chain recipient, asset allowlist, dispute status, and Mainnet deposit cap.
+   * Create-once: rejects overwrites of existing channel records.
+   * Verifies contract WASM provenance, on-chain recipient, strict token allowlist,
+   * authoritative on-chain commitment key, dispute status, and deposit cap.
    */
   app.post("/v1/channels/register", async (c) => {
     const rawBody = await c.req.json().catch(() => null);
@@ -168,27 +240,55 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    const { channelId, commitmentKey, assetCode } = parsed.data;
+    const { channelId, commitmentKey } = parsed.data;
+
+    // Fast-path create-once check before RPC
+    const existing = await store.getChannel(channelId);
+    if (existing) {
+      return c.json(
+        {
+          error: "CHANNEL_ALREADY_REGISTERED",
+          message: "Channel is already registered with this gateway.",
+        },
+        409,
+      );
+    }
+
+    if (!config.gatewayRecipientPublicKey) {
+      return c.json(
+        {
+          error: "GATEWAY_MISCONFIGURED",
+          message: "Gateway recipient public key is not configured.",
+        },
+        503,
+      );
+    }
+
     let onChain: Awaited<ReturnType<typeof chain.getOnChainState>>;
     try {
       onChain = await chain.getOnChainState(channelId);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("[inferenx-gateway] Channel registration RPC check failed:", msg);
+      if (msg.includes("UNTRUSTED_CHANNEL_CONTRACT") || msg.includes("INVALID_CHANNEL_CONTRACT")) {
+        return c.json(
+          {
+            error: "UNTRUSTED_CHANNEL_CONTRACT",
+            message: "Channel contract did not pass trusted factory WASM verification.",
+          },
+          400,
+        );
+      }
       return c.json(
         {
           error: "RPC_UNAVAILABLE",
-          message:
-            err instanceof Error
-              ? `Could not verify channel on-chain via RPC: ${err.message}`
-              : "Could not verify channel on-chain via RPC. Please retry.",
+          message: "Could not verify channel on-chain via RPC. Please retry.",
         },
         502,
       );
     }
 
-    if (
-      config.gatewayRecipientPublicKey &&
-      onChain.to !== config.gatewayRecipientPublicKey
-    ) {
+    if (onChain.to !== config.gatewayRecipientPublicKey) {
       return c.json(
         {
           error: "RECIPIENT_MISMATCH",
@@ -199,23 +299,33 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    const assetMeta = config.assets.find(
-      (a) => a.contractId === onChain.token || a.code === assetCode,
-    );
-    if (assetMeta) {
-      const check = validateAssetForChannel(assetMeta);
-      if (!check.valid) {
-        return c.json(
-          { error: "UNSUPPORTED_ASSET", details: check.errors },
-          400,
-        );
-      }
-    } else if (config.assets.length > 0) {
+    // Verify authoritative on-chain CommitmentKey when present
+    if (onChain.commitmentKey && onChain.commitmentKey !== commitmentKey) {
+      return c.json(
+        {
+          error: "COMMITMENT_KEY_MISMATCH",
+          message: "Submitted commitmentKey does not match the channel's on-chain CommitmentKey.",
+        },
+        400,
+      );
+    }
+    const authoritativeCommitmentKey = onChain.commitmentKey ?? commitmentKey;
+
+    // Strict SEP-41 asset allowlist match by verified on-chain token contract ID only (fail-closed)
+    const assetMeta = config.assets.find((a) => a.contractId === onChain.token);
+    if (!assetMeta) {
       return c.json(
         {
           error: "UNSUPPORTED_ASSET",
           details: [`Token contract ${onChain.token} is not in gateway allowlist`],
         },
+        400,
+      );
+    }
+    const assetCheck = validateAssetForChannel(assetMeta);
+    if (!assetCheck.valid) {
+      return c.json(
+        { error: "UNSUPPORTED_ASSET", details: assetCheck.errors },
         400,
       );
     }
@@ -243,14 +353,14 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    const record = await store.registerChannel({
+    const regResult = await store.registerChannelIfAbsent({
       channelId,
       network: config.network,
       token: onChain.token,
-      assetCode: assetMeta?.code ?? assetCode,
+      assetCode: assetMeta.code,
       funder: onChain.from,
       recipient: onChain.to,
-      commitmentKey,
+      commitmentKey: authoritativeCommitmentKey,
       depositedUnits: onChain.depositedUnits.toString(),
       withdrawnUnits: onChain.withdrawnUnits.toString(),
       latestCommittedUnits: onChain.withdrawnUnits.toString(),
@@ -259,11 +369,23 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       refundWaitingPeriodLedgers: onChain.refundWaitingPeriodLedgers,
       closeEffectiveAtLedger: null,
       closeSends: 0,
+      billedUnits: "0",
+      reservedUnits: "0",
       tokensMetered: 0,
       updatedAt: new Date().toISOString(),
     });
 
-    return c.json({ channel: record }, 201);
+    if (!regResult.ok) {
+      return c.json(
+        {
+          error: "CHANNEL_ALREADY_REGISTERED",
+          message: "Channel is already registered with this gateway.",
+        },
+        409,
+      );
+    }
+
+    return c.json({ channel: regResult.record }, 201);
   });
 
   app.get("/v1/channels/:id", async (c) => {
@@ -298,6 +420,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         withdrawnUnits: onChain.withdrawnUnits.toString(),
         balanceUnits: onChain.balanceUnits.toString(),
         latestCommittedUnits: stored.latestCommittedUnits,
+        billedUnits: stored.billedUnits ?? "0",
         refundWaitingPeriodLedgers: onChain.refundWaitingPeriodLedgers,
         closeEffectiveAtLedger: onChain.closeEffectiveAtLedger,
         tokensMetered: stored.tokensMetered,
@@ -318,6 +441,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           BigInt(stored.depositedUnits) - BigInt(stored.withdrawnUnits)
         ).toString(),
         latestCommittedUnits: stored.latestCommittedUnits,
+        billedUnits: stored.billedUnits ?? "0",
         refundWaitingPeriodLedgers: stored.refundWaitingPeriodLedgers,
         closeEffectiveAtLedger: stored.closeEffectiveAtLedger,
         tokensMetered: stored.tokensMetered,
@@ -381,7 +505,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       return c.json(
         {
           error: "INVALID_SIGNATURE",
-          message: verification.reason ?? "Commitment signature verification failed",
+          message: "Commitment signature verification failed",
         },
         401,
       );
@@ -452,13 +576,38 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
   /**
    * Incremental on-chain settlement (`settle`) keeping the channel OPEN.
+   * Requires channel proof-of-possession auth or valid operator API key.
    */
   app.post("/v1/channels/:id/settle", async (c) => {
     const channelId = c.req.param("id");
+    const parsedId = ContractIdSchema.safeParse(channelId);
+    if (!parsedId.success) {
+      return c.json({ error: "INVALID_CHANNEL_ID" }, 400);
+    }
+
     const stored = await store.getChannel(channelId);
     if (!stored) {
       return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
     }
+
+    const isOperator = isValidOperatorKey(
+      c.req.header("x-inferenx-operator-key"),
+      config.operatorApiKey,
+    );
+    if (!isOperator) {
+      const auth = verifyChannelAuthHeaders({
+        method: "POST",
+        path: `/v1/channels/${channelId}/settle`,
+        channelId,
+        commitmentPublicKey: stored.commitmentKey,
+        timestamp: c.req.header(CHANNEL_AUTH_TIMESTAMP_HEADER),
+        signatureHex: c.req.header(CHANNEL_AUTH_SIGNATURE_HEADER),
+      });
+      if (!auth.valid) {
+        return c.json({ error: "UNAUTHORIZED", message: auth.reason }, 401);
+      }
+    }
+
     if (stored.status !== "OPEN") {
       return c.json({ error: "CHANNEL_NOT_OPEN", status: stored.status }, 409);
     }
@@ -498,34 +647,69 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
   /**
    * Crash-safe cooperative close (`closeWithLatestCommitment` pattern).
-   * Atomically marks CLOSING, enforces maxCloseSends, settles earned funds, and refunds funder.
+   * Requires channel proof-of-possession auth or valid operator API key.
+   * Atomically validates signed commitment + closeSends BEFORE marking CLOSING.
    */
   app.post("/v1/channels/:id/close", async (c) => {
     const channelId = c.req.param("id");
-    const snapshot = await store.markClosing(channelId);
-    if (!snapshot) {
-      return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
-    }
-    if (snapshot.status === "CLOSED") {
-      return c.json({
-        ok: true,
-        alreadyClosed: true,
-        channelId,
-        withdrawnUnits: snapshot.withdrawnUnits,
-      });
+    const parsedId = ContractIdSchema.safeParse(channelId);
+    if (!parsedId.success) {
+      return c.json({ error: "INVALID_CHANNEL_ID" }, 400);
     }
 
-    if (!snapshot.latestSignatureHex) {
+    const existing = await store.getChannel(channelId);
+    if (!existing) {
+      return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
+    }
+
+    const isOperator = isValidOperatorKey(
+      c.req.header("x-inferenx-operator-key"),
+      config.operatorApiKey,
+    );
+    if (!isOperator) {
+      const auth = verifyChannelAuthHeaders({
+        method: "POST",
+        path: `/v1/channels/${channelId}/close`,
+        channelId,
+        commitmentPublicKey: existing.commitmentKey,
+        timestamp: c.req.header(CHANNEL_AUTH_TIMESTAMP_HEADER),
+        signatureHex: c.req.header(CHANNEL_AUTH_SIGNATURE_HEADER),
+      });
+      if (!auth.valid) {
+        return c.json({ error: "UNAUTHORIZED", message: auth.reason }, 401);
+      }
+    }
+
+    const prep = await store.prepareClose(channelId, config.maxCloseSends);
+    if (!prep.ok) {
+      if (prep.reason === "CHANNEL_NOT_FOUND") {
+        return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
+      }
+      if (prep.reason === "ALREADY_CLOSED") {
+        return c.json({
+          ok: true,
+          alreadyClosed: true,
+          channelId,
+          withdrawnUnits: prep.record?.withdrawnUnits ?? existing.withdrawnUnits,
+        });
+      }
+      if (prep.reason === "NO_SIGNED_COMMITMENT") {
+        return c.json(
+          {
+            error: "NO_SIGNED_COMMITMENT",
+            message:
+              "Cannot close with zero signed commitments; funder may call close_start/refund.",
+          },
+          400,
+        );
+      }
       return c.json(
-        {
-          error: "NO_SIGNED_COMMITMENT",
-          message: "Cannot close with zero signed commitments; funder may call close_start/refund.",
-        },
-        400,
+        { error: "CLOSE_SEND_LIMIT", message: "Channel reached maximum close send attempts." },
+        429,
       );
     }
 
-    await store.incrementCloseSends(channelId, config.maxCloseSends);
+    const snapshot = prep.record;
     const finalAmount = BigInt(snapshot.latestCommittedUnits);
     const txRes = await chain.closeChannel(
       channelId,
@@ -555,10 +739,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
   /**
    * OpenAI-compatible chat completions metered per-token over L1 MPP channels.
-   * Supports:
-   *  - Mode A (`X-MPP-Mode: stream-checkpoint` + `stream: true`): mid-stream `mpp_checkpoint` SSE
-   *    events with out-of-band `/v1/channels/:id/commit`, grace-window abort, and signed `mpp_receipt`.
-   *  - Mode B (default): turn-based HTTP 402 pre-authorization with automatic roll-forward credit.
+   * Requires proof-of-possession auth, atomic budget reservation, and bounded maxTokens.
    */
   app.post("/v1/chat/completions", async (c) => {
     const rawBody = await c.req.json().catch(() => null);
@@ -607,11 +788,15 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     const channelId =
       c.req.header("x-inferenx-channel-id") ?? c.req.header("x-mpp-channel-id") ?? "";
 
+    const effectiveMaxTokens = Math.min(
+      body.max_tokens ?? DEFAULT_OUTPUT_TOKENS,
+      MAX_OUTPUT_TOKENS,
+    );
     const promptTokensEstimate = estimateMessagesPromptTokens(body.messages);
     const initialWindowTokens =
       mode === "stream-checkpoint" && body.stream
-        ? Math.min(body.max_tokens ?? metering.checkpointIntervalTokens, metering.checkpointIntervalTokens)
-        : (body.max_tokens ?? 512);
+        ? Math.min(effectiveMaxTokens, metering.checkpointIntervalTokens)
+        : effectiveMaxTokens;
 
     const initialTurnCostUnits = calculateTokenCostUnits(
       promptTokensEstimate,
@@ -644,6 +829,10 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
+    if (!ContractIdSchema.safeParse(channelId).success) {
+      return c.json({ error: "INVALID_CHANNEL_ID" }, 400);
+    }
+
     const stored = await store.getChannel(channelId);
     if (!stored) {
       return c.json(
@@ -653,6 +842,19 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         },
         404,
       );
+    }
+
+    // Proof-of-possession auth prevents third-party credit theft on observed channelIds
+    const auth = verifyChannelAuthHeaders({
+      method: "POST",
+      path: "/v1/chat/completions",
+      channelId,
+      commitmentPublicKey: stored.commitmentKey,
+      timestamp: c.req.header(CHANNEL_AUTH_TIMESTAMP_HEADER),
+      signatureHex: c.req.header(CHANNEL_AUTH_SIGNATURE_HEADER),
+    });
+    if (!auth.valid) {
+      return c.json({ error: "UNAUTHORIZED", message: auth.reason }, 401);
     }
 
     if (stored.status !== "OPEN" || stored.closeEffectiveAtLedger !== null) {
@@ -666,17 +868,33 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    const billedUnits = BigInt(stored.billedUnits ?? "0");
-    const committedUnits = BigInt(stored.latestCommittedUnits);
-    const requiredCumulativeUnits = billedUnits + initialTurnCostUnits;
+    // Atomic budget reservation prevents concurrent TOCTOU overdrafts
+    const reservation = await store.reserveBudget(channelId, initialTurnCostUnits);
+    if (!reservation.ok) {
+      if (reservation.reason === "CHANNEL_NOT_OPEN") {
+        return c.json(
+          {
+            error: "CHANNEL_CLOSING",
+            status: reservation.record?.status ?? stored.status,
+            closeEffectiveAtLedger:
+              reservation.record?.closeEffectiveAtLedger ?? stored.closeEffectiveAtLedger,
+          },
+          409,
+        );
+      }
+      const cur = reservation.record ?? stored;
+      const billedUnits = BigInt(cur.billedUnits ?? "0");
+      const reservedUnits = BigInt(cur.reservedUnits ?? "0");
+      const committedUnits = BigInt(cur.latestCommittedUnits);
+      const requiredCumulativeUnits = billedUnits + reservedUnits + initialTurnCostUnits;
+      const shortfall =
+        requiredCumulativeUnits > committedUnits ? requiredCumulativeUnits - committedUnits : 0n;
 
-    if (committedUnits < requiredCumulativeUnits) {
-      const shortfall = requiredCumulativeUnits - committedUnits;
       const challenge = buildMppChallengeHeader(config, {
         intent: "channel",
         amountUnits: shortfall,
-        assetCode: stored.assetCode,
-        assetContract: stored.token,
+        assetCode: cur.assetCode,
+        assetContract: cur.token,
         description: `Authorize ${model.id} inference on channel ${channelId}`,
         channelId,
         cumulativeAmountUnits: requiredCumulativeUnits,
@@ -691,7 +909,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           billedUnits: billedUnits.toString(),
           requiredCumulativeUnits: requiredCumulativeUnits.toString(),
           requiredDeltaUnits: shortfall.toString(),
-          depositedUnits: stored.depositedUnits,
+          depositedUnits: cur.depositedUnits,
         },
         402,
       );
@@ -700,7 +918,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     const upstreamReq = {
       model: model.id,
       messages: body.messages,
-      maxTokens: body.max_tokens,
+      maxTokens: effectiveMaxTokens,
       temperature: body.temperature,
     };
 
@@ -711,6 +929,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         request: upstreamReq,
         mode,
         promptTokensEstimate,
+        reservedUnits: initialTurnCostUnits,
         store,
         upstream,
         commitNotifier,
@@ -735,6 +954,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       model,
       request: upstreamReq,
       promptTokensEstimate,
+      reservedUnits: initialTurnCostUnits,
       store,
       upstream,
       receiptSigner,
@@ -752,7 +972,10 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     ]);
     return c.json({
       ...stats,
-      recentTxs,
+      recentTxs: recentTxs.map((tx) => ({
+        ...tx,
+        channelId: maskChannelId(tx.channelId),
+      })),
     });
   });
 

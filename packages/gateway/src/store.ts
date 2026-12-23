@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { GatewayStats, L1Network } from "@inferenx/shared";
@@ -22,6 +23,7 @@ export interface StoredChannelRecord {
   closeEffectiveAtLedger: number | null;
   closeSends: number;
   billedUnits?: string;
+  reservedUnits?: string;
   tokensMetered: number;
   updatedAt: string;
 }
@@ -48,8 +50,29 @@ export type CasCommitResult =
       currentCommittedUnits?: string;
     };
 
+export type RegisterChannelResult =
+  | { ok: true; record: StoredChannelRecord }
+  | { ok: false; reason: "CHANNEL_ALREADY_EXISTS"; existing: StoredChannelRecord };
+
+export type ReserveBudgetResult =
+  | { ok: true; record: StoredChannelRecord }
+  | {
+      ok: false;
+      reason: "CHANNEL_NOT_FOUND" | "CHANNEL_NOT_OPEN" | "INSUFFICIENT_COMMITTED_CREDIT";
+      record?: StoredChannelRecord;
+    };
+
+export type PrepareCloseResult =
+  | { ok: true; record: StoredChannelRecord }
+  | {
+      ok: false;
+      reason: "CHANNEL_NOT_FOUND" | "ALREADY_CLOSED" | "NO_SIGNED_COMMITMENT" | "CLOSE_SEND_LIMIT";
+      record?: StoredChannelRecord;
+    };
+
 export interface ChannelStore {
   registerChannel(record: StoredChannelRecord): Promise<StoredChannelRecord>;
+  registerChannelIfAbsent(record: StoredChannelRecord): Promise<RegisterChannelResult>;
   getChannel(channelId: string): Promise<StoredChannelRecord | null>;
   listChannels(): Promise<StoredChannelRecord[]>;
   updateOnChainSnapshot(
@@ -67,8 +90,17 @@ export interface ChannelStore {
     signatureHex: string,
     tokensDelta?: number,
   ): Promise<CasCommitResult>;
+  reserveBudget(channelId: string, amountUnits: bigint): Promise<ReserveBudgetResult>;
+  reconcileBudget(
+    channelId: string,
+    reservedUnits: bigint,
+    actualCostUnits: bigint,
+    promptTokens: number,
+    completionTokens: number,
+  ): Promise<StoredChannelRecord | null>;
   markClosing(channelId: string): Promise<StoredChannelRecord | null>;
   incrementCloseSends(channelId: string, maxCloseSends: number): Promise<number>;
+  prepareClose(channelId: string, maxCloseSends: number): Promise<PrepareCloseResult>;
   recordSettle(
     channelId: string,
     newWithdrawnUnits: bigint,
@@ -107,10 +139,26 @@ export class InMemoryChannelStore implements ChannelStore {
   }
 
   async registerChannel(record: StoredChannelRecord): Promise<StoredChannelRecord> {
-    const copy = { ...record, billedUnits: record.billedUnits ?? "0" };
+    const res = await this.registerChannelIfAbsent(record);
+    if (!res.ok) {
+      throw new Error(`ChannelAlreadyExistsError: channel ${record.channelId} is already registered`);
+    }
+    return res.record;
+  }
+
+  async registerChannelIfAbsent(record: StoredChannelRecord): Promise<RegisterChannelResult> {
+    const existing = this.channels.get(record.channelId);
+    if (existing) {
+      return { ok: false, reason: "CHANNEL_ALREADY_EXISTS", existing: { ...existing } };
+    }
+    const copy: StoredChannelRecord = {
+      ...record,
+      billedUnits: record.billedUnits ?? "0",
+      reservedUnits: record.reservedUnits ?? "0",
+    };
     this.channels.set(record.channelId, copy);
     this.persist();
-    return copy;
+    return { ok: true, record: { ...copy } };
   }
 
   async getChannel(channelId: string): Promise<StoredChannelRecord | null> {
@@ -191,6 +239,47 @@ export class InMemoryChannelStore implements ChannelStore {
     return { ok: true, record: { ...updated } };
   }
 
+  async reserveBudget(channelId: string, amountUnits: bigint): Promise<ReserveBudgetResult> {
+    const rec = this.channels.get(channelId);
+    if (!rec) return { ok: false, reason: "CHANNEL_NOT_FOUND" };
+    if (rec.status !== "OPEN" || rec.closeEffectiveAtLedger !== null) {
+      return { ok: false, reason: "CHANNEL_NOT_OPEN", record: { ...rec } };
+    }
+    const committed = BigInt(rec.latestCommittedUnits);
+    const billed = BigInt(rec.billedUnits ?? "0");
+    const reserved = BigInt(rec.reservedUnits ?? "0");
+    if (billed + reserved + amountUnits > committed) {
+      return { ok: false, reason: "INSUFFICIENT_COMMITTED_CREDIT", record: { ...rec } };
+    }
+    rec.reservedUnits = (reserved + amountUnits).toString();
+    rec.updatedAt = new Date().toISOString();
+    this.persist();
+    return { ok: true, record: { ...rec } };
+  }
+
+  async reconcileBudget(
+    channelId: string,
+    reservedUnits: bigint,
+    actualCostUnits: bigint,
+    promptTokens: number,
+    completionTokens: number,
+  ): Promise<StoredChannelRecord | null> {
+    if (promptTokens > 0 || completionTokens > 0) {
+      await this.recordRequestMetrics(promptTokens, completionTokens);
+    }
+    const rec = this.channels.get(channelId);
+    if (!rec) return null;
+    const prevReserved = BigInt(rec.reservedUnits ?? "0");
+    const nextReserved = prevReserved > reservedUnits ? prevReserved - reservedUnits : 0n;
+    const prevBilled = BigInt(rec.billedUnits ?? "0");
+    rec.reservedUnits = nextReserved.toString();
+    rec.billedUnits = (prevBilled + actualCostUnits).toString();
+    rec.tokensMetered += promptTokens + completionTokens;
+    rec.updatedAt = new Date().toISOString();
+    this.persist();
+    return { ...rec };
+  }
+
   async markClosing(channelId: string): Promise<StoredChannelRecord | null> {
     const rec = this.channels.get(channelId);
     if (!rec) return null;
@@ -216,6 +305,25 @@ export class InMemoryChannelStore implements ChannelStore {
     rec.updatedAt = new Date().toISOString();
     this.persist();
     return rec.closeSends;
+  }
+
+  async prepareClose(channelId: string, maxCloseSends: number): Promise<PrepareCloseResult> {
+    const rec = this.channels.get(channelId);
+    if (!rec) return { ok: false, reason: "CHANNEL_NOT_FOUND" };
+    if (rec.status === "CLOSED") {
+      return { ok: false, reason: "ALREADY_CLOSED", record: { ...rec } };
+    }
+    if (!rec.latestSignatureHex) {
+      return { ok: false, reason: "NO_SIGNED_COMMITMENT", record: { ...rec } };
+    }
+    if (rec.closeSends >= maxCloseSends) {
+      return { ok: false, reason: "CLOSE_SEND_LIMIT", record: { ...rec } };
+    }
+    rec.status = "CLOSING";
+    rec.closeSends += 1;
+    rec.updatedAt = new Date().toISOString();
+    this.persist();
+    return { ok: true, record: { ...rec } };
   }
 
   async recordSettle(
@@ -288,24 +396,19 @@ export class InMemoryChannelStore implements ChannelStore {
   }
 
   async getStats(network: L1Network): Promise<GatewayStats> {
-    let activeChannels = 0;
-    for (const rec of this.channels.values()) {
-      if (rec.status === "OPEN") activeChannels += 1;
+    const channels = Array.from(this.channels.values());
+    const settledRecord: Record<string, string> = {};
+    for (const [asset, amount] of this.settledByAsset.entries()) {
+      settledRecord[asset] = amount.toString();
     }
-
-    const totalSettledUnitsByAsset: Record<string, string> = {};
-    for (const [asset, amt] of this.settledByAsset.entries()) {
-      totalSettledUnitsByAsset[asset] = amt.toString();
-    }
-
     return {
       network,
-      totalChannels: this.channels.size,
-      activeChannels,
+      totalChannels: channels.length,
+      activeChannels: channels.filter((c) => c.status === "OPEN").length,
       totalRequests: this.totalRequests,
       totalPromptTokens: this.totalPromptTokens,
       totalCompletionTokens: this.totalCompletionTokens,
-      totalSettledUnitsByAsset,
+      totalSettledUnitsByAsset: settledRecord,
     };
   }
 
@@ -315,17 +418,24 @@ export class InMemoryChannelStore implements ChannelStore {
 
   private pushTx(tx: RecentTxRecord): void {
     this.recentTxs.unshift(tx);
-    if (this.recentTxs.length > 100) {
-      this.recentTxs.length = 100;
+    if (this.recentTxs.length > 200) {
+      this.recentTxs.length = 200;
     }
   }
 }
 
-
+interface PersistedDbSnapshot {
+  channels: StoredChannelRecord[];
+  recentTxs: RecentTxRecord[];
+  totalRequests: number;
+  totalPromptTokens: number;
+  totalCompletionTokens: number;
+  settledByAsset: Record<string, string>;
+}
 
 /**
- * Local file-backed persistent store so channels, commitments, and stats survive
- * local gateway restarts without requiring a Redis daemon.
+ * Lightweight file-backed persistent store for single-node local or VPS deployments
+ * when REDIS_URL is not configured. Uses atomic unique-suffix 0600 temp-file + rename writes.
  */
 export class FileBackedChannelStore extends InMemoryChannelStore {
   constructor(private readonly filePath: string) {
@@ -334,31 +444,31 @@ export class FileBackedChannelStore extends InMemoryChannelStore {
   }
 
   private loadFromDisk(): void {
-    if (!existsSync(this.filePath)) return;
     try {
-      const raw = JSON.parse(readFileSync(this.filePath, "utf8")) as {
-        channels?: StoredChannelRecord[];
-        recentTxs?: RecentTxRecord[];
-        totalRequests?: number;
-        totalPromptTokens?: number;
-        totalCompletionTokens?: number;
-        settledByAsset?: Record<string, string>;
-      };
-      for (const ch of raw.channels ?? []) {
-        this.channels.set(ch.channelId, ch);
+      if (!existsSync(this.filePath)) return;
+      const raw = readFileSync(this.filePath, "utf8");
+      const parsed = JSON.parse(raw) as Partial<PersistedDbSnapshot>;
+      for (const ch of parsed.channels ?? []) {
+        if (ch?.channelId) {
+          this.channels.set(ch.channelId, {
+            ...ch,
+            billedUnits: ch.billedUnits ?? "0",
+            reservedUnits: ch.reservedUnits ?? "0",
+          });
+        }
       }
-      if (Array.isArray(raw.recentTxs)) {
-        this.recentTxs.push(...raw.recentTxs.slice(0, 100));
+      if (Array.isArray(parsed.recentTxs)) {
+        this.recentTxs.push(...parsed.recentTxs.slice(0, 200));
       }
-      this.totalRequests = raw.totalRequests ?? 0;
-      this.totalPromptTokens = raw.totalPromptTokens ?? 0;
-      this.totalCompletionTokens = raw.totalCompletionTokens ?? 0;
-      for (const [asset, amt] of Object.entries(raw.settledByAsset ?? {})) {
-        this.settledByAsset.set(asset, BigInt(amt));
+      this.totalRequests = Number(parsed.totalRequests ?? 0);
+      this.totalPromptTokens = Number(parsed.totalPromptTokens ?? 0);
+      this.totalCompletionTokens = Number(parsed.totalCompletionTokens ?? 0);
+      for (const [asset, amt] of Object.entries(parsed.settledByAsset ?? {})) {
+        this.settledByAsset.set(asset, BigInt(amt || "0"));
       }
     } catch (err) {
       console.warn(
-        `[inferenx-gateway] Could not load local DB ${this.filePath}; starting fresh:`,
+        `[inferenx-gateway] Could not load local DB ${this.filePath}, starting fresh:`,
         err instanceof Error ? err.message : String(err),
       );
     }
@@ -366,7 +476,7 @@ export class FileBackedChannelStore extends InMemoryChannelStore {
 
   protected override persist(): void {
     try {
-      mkdirSync(dirname(this.filePath), { recursive: true });
+      mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 });
       const settledByAsset: Record<string, string> = {};
       for (const [asset, amt] of this.settledByAsset.entries()) {
         settledByAsset[asset] = amt.toString();
@@ -383,8 +493,8 @@ export class FileBackedChannelStore extends InMemoryChannelStore {
         null,
         2,
       );
-      const tmp = `${this.filePath}.tmp`;
-      writeFileSync(tmp, payload, "utf8");
+      const tmp = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
+      writeFileSync(tmp, payload, { encoding: "utf8", mode: 0o600 });
       renameSync(tmp, this.filePath);
     } catch (err) {
       console.warn(
@@ -396,10 +506,86 @@ export class FileBackedChannelStore extends InMemoryChannelStore {
 }
 
 /**
- * Atomic Lua compare-and-swap script for strictly monotonic cumulative commitments in Redis.
- * Compares arbitrary-length non-negative integer strings cleanly without Lua 53-bit float loss.
+ * Shared Lua helpers for arbitrary-length non-negative integer string arithmetic.
  */
+const LUA_BIGINT_HELPERS = `
+local function stripZeros(s)
+  local r = string.gsub(s or "0", "^0+", "")
+  return (#r == 0) and "0" or r
+end
+
+local function cmpIntStr(a, b)
+  a = stripZeros(a)
+  b = stripZeros(b)
+  if #a ~= #b then
+    return #a > #b and 1 or -1
+  end
+  if a == b then return 0 end
+  return a > b and 1 or -1
+end
+
+local function addIntStr(a, b)
+  a = stripZeros(a)
+  b = stripZeros(b)
+  local i, j, carry = #a, #b, 0
+  local out = {}
+  while i > 0 or j > 0 or carry > 0 do
+    local da = i > 0 and (string.byte(a, i) - 48) or 0
+    local db = j > 0 and (string.byte(b, j) - 48) or 0
+    local s = da + db + carry
+    out[#out + 1] = string.char(48 + (s % 10))
+    carry = math.floor(s / 10)
+    i = i - 1
+    j = j - 1
+  end
+  local rev = {}
+  for k = #out, 1, -1 do rev[#rev + 1] = out[k] end
+  return stripZeros(table.concat(rev))
+end
+
+local function subIntStrClamped(a, b)
+  if cmpIntStr(a, b) <= 0 then return "0" end
+  a = stripZeros(a)
+  b = stripZeros(b)
+  local i, j, borrow = #a, #b, 0
+  local out = {}
+  while i > 0 do
+    local da = (string.byte(a, i) - 48) - borrow
+    local db = j > 0 and (string.byte(b, j) - 48) or 0
+    if da < db then
+      da = da + 10
+      borrow = 1
+    else
+      borrow = 0
+    end
+    out[#out + 1] = string.char(48 + (da - db))
+    i = i - 1
+    j = j - 1
+  end
+  local rev = {}
+  for k = #out, 1, -1 do rev[#rev + 1] = out[k] end
+  return stripZeros(table.concat(rev))
+end
+`;
+
+const LUA_REGISTER_IF_ABSENT = `
+local key = KEYS[1]
+local indexKey = KEYS[2]
+local channelId = ARGV[1]
+if redis.call("EXISTS", key) == 1 then
+  return {"EXISTS"}
+end
+local args = {}
+for i = 2, #ARGV do
+  args[#args + 1] = ARGV[i]
+end
+redis.call("HSET", key, unpack(args))
+redis.call("SADD", indexKey, channelId)
+return {"OK"}
+`;
+
 const LUA_CAS_COMMIT = `
+${LUA_BIGINT_HELPERS}
 local key = KEYS[1]
 local newAmount = ARGV[1]
 local newSig = ARGV[2]
@@ -416,14 +602,6 @@ local deposited = redis.call("HGET", key, "depositedUnits") or "0"
 
 if status ~= "OPEN" then
   return {"ERR", "CHANNEL_NOT_OPEN", current}
-end
-
-local function cmpIntStr(a, b)
-  if #a ~= #b then
-    return #a > #b and 1 or -1
-  end
-  if a == b then return 0 end
-  return a > b and 1 or -1
 end
 
 if cmpIntStr(newAmount, current) <= 0 then
@@ -445,6 +623,93 @@ end
 return {"OK", newAmount}
 `;
 
+const LUA_RESERVE_BUDGET = `
+${LUA_BIGINT_HELPERS}
+local key = KEYS[1]
+local amount = ARGV[1]
+local updatedAt = ARGV[2]
+
+if redis.call("EXISTS", key) == 0 then
+  return {"ERR", "CHANNEL_NOT_FOUND"}
+end
+
+local status = redis.call("HGET", key, "status")
+local closeLedger = redis.call("HGET", key, "closeEffectiveAtLedger") or ""
+if status ~= "OPEN" or closeLedger ~= "" then
+  return {"ERR", "CHANNEL_NOT_OPEN"}
+end
+
+local committed = redis.call("HGET", key, "latestCommittedUnits") or "0"
+local billed = redis.call("HGET", key, "billedUnits") or "0"
+local reserved = redis.call("HGET", key, "reservedUnits") or "0"
+local projected = addIntStr(addIntStr(billed, reserved), amount)
+
+if cmpIntStr(projected, committed) > 0 then
+  return {"ERR", "INSUFFICIENT_COMMITTED_CREDIT"}
+end
+
+local nextReserved = addIntStr(reserved, amount)
+redis.call("HSET", key, "reservedUnits", nextReserved, "updatedAt", updatedAt)
+return {"OK", nextReserved}
+`;
+
+const LUA_RECONCILE_BUDGET = `
+${LUA_BIGINT_HELPERS}
+local key = KEYS[1]
+local reservedDelta = ARGV[1]
+local actualCost = ARGV[2]
+local tokensDelta = tonumber(ARGV[3]) or 0
+local updatedAt = ARGV[4]
+
+if redis.call("EXISTS", key) == 0 then
+  return {"ERR", "CHANNEL_NOT_FOUND"}
+end
+
+local prevReserved = redis.call("HGET", key, "reservedUnits") or "0"
+local prevBilled = redis.call("HGET", key, "billedUnits") or "0"
+local nextReserved = subIntStrClamped(prevReserved, reservedDelta)
+local nextBilled = addIntStr(prevBilled, actualCost)
+
+redis.call("HSET", key,
+  "reservedUnits", nextReserved,
+  "billedUnits", nextBilled,
+  "updatedAt", updatedAt
+)
+if tokensDelta > 0 then
+  redis.call("HINCRBY", key, "tokensMetered", tokensDelta)
+end
+return {"OK", nextBilled}
+`;
+
+const LUA_PREPARE_CLOSE = `
+local key = KEYS[1]
+local maxCloseSends = tonumber(ARGV[1]) or 10
+local updatedAt = ARGV[2]
+
+if redis.call("EXISTS", key) == 0 then
+  return {"ERR", "CHANNEL_NOT_FOUND"}
+end
+
+local status = redis.call("HGET", key, "status")
+if status == "CLOSED" then
+  return {"ERR", "ALREADY_CLOSED"}
+end
+
+local sig = redis.call("HGET", key, "latestSignatureHex") or ""
+if sig == "" then
+  return {"ERR", "NO_SIGNED_COMMITMENT"}
+end
+
+local closeSends = tonumber(redis.call("HGET", key, "closeSends") or "0")
+if closeSends >= maxCloseSends then
+  return {"ERR", "CLOSE_SEND_LIMIT"}
+end
+
+redis.call("HSET", key, "status", "CLOSING", "updatedAt", updatedAt)
+local nextSends = redis.call("HINCRBY", key, "closeSends", 1)
+return {"OK", tostring(nextSends)}
+`;
+
 export class RedisChannelStore implements ChannelStore {
   private readonly redis: Redis;
 
@@ -458,10 +723,45 @@ export class RedisChannelStore implements ChannelStore {
   }
 
   async registerChannel(record: StoredChannelRecord): Promise<StoredChannelRecord> {
+    const res = await this.registerChannelIfAbsent(record);
+    if (!res.ok) {
+      throw new Error(`ChannelAlreadyExistsError: channel ${record.channelId} is already registered`);
+    }
+    return res.record;
+  }
+
+  async registerChannelIfAbsent(record: StoredChannelRecord): Promise<RegisterChannelResult> {
     const key = this.channelKey(record.channelId);
-    await this.redis.hset(key, this.serialize(record));
-    await this.redis.sadd("inferenx:channels:index", record.channelId);
-    return { ...record };
+    const serialized = this.serialize({
+      ...record,
+      billedUnits: record.billedUnits ?? "0",
+      reservedUnits: record.reservedUnits ?? "0",
+    });
+    const flatArgs: string[] = [record.channelId];
+    for (const [k, v] of Object.entries(serialized)) {
+      flatArgs.push(k, v);
+    }
+    const res = (await this.redis.eval(
+      LUA_REGISTER_IF_ABSENT,
+      2,
+      key,
+      "inferenx:channels:index",
+      ...flatArgs,
+    )) as [string];
+    if (res[0] === "EXISTS") {
+      const existing = await this.getChannel(record.channelId);
+      if (existing) {
+        return { ok: false, reason: "CHANNEL_ALREADY_EXISTS", existing };
+      }
+    }
+    return {
+      ok: true,
+      record: {
+        ...record,
+        billedUnits: record.billedUnits ?? "0",
+        reservedUnits: record.reservedUnits ?? "0",
+      },
+    };
   }
 
   async getChannel(channelId: string): Promise<StoredChannelRecord | null> {
@@ -487,13 +787,16 @@ export class RedisChannelStore implements ChannelStore {
   ): Promise<StoredChannelRecord | null> {
     const existing = await this.getChannel(channelId);
     if (!existing) return null;
-    const updated: StoredChannelRecord = {
-      ...existing,
-      ...patch,
-      updatedAt: new Date().toISOString(),
-    };
-    await this.redis.hset(this.channelKey(channelId), this.serialize(updated));
-    return updated;
+    const fields: Record<string, string> = { updatedAt: new Date().toISOString() };
+    if (patch.depositedUnits !== undefined) fields.depositedUnits = patch.depositedUnits;
+    if (patch.withdrawnUnits !== undefined) fields.withdrawnUnits = patch.withdrawnUnits;
+    if (patch.closeEffectiveAtLedger !== undefined) {
+      fields.closeEffectiveAtLedger =
+        patch.closeEffectiveAtLedger === null ? "" : String(patch.closeEffectiveAtLedger);
+    }
+    if (patch.status !== undefined) fields.status = patch.status;
+    await this.redis.hset(this.channelKey(channelId), fields);
+    return this.getChannel(channelId);
   }
 
   async compareAndSwapCommitment(
@@ -529,6 +832,49 @@ export class RedisChannelStore implements ChannelStore {
     };
   }
 
+  async reserveBudget(channelId: string, amountUnits: bigint): Promise<ReserveBudgetResult> {
+    const res = (await this.redis.eval(
+      LUA_RESERVE_BUDGET,
+      1,
+      this.channelKey(channelId),
+      amountUnits.toString(),
+      new Date().toISOString(),
+    )) as [string, string];
+
+    const record = await this.getChannel(channelId);
+    if (res[0] === "OK" && record) {
+      return { ok: true, record };
+    }
+    return {
+      ok: false,
+      reason: res[1] as "CHANNEL_NOT_FOUND" | "CHANNEL_NOT_OPEN" | "INSUFFICIENT_COMMITTED_CREDIT",
+      record: record ?? undefined,
+    };
+  }
+
+  async reconcileBudget(
+    channelId: string,
+    reservedUnits: bigint,
+    actualCostUnits: bigint,
+    promptTokens: number,
+    completionTokens: number,
+  ): Promise<StoredChannelRecord | null> {
+    if (promptTokens > 0 || completionTokens > 0) {
+      await this.recordRequestMetrics(promptTokens, completionTokens);
+    }
+    const res = (await this.redis.eval(
+      LUA_RECONCILE_BUDGET,
+      1,
+      this.channelKey(channelId),
+      reservedUnits.toString(),
+      actualCostUnits.toString(),
+      String(promptTokens + completionTokens),
+      new Date().toISOString(),
+    )) as [string, string];
+    if (res[0] !== "OK") return null;
+    return this.getChannel(channelId);
+  }
+
   async markClosing(channelId: string): Promise<StoredChannelRecord | null> {
     const existing = await this.getChannel(channelId);
     if (!existing) return null;
@@ -546,13 +892,39 @@ export class RedisChannelStore implements ChannelStore {
   }
 
   async incrementCloseSends(channelId: string, maxCloseSends: number): Promise<number> {
-    const current = Number((await this.redis.hget(this.channelKey(channelId), "closeSends")) ?? "0");
-    if (current >= maxCloseSends) {
-      throw new Error(
-        `CloseSendLimitError: channel ${channelId} reached maxCloseSends (${maxCloseSends})`,
-      );
+    const res = await this.prepareClose(channelId, maxCloseSends);
+    if (!res.ok) {
+      if (res.reason === "CLOSE_SEND_LIMIT") {
+        throw new Error(
+          `CloseSendLimitError: channel ${channelId} reached maxCloseSends (${maxCloseSends})`,
+        );
+      }
+      throw new Error(`Close prepare failed for ${channelId}: ${res.reason}`);
     }
-    return this.redis.hincrby(this.channelKey(channelId), "closeSends", 1);
+    return res.record.closeSends;
+  }
+
+  async prepareClose(channelId: string, maxCloseSends: number): Promise<PrepareCloseResult> {
+    const res = (await this.redis.eval(
+      LUA_PREPARE_CLOSE,
+      1,
+      this.channelKey(channelId),
+      String(maxCloseSends),
+      new Date().toISOString(),
+    )) as [string, string];
+    const record = await this.getChannel(channelId);
+    if (res[0] === "OK" && record) {
+      return { ok: true, record };
+    }
+    return {
+      ok: false,
+      reason: res[1] as
+        | "CHANNEL_NOT_FOUND"
+        | "ALREADY_CLOSED"
+        | "NO_SIGNED_COMMITMENT"
+        | "CLOSE_SEND_LIMIT",
+      record: record ?? undefined,
+    };
   }
 
   async recordSettle(
@@ -607,21 +979,7 @@ export class RedisChannelStore implements ChannelStore {
     promptTokens: number,
     completionTokens: number,
   ): Promise<StoredChannelRecord | null> {
-    await this.recordRequestMetrics(promptTokens, completionTokens);
-    const existing = await this.getChannel(channelId);
-    if (!existing) return null;
-    const nextBilled = (BigInt(existing.billedUnits ?? "0") + costUnits).toString();
-    const nextTokens = existing.tokensMetered + promptTokens + completionTokens;
-    await this.redis.hset(
-      this.channelKey(channelId),
-      "billedUnits",
-      nextBilled,
-      "tokensMetered",
-      String(nextTokens),
-      "updatedAt",
-      new Date().toISOString(),
-    );
-    return this.getChannel(channelId);
+    return this.reconcileBudget(channelId, 0n, costUnits, promptTokens, completionTokens);
   }
 
   async recordRequestMetrics(promptTokens: number, completionTokens: number): Promise<void> {
@@ -638,29 +996,21 @@ export class RedisChannelStore implements ChannelStore {
       this.listChannels(),
       this.redis.hgetall("inferenx:stats:global"),
     ]);
-
-    const activeChannels = channels.filter((c) => c.status === "OPEN").length;
-    const totalSettledUnitsByAsset: Record<string, string> = {};
-    for (const [k, v] of Object.entries(rawStats)) {
-      if (k.startsWith("totalSettledUnits:")) {
-        totalSettledUnitsByAsset[k.slice("totalSettledUnits:".length)] = v;
-      }
-    }
-
+    const settledRaw = await this.redis.hgetall("inferenx:stats:settledByAsset");
     return {
       network,
       totalChannels: channels.length,
-      activeChannels,
+      activeChannels: channels.filter((c) => c.status === "OPEN").length,
       totalRequests: Number(rawStats.totalRequests ?? "0"),
       totalPromptTokens: Number(rawStats.totalPromptTokens ?? "0"),
       totalCompletionTokens: Number(rawStats.totalCompletionTokens ?? "0"),
-      totalSettledUnitsByAsset,
+      totalSettledUnitsByAsset: settledRaw,
     };
   }
 
   async getRecentTxs(limit: number = 25): Promise<RecentTxRecord[]> {
     const items = await this.redis.lrange("inferenx:txs:recent", 0, limit - 1);
-    return items.map((i) => JSON.parse(i) as RecentTxRecord);
+    return items.map((s) => JSON.parse(s) as RecentTxRecord);
   }
 
   async closeConnection(): Promise<void> {
@@ -669,16 +1019,15 @@ export class RedisChannelStore implements ChannelStore {
 
   private async incrementSettledAsset(assetCode: string, delta: bigint): Promise<void> {
     if (delta <= 0n) return;
-    const field = `totalSettledUnits:${assetCode}`;
-    const prev = BigInt((await this.redis.hget("inferenx:stats:global", field)) ?? "0");
-    await this.redis.hset("inferenx:stats:global", field, (prev + delta).toString());
+    const current = BigInt((await this.redis.hget("inferenx:stats:settledByAsset", assetCode)) ?? "0");
+    await this.redis.hset("inferenx:stats:settledByAsset", assetCode, (current + delta).toString());
   }
 
   private async pushTx(tx: RecentTxRecord): Promise<void> {
     await this.redis
       .multi()
       .lpush("inferenx:txs:recent", JSON.stringify(tx))
-      .ltrim("inferenx:txs:recent", 0, 99)
+      .ltrim("inferenx:txs:recent", 0, 199)
       .exec();
   }
 
@@ -697,10 +1046,10 @@ export class RedisChannelStore implements ChannelStore {
       latestSignatureHex: r.latestSignatureHex,
       status: r.status,
       refundWaitingPeriodLedgers: String(r.refundWaitingPeriodLedgers),
-      closeEffectiveAtLedger:
-        r.closeEffectiveAtLedger === null ? "" : String(r.closeEffectiveAtLedger),
+      closeEffectiveAtLedger: r.closeEffectiveAtLedger === null ? "" : String(r.closeEffectiveAtLedger),
       closeSends: String(r.closeSends),
       billedUnits: r.billedUnits ?? "0",
+      reservedUnits: r.reservedUnits ?? "0",
       tokensMetered: String(r.tokensMetered),
       updatedAt: r.updatedAt,
     };
@@ -709,9 +1058,9 @@ export class RedisChannelStore implements ChannelStore {
   private deserialize(raw: Record<string, string>): StoredChannelRecord {
     return {
       channelId: raw.channelId ?? "",
-      network: raw.network === "mainnet" ? "mainnet" : "testnet",
+      network: (raw.network === "mainnet" ? "mainnet" : "testnet") as L1Network,
       token: raw.token ?? "",
-      assetCode: raw.assetCode ?? "USDC",
+      assetCode: raw.assetCode ?? "",
       funder: raw.funder ?? "",
       recipient: raw.recipient ?? "",
       commitmentKey: raw.commitmentKey ?? "",
@@ -722,11 +1071,12 @@ export class RedisChannelStore implements ChannelStore {
       status: (raw.status as ChannelStatus) ?? "OPEN",
       refundWaitingPeriodLedgers: Number(raw.refundWaitingPeriodLedgers ?? "0"),
       closeEffectiveAtLedger:
-        raw.closeEffectiveAtLedger && raw.closeEffectiveAtLedger.length > 0
+        raw.closeEffectiveAtLedger && raw.closeEffectiveAtLedger !== ""
           ? Number(raw.closeEffectiveAtLedger)
           : null,
       closeSends: Number(raw.closeSends ?? "0"),
       billedUnits: raw.billedUnits ?? "0",
+      reservedUnits: raw.reservedUnits ?? "0",
       tokensMetered: Number(raw.tokensMetered ?? "0"),
       updatedAt: raw.updatedAt ?? new Date().toISOString(),
     };

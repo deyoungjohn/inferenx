@@ -87,19 +87,22 @@ sync_code() {
   tmp_bundle="$(mktemp /tmp/inferenx-deploy-XXXXXX.bundle)"
   git -C "$REPO_ROOT" bundle create "$tmp_bundle" HEAD >/dev/null
   ssh "$SSH_HOST" "mkdir -p '${REMOTE_DIR}'"
-  scp -q "$tmp_bundle" "${SSH_HOST}:/tmp/inferenx-deploy.bundle"
+  local remote_bundle
+  remote_bundle="$(ssh "$SSH_HOST" "mktemp /tmp/inferenx-deploy-XXXXXX.bundle")"
+  scp -q "$tmp_bundle" "${SSH_HOST}:${remote_bundle}"
 
-  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" <<'REMOTE'
+  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$remote_bundle" <<'REMOTE'
 set -euo pipefail
 REMOTE_DIR="$1"
+REMOTE_BUNDLE="$2"
+trap 'rm -f "$REMOTE_BUNDLE"' EXIT
 if [[ ! -d "$REMOTE_DIR/.git" ]]; then
-  git clone /tmp/inferenx-deploy.bundle "$REMOTE_DIR"
+  git clone "$REMOTE_BUNDLE" "$REMOTE_DIR"
 else
   cd "$REMOTE_DIR"
-  git fetch /tmp/inferenx-deploy.bundle HEAD
+  git fetch "$REMOTE_BUNDLE" HEAD
   git reset --hard FETCH_HEAD
 fi
-rm -f /tmp/inferenx-deploy.bundle
 REMOTE
   rm -f "$tmp_bundle"
   ok "Code synced to ${SSH_HOST}:${REMOTE_DIR}"
@@ -114,10 +117,8 @@ sync_env() {
   scp -q "$local_env" "${SSH_HOST}:${REMOTE_DIR}/.env"
   ssh "$SSH_HOST" "chmod 600 '${REMOTE_DIR}/.env'"
 
-  # Ensure ALLOW_PUBLIC_TESTNET is present when CHAIN_NETWORK=testnet in production
-  if grep -q '^CHAIN_NETWORK=testnet' "$local_env" && ! grep -q '^ALLOW_PUBLIC_TESTNET=' "$local_env"; then
-    warn "Adding ALLOW_PUBLIC_TESTNET=true on server because CHAIN_NETWORK=testnet (remove when switching to mainnet)."
-    ssh "$SSH_HOST" "printf '\nALLOW_PUBLIC_TESTNET=true\n' >> '${REMOTE_DIR}/.env'"
+  if grep -q '^CHAIN_NETWORK=testnet' "$local_env" && ! grep -q '^ALLOW_PUBLIC_TESTNET=true' "$local_env"; then
+    warn "CHAIN_NETWORK=testnet without ALLOW_PUBLIC_TESTNET=true in .env: production gateway will refuse to boot unless you opt in explicitly."
   fi
   ok ".env synced (chmod 600)"
 }
@@ -211,7 +212,7 @@ REMOTE_DIR="\$1"
 PM2_APP="\$2"
 
 cd "\$REMOTE_DIR"
-pnpm install --frozen-lockfile || pnpm install
+pnpm install --frozen-lockfile
 pnpm run build
 
 if pm2 describe "\$PM2_APP" >/dev/null 2>&1; then
@@ -288,10 +289,13 @@ if [[ "${#PATHS[@]}" -eq 0 ]]; then
   echo "Nothing to back up (.env and packages/gateway/.data not found)." >&2
   exit 1
 fi
+umask 077
 tar -czf "${BACKUP_DIR}/${ARCHIVE}" "${PATHS[@]}"
+chmod 600 "${BACKUP_DIR}/${ARCHIVE}"
 REMOTE
 
   scp -q "${SSH_HOST}:${REMOTE_BACKUP_DIR}/${archive_name}" "${LOCAL_BACKUP_DIR}/${archive_name}"
+  chmod 600 "${LOCAL_BACKUP_DIR}/${archive_name}"
   ok "Backup saved to ${LOCAL_BACKUP_DIR}/${archive_name} (and ${SSH_HOST}:${REMOTE_BACKUP_DIR}/${archive_name})"
 }
 
@@ -301,16 +305,19 @@ cmd_restore() {
   resolve_remote_home
 
   log "Uploading and restoring ${archive} to ${SSH_HOST}:${REMOTE_DIR}..."
-  scp -q "$archive" "${SSH_HOST}:/tmp/inferenx-restore.tar.gz"
-  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" <<REMOTE
+  local remote_archive
+  remote_archive="$(ssh "$SSH_HOST" "mktemp /tmp/inferenx-restore-XXXXXX.tar.gz")"
+  scp -q "$archive" "${SSH_HOST}:${remote_archive}"
+  ssh "$SSH_HOST" bash -s -- "$REMOTE_DIR" "$PM2_APP" "$remote_archive" <<REMOTE
 set -euo pipefail
 ${REMOTE_ENV_INIT}
 REMOTE_DIR="\$1"
 PM2_APP="\$2"
+REMOTE_ARCHIVE="\$3"
+trap 'rm -f "\$REMOTE_ARCHIVE"' EXIT
 mkdir -p "\$REMOTE_DIR"
-tar -xzf /tmp/inferenx-restore.tar.gz -C "\$REMOTE_DIR"
+tar -xzf "\$REMOTE_ARCHIVE" -C "\$REMOTE_DIR"
 [[ -f "\$REMOTE_DIR/.env" ]] && chmod 600 "\$REMOTE_DIR/.env"
-rm -f /tmp/inferenx-restore.tar.gz
 NODE_ENV=production pm2 restart "\$PM2_APP" --update-env
 REMOTE
   ok "Restore complete"
@@ -335,7 +342,12 @@ REMOTE
 
 cmd_logs() {
   local lines="${1:-100}"
-  ssh -t "$SSH_HOST" "bash -lc \"pm2 logs '${PM2_APP}' --lines '${lines}'\""
+  [[ "$lines" =~ ^[0-9]+$ ]] || err "Invalid line count: ${lines} (must be a positive integer)"
+  ssh -t "$SSH_HOST" bash -s -- "$PM2_APP" "$lines" <<REMOTE
+set -euo pipefail
+${REMOTE_ENV_INIT}
+pm2 logs "\$1" --lines "\$2"
+REMOTE
 }
 
 cmd_restart() {

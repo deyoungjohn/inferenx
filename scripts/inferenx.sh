@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 REPO_ROOT="${INFERENX_REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 SSH_HOST="${DEPLOY_SSH_HOST:-lightsail}"
-DOMAIN="${DEPLOY_DOMAIN:-inferenx.incepture.dev}"
+DOMAIN="${DEPLOY_DOMAIN:-api.inferenx.incepture.dev}"
 REMOTE_DIR="${DEPLOY_REMOTE_DIR:-/home/ubuntu/inferenx}"
 REMOTE_BACKUP_DIR="${DEPLOY_REMOTE_BACKUP_DIR:-/home/ubuntu/backups/inferenx}"
 LOCAL_BACKUP_DIR="${REPO_ROOT}/backups"
@@ -188,6 +188,8 @@ ${DOMAIN} {
     encode zstd gzip
     reverse_proxy 127.0.0.1:${PORT} {
         flush_interval -1
+        header_up X-Real-IP {remote_host}
+        header_up -CF-Connecting-IP
     }
 }
 EOF

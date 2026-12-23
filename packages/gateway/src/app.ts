@@ -151,8 +151,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       return req.header("cf-connecting-ip")?.trim() || req.header("x-real-ip")?.trim() || "local";
     }
     if (config.trustProxy === "caddy") {
-      const realIp = req.header("x-real-ip")?.trim();
-      if (realIp) return realIp;
+      // Always use the rightmost X-Forwarded-For entry appended by Caddy (client-unspoofable)
       const xff = req.header("x-forwarded-for");
       if (xff) {
         const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
@@ -661,6 +660,11 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
     settleCooldowns.set(channelId, nowMs);
+    if (settleCooldowns.size > 5_000) {
+      for (const [k, ts] of settleCooldowns.entries()) {
+        if (nowMs - ts >= 30_000) settleCooldowns.delete(k);
+      }
+    }
 
     const txRes = await chain.settleChannel(channelId, latest, stored.latestSignatureHex);
     const updated = await store.recordSettle(channelId, latest, {

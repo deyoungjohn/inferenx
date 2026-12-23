@@ -53,7 +53,7 @@ Usage: inferenx.sh <command> [options]
 Commands (run from WSL; operates on '${SSH_HOST}' -> https://${DOMAIN}):
   --deploy              Deploy app on server (skips already-installed tools, appends Caddy block safely, starts pm2)
   --update              Sync latest code to server, install/build, reload gateway, verify /health
-  --sync-env            Upload local .env to server (chmod 600) and reload gateway
+  --sync-env, --env     Upload local .env to server (chmod 600) and reload gateway
   --backup              Snapshot remote .data/channels.json + .env on server and download to ./backups/
   --restore <file>      Restore a backup .tar.gz archive to server and restart gateway
   --status              Show pm2 status, Caddy status, disk usage, and live /health JSON
@@ -373,7 +373,7 @@ cmd_test() {
 case "${1:-}" in
   --deploy)   cmd_deploy ;;
   --update)   cmd_update ;;
-  --sync-env) cmd_sync_env ;;
+  --sync-env|--env) cmd_sync_env ;;
   --backup)   cmd_backup ;;
   --restore)  cmd_restore "${2:-}" ;;
   --status)   cmd_status ;;

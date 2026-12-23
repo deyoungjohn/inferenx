@@ -68,8 +68,8 @@ export function ChannelsPage() {
   const network = status?.network ?? health?.network ?? "testnet";
   const explorerPrefix =
     network === "mainnet"
-      ? "https://explorer.inferenx.dev/explorer/public"
-      : "https://explorer.inferenx.dev/explorer/testnet";
+      ? "https://stellar.expert/explorer/public"
+      : "https://stellar.expert/explorer/testnet";
 
   const deposited = BigInt(status?.depositedUnits ?? "0");
   const committed = BigInt(status?.latestCommittedUnits ?? "0");

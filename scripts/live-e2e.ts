@@ -208,6 +208,7 @@ async function main(): Promise<void> {
 
   // 3. Stream metered Mode A completion
   console.log("\n2. Streaming Mode A metered completion...");
+  const checkpoints: Array<{ tokensEmitted: number; requiredCumulativeUnits: string }> = [];
   const streamRes = await client.chatCompletionsStream({
     channelId: opened.channelId,
     commitmentKeypair: opened.commitmentKeypair,
@@ -216,17 +217,30 @@ async function main(): Promise<void> {
     maxTokens: 2048,
     expectedGatewayPublicKey: health.gatewayRecipientPublicKey,
     onCheckpoint: (cp) => {
-      console.log(
-        `   [checkpoint] emitted=${cp.tokensEmitted} tokens -> signed cumulative=${cp.requiredCumulativeUnits} units`,
-      );
+      checkpoints.push({
+        tokensEmitted: cp.tokensEmitted,
+        requiredCumulativeUnits: cp.requiredCumulativeUnits,
+      });
     },
   });
-  console.log("   Response:   ", streamRes.content.trim() || "(empty visible content)");
+
   if (!streamRes.receipt || !streamRes.receiptVerified) {
     throw new Error(
       `Expected cryptographically verified mpp_receipt (verified=${String(streamRes.receiptVerified)}).`,
     );
   }
+
+  console.log("\n--- Model Response ---");
+  console.log(streamRes.content.trim() || "(empty visible content)");
+  console.log("----------------------");
+  console.log(
+    "   Checkpoints:",
+    checkpoints.length === 0
+      ? "0 (covered by initial commitment)"
+      : checkpoints
+          .map((c) => `emitted=${c.tokensEmitted} -> cumulative=${c.requiredCumulativeUnits} units`)
+          .join(" | "),
+  );
   console.log(
     "   Receipt:    ",
     `cost=${streamRes.receipt.costUnits} units (${formatBaseUnitsToDecimal(BigInt(streamRes.receipt.costUnits))} ${preset.assetCode}), tokens=${streamRes.receipt.promptTokens}+${streamRes.receipt.completionTokens}, verified=${streamRes.receiptVerified}`,

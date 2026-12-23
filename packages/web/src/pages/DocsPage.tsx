@@ -140,7 +140,7 @@ pnpm --filter @inferenx/cli run start -- dispute --wait`}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle pb-3 text-[13px]">
               <span className="text-fg-secondary">Channel Factory Contract</span>
               <a
-                href={`https://explorer.inferenx.dev/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
+                href={`https://stellar.expert/explorer/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-[12px] text-link hover:underline"

@@ -51,7 +51,7 @@ export interface ChainChannelService {
 
 export function buildL1ExpertTxUrl(network: L1Network, txHash: string): string {
   const segment = network === "mainnet" ? "public" : "testnet";
-  return `https://explorer.inferenx.dev/explorer/${segment}/tx/${txHash}`;
+  return `https://stellar.expert/explorer/${segment}/tx/${txHash}`;
 }
 
 export function buildL1ExpertContractUrl(
@@ -59,7 +59,7 @@ export function buildL1ExpertContractUrl(
   contractId: string,
 ): string {
   const segment = network === "mainnet" ? "public" : "testnet";
-  return `https://explorer.inferenx.dev/explorer/${segment}/contract/${contractId}`;
+  return `https://stellar.expert/explorer/${segment}/contract/${contractId}`;
 }
 
 const SIMULATION_DUMMY_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";

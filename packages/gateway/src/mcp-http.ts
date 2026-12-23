@@ -534,14 +534,17 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             }
             const kp = Keypair.fromSecret(commitmentSecret);
             const sigHex = await signCommitmentRpc(config, channelId, requiredCumulative, kp);
-            const valid = await chain.verifyCommitmentSignature(
+            const verification = await chain.verifyCommitment(
               channelId,
+              stored.commitmentKey,
               requiredCumulative,
               sigHex,
-              stored.commitmentKey,
             );
-            if (!valid) {
-              return c.json(jsonRpcOk(id, toolErr("Invalid commitment signature for channel.")), 200);
+            if (!verification.valid) {
+              return c.json(
+                jsonRpcOk(id, toolErr(verification.reason ?? "Invalid commitment signature for channel.")),
+                200,
+              );
             }
             const cas = await store.compareAndSwapCommitment(channelId, requiredCumulative, sigHex, 0);
             if (!cas.ok) {

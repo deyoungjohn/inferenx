@@ -2,20 +2,14 @@ import { Keypair } from "@stellar/stellar-sdk";
 import {
   Check,
   ChevronDown,
-  Coins,
   ExternalLink,
-  KeyRound,
-  Plug,
-  RefreshCw,
   ShieldCheck,
-  Sparkles,
-  Unplug,
-  Wallet,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   type BrowserSession,
+  type NetworkMode,
   fetchGatewayHealth,
   getGatewayUrl,
   openChannelInBrowser,
@@ -26,6 +20,7 @@ import {
   claimTestnetFaucet,
   connectChainWalletById,
   extractWalletErrorMessage,
+  getConnectedWalletNetwork,
   getSupportedChainWallets,
   isWalletUserCancellation,
   openChainWalletsModal,
@@ -37,24 +32,51 @@ interface WalletSheetProps {
   onClose: () => void;
   session: BrowserSession | null;
   onSessionChange: (session: BrowserSession | null) => void;
+  activeNetwork: NetworkMode;
 }
 
 const FEATURED_WALLET_IDS = ["extension", "webwallet", "signer", "mobile", "browser-signer", "desktop"];
 
-const DEPOSIT_PRESETS = [
-  { label: "1 unit", units: 10_000_000n },
-  { label: "5 units", units: 50_000_000n },
-  { label: "10 units", units: 100_000_000n },
-];
+const DEPOSIT_PRESET_AMOUNTS = [1, 2, 3, 4, 5] as const;
 
-export function WalletSheet({ open, onClose, session, onSessionChange }: WalletSheetProps) {
+const STABLECOIN_OPTIONS_BY_NETWORK: Record<NetworkMode, Array<{ code: string; label: string }>> = {
+  mainnet: [{ code: "USDC", label: "USDC" }],
+  testnet: [{ code: "XLM", label: "XLM (Testnet)" }],
+};
+
+function parseTwoDecimalToBaseUnits(raw: string): bigint | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !/^\d+(?:\.\d{1,2})?$/.test(trimmed)) return null;
+  const [whole, frac = ""] = trimmed.split(".");
+  const units = BigInt(whole) * 10_000_000n + BigInt(frac.padEnd(7, "0"));
+  return units > 0n ? units : null;
+}
+
+function formatMaxTwoDecimals(units: bigint): string {
+  const whole = units / 10_000_000n;
+  const frac = Number((units % 10_000_000n) / 100_000n);
+  return `${whole}.${String(frac).padStart(2, "0")}`;
+}
+
+export function WalletSheet({
+  open,
+  onClose,
+  session,
+  onSessionChange,
+  activeNetwork,
+}: WalletSheetProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [channelInput, setChannelInput] = useState(session?.channelId ?? "");
   const [commitSecretInput, setCommitSecretInput] = useState(session?.commitmentSecret ?? "");
-  const [network, setNetwork] = useState<"testnet" | "mainnet">("testnet");
-  const [depositUnits, setDepositUnits] = useState<bigint>(10_000_000n);
+  const [network, setNetwork] = useState<NetworkMode>(activeNetwork);
+  const [selectedAsset, setSelectedAsset] = useState<string>(
+    activeNetwork === "mainnet" ? "USDC" : "XLM",
+  );
+  const [depositInput, setDepositInput] = useState<string>("1");
+  const [maxDepositUnits, setMaxDepositUnits] = useState<bigint | null>(null);
+  const [walletNetworkMismatch, setWalletNetworkMismatch] = useState<NetworkMode | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
   const [wallets, setWallets] = useState<WalletOption[]>([
@@ -65,20 +87,33 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
   ]);
 
   useEffect(() => {
+    setNetwork(activeNetwork);
+    const defaultAsset = STABLECOIN_OPTIONS_BY_NETWORK[activeNetwork][0]?.code ?? "USDC";
+    setSelectedAsset(defaultAsset);
+  }, [activeNetwork]);
+
+  useEffect(() => {
     if (!open) return;
     setError(null);
     setNotice(null);
+    setWalletNetworkMismatch(null);
     setChannelInput(session?.channelId ?? "");
     setCommitSecretInput(session?.commitmentSecret ?? "");
 
     let active = true;
-    fetchGatewayHealth(getGatewayUrl())
+    fetchGatewayHealth(getGatewayUrl(activeNetwork))
       .then((h) => {
         if (!active) return;
         setNetwork(h.network);
+        setSelectedAsset(STABLECOIN_OPTIONS_BY_NETWORK[h.network][0]?.code ?? "USDC");
+        try {
+          setMaxDepositUnits(h.maxChannelDepositUnits ? BigInt(h.maxChannelDepositUnits) : null);
+        } catch {
+          setMaxDepositUnits(null);
+        }
         return getSupportedChainWallets(h.network);
       })
-      .catch(() => getSupportedChainWallets("testnet"))
+      .catch(() => getSupportedChainWallets(activeNetwork))
       .then((list) => {
         if (!active || !list || list.length === 0) return;
         const featured = FEATURED_WALLET_IDS.map((id) => list.find((w) => w.id === id)).filter(
@@ -90,10 +125,25 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
         // keep default wallet options
       });
 
+    if (session?.mode === "wallet") {
+      getConnectedWalletNetwork()
+        .then((walletNet) => {
+          if (!active) return;
+          if (walletNet && walletNet !== activeNetwork) {
+            setWalletNetworkMismatch(walletNet);
+          } else {
+            setWalletNetworkMismatch(null);
+          }
+        })
+        .catch(() => {
+          // ignore if wallet does not support getNetwork()
+        });
+    }
+
     return () => {
       active = false;
     };
-  }, [open, session]);
+  }, [open, session, activeNetwork]);
 
 
   useEffect(() => {
@@ -184,9 +234,32 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
     }
   }
 
+  const parsedDepositUnits = parseTwoDecimalToBaseUnits(depositInput);
+  const exceedsMaxDeposit =
+    parsedDepositUnits !== null &&
+    maxDepositUnits !== null &&
+    parsedDepositUnits > maxDepositUnits;
+  const availableAssets = STABLECOIN_OPTIONS_BY_NETWORK[network];
+
+  function handleDepositInputChange(raw: string) {
+    if (raw === "" || /^\d*(?:\.\d{0,2})?$/.test(raw)) {
+      setDepositInput(raw);
+    }
+  }
+
   async function handleOpenChannel() {
     if (!session?.funderPublicKey) {
       setError("Connect a wallet or create an ephemeral Testnet keypair first.");
+      return;
+    }
+    if (!parsedDepositUnits) {
+      setError(`Enter a valid ${selectedAsset} amount (up to 2 decimal places).`);
+      return;
+    }
+    if (exceedsMaxDeposit && maxDepositUnits !== null) {
+      setError(
+        `Maximum channel deposit on ${network} is ${formatMaxTwoDecimals(maxDepositUnits)} ${selectedAsset}.`,
+      );
       return;
     }
     setBusy("open-channel");
@@ -194,11 +267,11 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
     setNotice(null);
     try {
       const result = await openChannelInBrowser({
-        gatewayUrl: getGatewayUrl(),
+        gatewayUrl: getGatewayUrl(network),
         funderPublicKey: session.funderPublicKey,
         funderSecret: session.mode === "ephemeral" ? session.funderSecret : undefined,
         commitmentSecret: session.commitmentSecret,
-        initialDepositUnits: depositUnits,
+        initialDepositUnits: parsedDepositUnits,
         signTransaction: session.mode === "ephemeral" ? undefined : signWithChainWallet,
       });
       onSessionChange({
@@ -354,9 +427,8 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
             <button
               type="button"
               onClick={() => onSessionChange(null)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-control border border-line bg-surface px-2.5 py-1.5 text-[11px] font-medium text-fg-secondary hover:text-danger"
+              className="inline-flex shrink-0 items-center rounded-control border border-line bg-surface px-2.5 py-1.5 text-[11px] font-medium text-fg-secondary hover:text-danger"
             >
-              <Unplug className="h-3 w-3" />
               Disconnect
             </button>
           </div>
@@ -380,40 +452,95 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
               </div>
             </div>
 
-            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-3.5">
-              <div className="flex items-center gap-1.5">
-                {DEPOSIT_PRESETS.map((preset) => {
-                  const selected = depositUnits === preset.units;
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => setDepositUnits(preset.units)}
-                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                        selected
-                          ? "border-white/30 bg-white/10 text-fg"
-                          : "border-line bg-well text-muted hover:text-fg"
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
+            {walletNetworkMismatch && (
+              <div className="mt-3 rounded-control border border-[var(--amber-7)] bg-[var(--amber-3)]/50 px-3 py-2 text-[11.5px] leading-relaxed text-warning">
+                Your connected wallet is set to{" "}
+                <strong className="font-semibold">
+                  {walletNetworkMismatch === "mainnet" ? "Mainnet" : "Testnet"}
+                </strong>
+                . Switch your wallet to{" "}
+                <strong className="font-semibold">
+                  {network === "mainnet" ? "Mainnet" : "Testnet"}
+                </strong>{" "}
+                before signing.
               </div>
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => void handleOpenChannel()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                {busy === "open-channel" ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                {busy === "open-channel" ? "Opening…" : "Open Channel"}
-              </button>
+            )}
+
+            <div className="mt-3.5 space-y-3 border-t border-line-subtle pt-3.5">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium uppercase tracking-[0.05em] text-muted">
+                    Asset
+                  </label>
+                  <select
+                    value={selectedAsset}
+                    onChange={(e) => setSelectedAsset(e.target.value)}
+                    disabled={busy !== null}
+                    className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] font-medium text-fg focus:border-accent focus:outline-none"
+                  >
+                    {availableAssets.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium uppercase tracking-[0.05em] text-muted">
+                    Amount ({selectedAsset})
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={depositInput}
+                    onChange={(e) => handleDepositInputChange(e.target.value)}
+                    disabled={busy !== null}
+                    placeholder="0.61"
+                    className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] tabular-nums text-fg placeholder:text-muted focus:border-accent focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {DEPOSIT_PRESET_AMOUNTS.map((amt) => {
+                    const presetUnits = BigInt(amt) * 10_000_000n;
+                    const selected = parsedDepositUnits === presetUnits;
+                    const disabledByCap =
+                      maxDepositUnits !== null && presetUnits > maxDepositUnits;
+                    return (
+                      <button
+                        key={amt}
+                        type="button"
+                        disabled={busy !== null || disabledByCap}
+                        onClick={() => setDepositInput(String(amt))}
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors disabled:opacity-40 ${
+                          selected
+                            ? "border-white/30 bg-white/10 text-fg"
+                            : "border-line bg-well text-muted hover:text-fg"
+                        }`}
+                      >
+                        {amt} {selectedAsset}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  disabled={busy !== null || !parsedDepositUnits || exceedsMaxDeposit}
+                  onClick={() => void handleOpenChannel()}
+                  className="inline-flex shrink-0 items-center rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
+                >
+                  {busy === "open-channel" ? "Opening…" : "Open Channel"}
+                </button>
+              </div>
+
+              {exceedsMaxDeposit && maxDepositUnits !== null && (
+                <p className="text-[11px] text-danger">
+                  Maximum deposit on {network} is {formatMaxTwoDecimals(maxDepositUnits)}{" "}
+                  {selectedAsset}.
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -428,14 +555,9 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
               type="button"
               disabled={busy !== null}
               onClick={() => void handleOpenWalletKitModal()}
-              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-2 px-3 py-1 text-[11px] font-medium text-fg transition-colors hover:bg-surface-3 disabled:opacity-50"
+              className="inline-flex items-center rounded-full border border-line bg-surface-2 px-3 py-1 text-[11px] font-medium text-fg transition-colors hover:bg-surface-3 disabled:opacity-50"
             >
-              {busy === "kit-modal" ? (
-                <RefreshCw className="h-3 w-3 animate-spin" />
-              ) : (
-                <Wallet className="h-3 w-3" />
-              )}
-              All Wallets (Wallet Kit)
+              {busy === "kit-modal" ? "Opening…" : "All Wallets (Wallet Kit)"}
             </button>
           </div>
 
@@ -467,11 +589,7 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
                       <p className={`truncate text-[11px] ${status.textClass}`}>{status.label}</p>
                     </div>
                   </div>
-                  {busy === w.id ? (
-                    <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-fg-secondary" />
-                  ) : (
-                    <Plug className={`h-3.5 w-3.5 shrink-0 ${status.iconClass}`} />
-                  )}
+
                 </button>
               );
             })}
@@ -495,14 +613,9 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
                 type="button"
                 disabled={busy !== null}
                 onClick={() => void handleEphemeralTestnet()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="inline-flex shrink-0 items-center rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
               >
-                {busy === "ephemeral" ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                Fund Keypair
+                {busy === "ephemeral" ? "Funding…" : "Fund Keypair"}
               </button>
             </div>
           </div>
@@ -522,14 +635,9 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
                 type="button"
                 disabled={busy !== null || !session?.funderPublicKey}
                 onClick={() => void handleClaimTestTokens()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface-2 px-3.5 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3 disabled:opacity-45"
+                className="inline-flex shrink-0 items-center rounded-full border border-line bg-surface-2 px-3.5 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3 disabled:opacity-45"
               >
-                {busy === "faucet" ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Coins className="h-3.5 w-3.5" />
-                )}
-                Claim NATIVE
+                {busy === "faucet" ? "Claiming…" : "Claim NATIVE"}
               </button>
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px]">
@@ -614,9 +722,8 @@ export function WalletSheet({ open, onClose, session, onSessionChange }: WalletS
               <button
                 type="button"
                 onClick={handleAttachChannel}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-control border border-line bg-surface-2 px-4 py-2.5 text-[13px] font-medium text-fg transition-colors hover:bg-surface-3"
+                className="inline-flex w-full items-center justify-center rounded-control border border-line bg-surface-2 px-4 py-2.5 text-[13px] font-medium text-fg transition-colors hover:bg-surface-3"
               >
-                <KeyRound className="h-3.5 w-3.5" />
                 Attach Channel Session
               </button>
             </div>

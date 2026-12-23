@@ -165,6 +165,7 @@ export function AppShellLayout() {
           onClose={() => setWalletOpen(false)}
           session={session}
           onSessionChange={setSession}
+          activeNetwork={activeNetwork}
         />
       </div>
     </AppShellContext.Provider>

@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   ChevronRight,
   ExternalLink,
-  GitBranch,
   ShieldCheck,
 } from "lucide-react";
 import { useState } from "react";
@@ -81,7 +80,6 @@ export function LandingPage() {
               rel="noreferrer"
               className="hidden items-center gap-1.5 rounded-full border border-line-subtle bg-surface px-3.5 py-1.5 text-[13px] font-medium text-fg-secondary transition-colors hover:border-line hover:text-fg sm:inline-flex"
             >
-              <GitBranch className="h-3.5 w-3.5" />
               GitHub
             </a>
             <Link
@@ -108,7 +106,6 @@ export function LandingPage() {
                   className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-[14px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
                 >
                   Launch Playground
-                  <ArrowRight className="h-4 w-4" />
                 </Link>
                 <Link
                   to="/docs"
@@ -329,7 +326,7 @@ export function LandingPage() {
               to="/app/playground"
               className="mt-4 inline-flex items-center gap-1 text-[15px] font-medium text-[#52a8ff] hover:text-[#70b8ff]"
             >
-              Open Playground <ChevronRight className="h-4 w-4" />
+              Open Playground
             </Link>
           </div>
 
@@ -582,7 +579,6 @@ export function LandingPage() {
               className="inline-flex items-center gap-2 rounded-full bg-white px-7 py-3 text-[14.5px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
             >
               Open Console
-              <ArrowRight className="h-4 w-4" />
             </Link>
             <Link
               to="/docs"

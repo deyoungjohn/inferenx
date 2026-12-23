@@ -1,4 +1,4 @@
-import { ArrowRight, ExternalLink, Lock, RefreshCw } from "lucide-react";
+import { ArrowRight, ExternalLink, Lock } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
@@ -16,10 +16,10 @@ import {
 } from "../../lib/openrouter";
 
 export function ModelsPage() {
-  const { health, session } = useAppShell();
+  const { activeNetwork } = useAppShell();
   const navigate = useNavigate();
 
-  const network = health?.network ?? session?.network ?? "testnet";
+  const network = activeNetwork;
   const isTestnet = network === "testnet";
 
   const [models, setModels] = useState<OpenRouterModel[]>(FALLBACK_FREE_MODELS);
@@ -88,10 +88,9 @@ export function ModelsPage() {
           <button
             type="button"
             onClick={() => void loadModels()}
-            className="inline-flex items-center gap-1.5 rounded-control border border-line bg-surface-2 px-3 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3"
+            className="inline-flex items-center rounded-control border border-line bg-surface-2 px-3 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-surface-3"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh ({models.length})
+            {loading ? "Refreshing…" : `Refresh (${models.length})`}
           </button>
         }
       />

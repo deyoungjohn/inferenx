@@ -263,6 +263,32 @@ export async function connectChainWalletById(
   }
 }
 
+/**
+ * Best-effort probe of the currently connected wallet's active network.
+ * Returns null if the wallet does not expose `getNetwork()` or is not connected.
+ */
+export async function getConnectedWalletNetwork(): Promise<"testnet" | "mainnet" | null> {
+  if (!kitInitialized) return null;
+  try {
+    const kitAny = WalletKit as unknown as {
+      getNetwork?: () => Promise<{ network?: string; networkPassphrase?: string }>;
+    };
+    if (typeof kitAny.getNetwork !== "function") return null;
+    const res = await kitAny.getNetwork();
+    const pass = (res?.networkPassphrase ?? "").toLowerCase();
+    const net = (res?.network ?? "").toLowerCase();
+    if (pass.includes("public global stellar network") || net === "public" || net === "mainnet") {
+      return "mainnet";
+    }
+    if (pass.includes("test sdf network") || net === "testnet") {
+      return "testnet";
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function signWithChainWallet(params: {
   xdr: string;
   network: "testnet" | "mainnet";

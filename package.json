@@ -22,6 +22,7 @@
     "dev:gateway": "pnpm --filter @inferenx/gateway run dev",
     "dev:web": "pnpm --filter @inferenx/web run dev",
     "demo:e2e": "pnpm run build && pnpm --filter @inferenx/sdk-client run demo:e2e",
+    "demo:agent": "tsx scripts/agent-demo.ts",
     "test:stealth": "node scripts/test-stealth.mjs"
   },
   "devDependencies": {

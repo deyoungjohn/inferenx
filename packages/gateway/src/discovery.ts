@@ -38,6 +38,7 @@ export function renderLlmsTxt(
     `- \`GET ${origin}/health\` — Service status, network, factory contract, deposit cap`,
     `- \`GET ${origin}/llms.txt\` — This machine-readable agent guide`,
     `- \`GET ${origin}/.well-known/agent.json\` — A2A Agent Card for autonomous discovery`,
+    `- \`POST ${origin}/mcp\` — Hosted MCP 2025-03-26 Streamable HTTP server (connect any MCP agent with zero repo cloning)`,
     `- \`GET ${origin}/v1/models\` — Full dynamic model catalog with exact 7-decimal unit pricing`,
     `- \`GET ${origin}/v1/assets\` — Allowlisted SEP-41 stablecoins & assets`,
     `- \`POST ${origin}/v1/channels/register\` — Register an on-chain \`one-way-channel\` with the gateway`,
@@ -77,6 +78,7 @@ export function buildAgentCard(
     url: origin,
     version: "0.1.0",
     documentationUrl: `${origin}/llms.txt`,
+    mcpEndpoint: `${origin}/mcp`,
     provider: {
       organization: "Inferenx",
       url: "https://github.com/deyoungjohn/inferenx",

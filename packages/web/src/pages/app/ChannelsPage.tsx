@@ -52,7 +52,7 @@ export function ChannelsPage() {
     setError(null);
     setMessage(null);
     try {
-      const res = await postChannelAction(status.channelId, action, gatewayUrl);
+      const res = await postChannelAction(status.channelId, action, gatewayUrl, session?.commitmentSecret);
       const txHash = typeof res.txHash === "string" ? res.txHash : "";
       setMessage(
         `${action === "settle" ? "Incremental settlement" : "Cooperative close"} confirmed${txHash ? ` · tx ${txHash.slice(0, 14)}…` : ""}.`,

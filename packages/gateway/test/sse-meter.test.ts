@@ -1,4 +1,5 @@
-import { verifyReceipt, type MppCheckpointEvent, type SignedMppReceipt } from "@inferenx/shared";
+import { signChannelAuthHeaders,
+  verifyReceipt, type MppCheckpointEvent, type SignedMppReceipt } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { createGatewayApp } from "../src/app.js";
@@ -157,6 +158,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
         "x-mpp-mode": "stream-checkpoint",
       },
       body: JSON.stringify({
@@ -186,6 +188,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
         "x-mpp-mode": "stream-checkpoint",
       },
       body: JSON.stringify({
@@ -259,6 +262,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
         "x-mpp-mode": "stream-checkpoint",
       },
       body: JSON.stringify({
@@ -286,6 +290,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
         "x-mpp-mode": "stream-checkpoint",
       },
       body: JSON.stringify({
@@ -351,6 +356,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
       },
       body: JSON.stringify({
         model: "openai/gpt-4o-mini",
@@ -369,6 +375,7 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       headers: {
         "content-type": "application/json",
         "x-inferenx-channel-id": CHANNEL_ID,
+        ...signChannelAuthHeaders({ method: "POST", path: "/v1/chat/completions", channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
       },
       body: JSON.stringify({
         model: "openai/gpt-4o-mini",

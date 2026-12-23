@@ -19,9 +19,11 @@ import {
 } from "../../components/ui/LiquidGlassSearch";
 import { MorphSelect, type MorphSelectOption } from "../../components/ui/MorphSelect";
 import {
+  buildBrowserAuthHeaders,
   formatUsdFromUnits,
   shortenAddress,
   signCommitmentBrowser,
+  verifyReceiptBrowser,
 } from "../../lib/gateway";
 import {
   FALLBACK_FREE_MODELS,
@@ -38,13 +40,20 @@ interface WireEntry {
 
 interface ReceiptSummary {
   requestId?: string;
+  channelId?: string;
   model?: string;
   promptTokens?: number;
   completionTokens?: number;
   costUnits?: string;
   cumulativeCommittedUnits?: string;
+  timestamp?: string;
+  gatewayPublicKey?: string;
   gatewaySignature?: string;
+  verified?: boolean;
 }
+
+const MAX_AUTO_SIGN_DELTA_UNITS = 2_000_000n; // $0.20 per step
+const MAX_AUTO_SIGN_REQUEST_UNITS = 10_000_000n; // $1.00 per turn
 
 interface PaymentRequiredState {
   estimatedUsd: string;
@@ -154,6 +163,17 @@ export function PlaygroundPage() {
     if (session?.channelId) {
       headers["X-Inferenx-Channel-Id"] = session.channelId;
       headers["X-MPP-Channel"] = session.channelId;
+      if (session.commitmentSecret) {
+        Object.assign(
+          headers,
+          buildBrowserAuthHeaders({
+            method: "POST",
+            path: "/v1/chat/completions",
+            channelId: session.channelId,
+            commitmentSecret: session.commitmentSecret,
+          }),
+        );
+      }
     }
 
     pushLog(
@@ -210,17 +230,20 @@ export function PlaygroundPage() {
         const rawBody = await res.text();
         let estimatedUsd = "$0.0002";
         let requiredCumulativeUnits: string | undefined;
+        let currentCommittedUnits: string | undefined;
         let depositedUnits: string | undefined;
         try {
           const parsed = JSON.parse(rawBody) as {
             requiredDeltaUnits?: string;
             requiredCumulativeUnits?: string;
+            currentCommittedUnits?: string;
             depositedUnits?: string;
           };
           if (parsed.requiredDeltaUnits) {
             estimatedUsd = formatUsdFromUnits(parsed.requiredDeltaUnits);
           }
           requiredCumulativeUnits = parsed.requiredCumulativeUnits;
+          currentCommittedUnits = parsed.currentCommittedUnits;
           depositedUnits = parsed.depositedUnits;
         } catch {
           // keep default estimate
@@ -239,10 +262,18 @@ export function PlaygroundPage() {
           !depositExhausted
         ) {
           try {
+            const reqUnits = BigInt(requiredCumulativeUnits);
+            const curUnits = BigInt(currentCommittedUnits ?? "0");
+            const stepDelta = reqUnits > curUnits ? reqUnits - curUnits : 0n;
+            if (stepDelta > MAX_AUTO_SIGN_DELTA_UNITS || stepDelta > MAX_AUTO_SIGN_REQUEST_UNITS) {
+              throw new Error(
+                `Requested commitment delta (${formatUsdFromUnits(stepDelta.toString())}) exceeds browser auto-sign cap.`,
+              );
+            }
             const kp = Keypair.fromSecret(session.commitmentSecret);
             const signatureHex = await signCommitmentBrowser({
               channelId: session.channelId,
-              cumulativeAmountUnits: BigInt(requiredCumulativeUnits),
+              cumulativeAmountUnits: reqUnits,
               network,
               commitmentKeypair: kp,
             });
@@ -348,10 +379,17 @@ export function PlaygroundPage() {
             );
             if (session?.channelId && session.commitmentSecret && cp.requiredCumulativeUnits) {
               try {
+                if (cp.channelId && cp.channelId !== session.channelId) {
+                  throw new Error("Checkpoint channelId does not match active session channel.");
+                }
+                const reqUnits = BigInt(cp.requiredCumulativeUnits);
+                if (reqUnits <= 0n || reqUnits > MAX_AUTO_SIGN_REQUEST_UNITS * 10n) {
+                  throw new Error("Checkpoint commitment exceeds browser auto-sign safety limit.");
+                }
                 const kp = Keypair.fromSecret(session.commitmentSecret);
                 const signatureHex = await signCommitmentBrowser({
                   channelId: session.channelId,
-                  cumulativeAmountUnits: BigInt(cp.requiredCumulativeUnits),
+                  cumulativeAmountUnits: reqUnits,
                   network,
                   commitmentKeypair: kp,
                 });
@@ -417,10 +455,11 @@ export function PlaygroundPage() {
 
           if (currentEvent === "mpp_receipt") {
             const r = JSON.parse(dataStr) as ReceiptSummary;
-            setReceipt(r);
+            const isVerified = verifyReceiptBrowser(r, health?.gatewayRecipientPublicKey);
+            setReceipt({ ...r, verified: isVerified });
             pushLog(
-              "RECEIPT",
-              `cost=${r.costUnits ?? "?"} units · tokens=${r.promptTokens ?? 0}+${r.completionTokens ?? 0}`,
+              isVerified ? "RECEIPT" : "ERROR",
+              `cost=${r.costUnits ?? "?"} units · tokens=${r.promptTokens ?? 0}+${r.completionTokens ?? 0} · sig=${isVerified ? "verified" : "UNVERIFIED"}`,
             );
             continue;
           }
@@ -688,10 +727,17 @@ export function PlaygroundPage() {
           >
             {receipt ? (
               <div className="space-y-2 text-[12px]">
-                <div className="flex items-center gap-1.5 text-success">
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span className="font-semibold">Cryptographic Receipt Verified</span>
-                </div>
+                {receipt.verified ? (
+                  <div className="flex items-center gap-1.5 text-success">
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span className="font-semibold">Cryptographic Receipt Verified</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 text-danger">
+                    <ShieldAlert className="h-4 w-4" />
+                    <span className="font-semibold">Receipt Signature Unverified</span>
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <div className="rounded-control border border-line-subtle bg-well p-2.5">
                     <p className="text-[10px] uppercase text-muted">Tokens</p>

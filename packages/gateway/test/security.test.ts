@@ -1,0 +1,247 @@
+import { signChannelAuthHeaders } from "@inferenx/shared";
+import { Keypair } from "@stellar/stellar-sdk";
+import { describe, expect, it } from "vitest";
+import { createGatewayApp } from "../src/app.js";
+import type {
+  ChainChannelService,
+  OnChainChannelSnapshot,
+  SettlementTxResult,
+} from "../src/chain-channel.js";
+import { loadGatewayConfig } from "../src/config.js";
+import { InMemoryChannelStore } from "../src/store.js";
+import type { UpstreamChatRequest, UpstreamChunk, UpstreamProvider } from "../src/upstream.js";
+
+const CHANNEL_ID = "C" + "B".repeat(55);
+const ALLOWED_TOKEN = "C" + "T".repeat(55);
+const FAKE_TOKEN = "C" + "F".repeat(55);
+const SIG_VALID = "e".repeat(128);
+
+class SecurityMockChain implements ChainChannelService {
+  constructor(public snapshot: OnChainChannelSnapshot) {}
+  async getOnChainState(): Promise<OnChainChannelSnapshot> {
+    return { ...this.snapshot };
+  }
+  async verifyCommitment(_id: string, _key: string, _amt: bigint, sig: string) {
+    return {
+      valid: sig === SIG_VALID,
+      closeEffectiveAtLedger: this.snapshot.closeEffectiveAtLedger,
+    };
+  }
+  async settleChannel(_id: string, amountUnits: bigint): Promise<SettlementTxResult> {
+    this.snapshot.withdrawnUnits = amountUnits;
+    return { txHash: "tx_settle", explorerUrl: "https://explorer.inferenx.dev/testnet/tx/tx_settle" };
+  }
+  async closeChannel(_id: string, amountUnits: bigint): Promise<SettlementTxResult> {
+    this.snapshot.withdrawnUnits = amountUnits;
+    return { txHash: "tx_close", explorerUrl: "https://explorer.inferenx.dev/testnet/tx/tx_close" };
+  }
+}
+
+class SlowUpstream implements UpstreamProvider {
+  async *streamChatCompletion(_req: UpstreamChatRequest): AsyncIterable<UpstreamChunk> {
+    await new Promise((r) => setTimeout(r, 80));
+    yield { type: "delta", content: "ok", tokensDelta: 2 };
+    yield { type: "done", finishReason: "stop", promptTokens: 5, completionTokens: 2 };
+  }
+}
+
+describe("Security audit regression suite (Critical & High findings)", () => {
+  function setup(overrides?: Partial<OnChainChannelSnapshot>) {
+    const recipient = Keypair.random().publicKey();
+    const funder = Keypair.random().publicKey();
+    const commitmentKp = Keypair.random();
+    const config = loadGatewayConfig({
+      NODE_ENV: "development",
+      CHAIN_NETWORK: "testnet",
+      DEFAULT_ASSET_CONTRACT: ALLOWED_TOKEN,
+      GATEWAY_RECIPIENT_PUBLIC_KEY: recipient,
+      UPSTREAM_PROVIDER: "mock",
+    });
+    const chain = new SecurityMockChain({
+      from: funder,
+      to: recipient,
+      token: ALLOWED_TOKEN,
+      commitmentKey: commitmentKp.publicKey(),
+      depositedUnits: 10_000_000n,
+      withdrawnUnits: 0n,
+      balanceUnits: 10_000_000n,
+      refundWaitingPeriodLedgers: 10,
+      closeEffectiveAtLedger: null,
+      ...overrides,
+    });
+    const store = new InMemoryChannelStore();
+    const app = createGatewayApp({ config, store, chain, upstream: new SlowUpstream() });
+    return { app, store, chain, commitmentKp };
+  }
+
+  it("rejects re-registration overwrite (409) and preserves committed state [Finding #2]", async () => {
+    const { app, store, commitmentKp } = setup();
+    const r1 = await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channelId: CHANNEL_ID, commitmentKey: commitmentKp.publicKey() }),
+    });
+    expect(r1.status).toBe(201);
+
+    await store.compareAndSwapCommitment(CHANNEL_ID, 500_000n, SIG_VALID);
+
+    const r2 = await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channelId: CHANNEL_ID, commitmentKey: Keypair.random().publicKey() }),
+    });
+    expect(r2.status).toBe(409);
+
+    const rec = await store.getChannel(CHANNEL_ID);
+    expect(rec?.latestCommittedUnits).toBe("500000");
+    expect(rec?.commitmentKey).toBe(commitmentKp.publicKey());
+  });
+
+  it("blocks SEP-41 asset allowlist bypass via spoofed assetCode [Finding #3]", async () => {
+    const { app, commitmentKp } = setup({ token: FAKE_TOKEN });
+    const res = await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        channelId: CHANNEL_ID,
+        commitmentKey: commitmentKp.publicKey(),
+        assetCode: "USDC",
+      }),
+    });
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error: string };
+    expect(json.error).toBe("UNSUPPORTED_ASSET");
+  });
+
+  it("rejects mismatched commitmentKey vs on-chain CommitmentKey [Finding #4]", async () => {
+    const { app } = setup();
+    const attackerKey = Keypair.random().publicKey();
+    const res = await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channelId: CHANNEL_ID, commitmentKey: attackerKey }),
+    });
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error: string };
+    expect(json.error).toBe("COMMITMENT_KEY_MISMATCH");
+  });
+
+  it("rejects unauthenticated chat, settle, and close calls (401) [Finding #5]", async () => {
+    const { app, commitmentKp } = setup();
+    await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channelId: CHANNEL_ID, commitmentKey: commitmentKp.publicKey() }),
+    });
+
+    const chatRes = await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-inferenx-channel-id": CHANNEL_ID },
+      body: JSON.stringify({ model: "openai/gpt-4o-mini", messages: [{ role: "user", content: "hi" }] }),
+    });
+    expect(chatRes.status).toBe(401);
+
+    const settleRes = await app.request(`/v1/channels/${CHANNEL_ID}/settle`, { method: "POST" });
+    expect(settleRes.status).toBe(401);
+
+    const closeRes = await app.request(`/v1/channels/${CHANNEL_ID}/close`, { method: "POST" });
+    expect(closeRes.status).toBe(401);
+  });
+
+  it("does not lock channel in CLOSING when closing with zero signed commitments [Finding #5/#11]", async () => {
+    const { app, store, commitmentKp } = setup();
+    await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channelId: CHANNEL_ID, commitmentKey: commitmentKp.publicKey() }),
+    });
+
+    const closeRes = await app.request(`/v1/channels/${CHANNEL_ID}/close`, {
+      method: "POST",
+      headers: signChannelAuthHeaders({
+        method: "POST",
+        path: `/v1/channels/${CHANNEL_ID}/close`,
+        channelId: CHANNEL_ID,
+        commitmentKeypair: commitmentKp,
+      }),
+    });
+    expect(closeRes.status).toBe(400);
+    const rec = await store.getChannel(CHANNEL_ID);
+    expect(rec?.status).toBe("OPEN");
+  });
+
+  it("prevents concurrent TOCTOU overdraft via atomic reserveBudget [Finding #6]", async () => {
+    const { app, store, commitmentKp } = setup();
+    await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channelId: CHANNEL_ID, commitmentKey: commitmentKp.publicKey() }),
+    });
+
+    // Probe exact 1-turn cost, then commit exactly 1x turn cost (not enough for 2 concurrent turns)
+    const probe = await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-inferenx-channel-id": CHANNEL_ID,
+        ...signChannelAuthHeaders({
+          method: "POST",
+          path: "/v1/chat/completions",
+          channelId: CHANNEL_ID,
+          commitmentKeypair: commitmentKp,
+        }),
+      },
+      body: JSON.stringify({
+        model: "openai/gpt-4o-mini",
+        max_tokens: 100,
+        stream: false,
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    });
+    expect(probe.status).toBe(402);
+    const probeJson = (await probe.json()) as { requiredCumulativeUnits: string };
+    await store.compareAndSwapCommitment(CHANNEL_ID, BigInt(probeJson.requiredCumulativeUnits), SIG_VALID);
+
+    const makeReq = () =>
+      app.request("/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-inferenx-channel-id": CHANNEL_ID,
+          ...signChannelAuthHeaders({
+            method: "POST",
+            path: "/v1/chat/completions",
+            channelId: CHANNEL_ID,
+            commitmentKeypair: commitmentKp,
+          }),
+        },
+        body: JSON.stringify({
+          model: "openai/gpt-4o-mini",
+          max_tokens: 100,
+          stream: false,
+          messages: [{ role: "user", content: "hello" }],
+        }),
+      });
+
+    const [r1, r2] = await Promise.all([makeReq(), makeReq()]);
+    const statuses = [r1.status, r2.status].sort();
+    expect(statuses).toEqual([200, 402]);
+  });
+
+  it("does not expose commitmentSecret parameter on remote /mcp inferenx_chat [Finding #9]", async () => {
+    const { app } = setup();
+    const res = await app.request("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      result: { tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }> };
+    };
+    const chatTool = json.result.tools.find((t) => t.name === "inferenx_chat");
+    expect(chatTool).toBeDefined();
+    expect(chatTool?.inputSchema.properties).not.toHaveProperty("commitmentSecret");
+    expect(chatTool?.inputSchema.properties).toHaveProperty("authSignatureHex");
+  });
+});

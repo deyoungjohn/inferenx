@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { InferenxClient } from "@inferenx/sdk-client";
 import {
   formatBaseUnitsToDecimal,
@@ -46,6 +47,29 @@ export function parseArgv(argv: string[]): ParsedFlags {
   }
 
   return { command, positionals, flags };
+}
+
+
+function readSecretFlagOrFile(
+  flags: Record<string, string | boolean>,
+  flagName: string,
+  fileFlagName: string,
+  envVar: string,
+  fallback: string,
+  stderr: (s: string) => void,
+): string {
+  const filePath = getStringFlag(flags, fileFlagName);
+  if (filePath) {
+    return readFileSync(filePath, "utf8").trim();
+  }
+  const direct = getStringFlag(flags, flagName);
+  if (direct) {
+    stderr(
+      `[security warning] Passing --${flagName} on the command line exposes secrets in process listings and shell history. Prefer ${envVar} or --${fileFlagName}.\n`,
+    );
+    return direct;
+  }
+  return process.env[envVar] ?? fallback;
 }
 
 function getStringFlag(
@@ -154,8 +178,7 @@ export async function runCli(
     const depositDecimal = getStringFlag(flags, "deposit", "1.0")!;
     const depositUnits = parseDecimalToUnits(depositDecimal);
     const useTestnetFaucet = Boolean(flags.faucet);
-    let funderSecret =
-      getStringFlag(flags, "funder-secret") ?? process.env.INFERENX_FUNDER_SECRET ?? "";
+    let funderSecret = readSecretFlagOrFile(flags, "funder-secret", "funder-secret-file", "INFERENX_FUNDER_SECRET", "", io.stderr);
 
     let funderKeypair: Keypair;
     if (funderSecret) {
@@ -250,11 +273,7 @@ export async function runCli(
     if (!prompt) {
       throw new Error('Provide a prompt: inferenx chat "Explain L1 MPP channels"');
     }
-    const commitmentSecret =
-      getStringFlag(flags, "commitment-secret") ??
-      process.env.INFERENX_COMMITMENT_SECRET ??
-      saved?.commitmentSecret ??
-      "";
+    const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
     if (!commitmentSecret) {
       throw new Error("Missing commitment secret. Run `inferenx open` or pass --commitment-secret.");
     }
@@ -294,11 +313,7 @@ export async function runCli(
     if (!amountStr) {
       throw new Error("Provide --amount <decimal>, e.g. inferenx topup --amount 0.5");
     }
-    const funderSecret =
-      getStringFlag(flags, "funder-secret") ??
-      process.env.INFERENX_FUNDER_SECRET ??
-      saved?.funderSecret ??
-      "";
+    const funderSecret = readSecretFlagOrFile(flags, "funder-secret", "funder-secret-file", "INFERENX_FUNDER_SECRET", saved?.funderSecret ?? "", io.stderr);
     if (!funderSecret) {
       throw new Error("Missing funder secret. Pass --funder-secret S... or set INFERENX_FUNDER_SECRET.");
     }
@@ -314,25 +329,25 @@ export async function runCli(
   }
 
   if (command === "settle") {
-    const res = (await client.settleChannel(channelId)) as Record<string, unknown>;
+    const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
+    const kp = commitmentSecret ? Keypair.fromSecret(commitmentSecret) : undefined;
+    const res = (await client.settleChannel(channelId, kp)) as Record<string, unknown>;
     io.stdout(`Incremental settle confirmed:\n`);
     io.stdout(`  Tx: ${String(res.explorerUrl ?? res.txHash ?? "ok")}\n`);
     return 0;
   }
 
   if (command === "close") {
-    const res = (await client.closeChannel(channelId)) as Record<string, unknown>;
+    const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
+    const kp = commitmentSecret ? Keypair.fromSecret(commitmentSecret) : undefined;
+    const res = (await client.closeChannel(channelId, kp)) as Record<string, unknown>;
     io.stdout(`Cooperative close confirmed:\n`);
     io.stdout(`  Tx: ${String(res.explorerUrl ?? res.txHash ?? "ok")}\n`);
     return 0;
   }
 
   if (command === "dispute") {
-    const funderSecret =
-      getStringFlag(flags, "funder-secret") ??
-      process.env.INFERENX_FUNDER_SECRET ??
-      saved?.funderSecret ??
-      "";
+    const funderSecret = readSecretFlagOrFile(flags, "funder-secret", "funder-secret-file", "INFERENX_FUNDER_SECRET", saved?.funderSecret ?? "", io.stderr);
     if (!funderSecret) {
       throw new Error("Missing funder secret for unilateral dispute resolution.");
     }

@@ -165,15 +165,32 @@ export const VERIFIED_TESTNET_TXS: RecentTx[] = [
   },
 ];
 
+function sanitizeHttpUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.toString().replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
 export function getGatewayUrl(): string {
   const saved = typeof window !== "undefined" ? localStorage.getItem(GATEWAY_URL_KEY) : null;
-  if (saved) return saved.replace(/\/+$/, "");
+  if (saved) {
+    const clean = sanitizeHttpUrl(saved);
+    if (clean) return clean;
+  }
   const envUrl = (import.meta.env.VITE_GATEWAY_URL as string | undefined) ?? "http://localhost:8787";
-  return envUrl.replace(/\/+$/, "");
+  return sanitizeHttpUrl(envUrl) ?? "http://localhost:8787";
 }
 
 export function setGatewayUrl(url: string): void {
-  localStorage.setItem(GATEWAY_URL_KEY, url.trim().replace(/\/+$/, ""));
+  const clean = sanitizeHttpUrl(url);
+  if (!clean) {
+    throw new Error("Gateway URL must start with http:// or https://");
+  }
+  localStorage.setItem(GATEWAY_URL_KEY, clean);
 }
 
 export function getChainRpcUrl(network: "testnet" | "mainnet"): string {
@@ -184,21 +201,132 @@ export function getChainRpcUrl(network: "testnet" | "mainnet"): string {
   );
 }
 
+let inMemoryFunderSecret: string | undefined;
+
 export function loadBrowserSession(): BrowserSession | null {
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    return raw ? (JSON.parse(raw) as BrowserSession) : null;
+    // Clear any legacy localStorage session so secrets are never persisted across browser restarts
+    if (typeof localStorage !== "undefined" && localStorage.getItem(SESSION_KEY)) {
+      localStorage.removeItem(SESSION_KEY);
+    }
+    const raw = typeof sessionStorage !== "undefined" ? sessionStorage.getItem(SESSION_KEY) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as BrowserSession;
+    if (!parsed.funderSecret && inMemoryFunderSecret) {
+      parsed.funderSecret = inMemoryFunderSecret;
+    }
+    return parsed;
   } catch {
     return null;
   }
 }
 
 export function saveBrowserSession(session: BrowserSession | null): void {
-  if (!session) {
+  if (typeof localStorage !== "undefined") {
     localStorage.removeItem(SESSION_KEY);
+  }
+  if (!session) {
+    inMemoryFunderSecret = undefined;
+    if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(SESSION_KEY);
     return;
   }
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  inMemoryFunderSecret = session.funderSecret;
+  // Never persist funderSecret to Web Storage on Mainnet
+  const toPersist: BrowserSession =
+    session.network === "mainnet"
+      ? { ...session, funderSecret: undefined }
+      : { ...session };
+  if (typeof sessionStorage !== "undefined") {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(toPersist));
+  }
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim();
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function buildBrowserAuthHeaders(params: {
+  method: string;
+  path: string;
+  channelId: string;
+  commitmentSecret: string;
+}): Record<string, string> {
+  const timestamp = String(Date.now());
+  const canonical = [
+    "inferenx:auth:v1",
+    params.method.toUpperCase(),
+    params.path,
+    params.channelId,
+    timestamp,
+  ].join(":");
+  const kp = Keypair.fromSecret(params.commitmentSecret);
+  const msg = new TextEncoder().encode(canonical);
+  const sig = kp.sign(Buffer.from(msg));
+  return {
+    "X-Inferenx-Auth-Ts": timestamp,
+    "X-Inferenx-Auth-Sig": bytesToHex(new Uint8Array(sig)),
+  };
+}
+
+export function verifyReceiptBrowser(
+  receipt: {
+    requestId?: string;
+    channelId?: string;
+    model?: string;
+    promptTokens?: number;
+    completionTokens?: number;
+    costUnits?: string;
+    cumulativeCommittedUnits?: string;
+    timestamp?: string;
+    gatewayPublicKey?: string;
+    gatewaySignature?: string;
+  },
+  expectedGatewayPublicKey?: string,
+): boolean {
+  try {
+    if (
+      !receipt.requestId ||
+      !receipt.channelId ||
+      !receipt.model ||
+      receipt.promptTokens === undefined ||
+      receipt.completionTokens === undefined ||
+      !receipt.costUnits ||
+      !receipt.cumulativeCommittedUnits ||
+      !receipt.timestamp ||
+      !receipt.gatewayPublicKey ||
+      !receipt.gatewaySignature
+    ) {
+      return false;
+    }
+    if (expectedGatewayPublicKey && receipt.gatewayPublicKey !== expectedGatewayPublicKey) {
+      return false;
+    }
+    const canonical = JSON.stringify({
+      channelId: receipt.channelId,
+      completionTokens: receipt.completionTokens,
+      costUnits: receipt.costUnits,
+      cumulativeCommittedUnits: receipt.cumulativeCommittedUnits,
+      model: receipt.model,
+      promptTokens: receipt.promptTokens,
+      requestId: receipt.requestId,
+      timestamp: receipt.timestamp,
+    });
+    const data = new TextEncoder().encode(`inferenx:receipt:v1:${canonical}`);
+    const kp = Keypair.fromPublicKey(receipt.gatewayPublicKey);
+    const sigBytes = hexToBytes(receipt.gatewaySignature);
+    return kp.verify(Buffer.from(data), Buffer.from(sigBytes));
+  } catch {
+    return false;
+  }
 }
 
 export function shortenAddress(addr: string, head = 4, tail = 4): string {
@@ -245,9 +373,19 @@ export async function postChannelAction(
   channelId: string,
   action: "settle" | "close",
   baseUrl = getGatewayUrl(),
+  commitmentSecret?: string,
 ): Promise<Record<string, unknown>> {
+  const headers: Record<string, string> = commitmentSecret
+    ? buildBrowserAuthHeaders({
+        method: "POST",
+        path: `/v1/channels/${channelId}/${action}`,
+        channelId,
+        commitmentSecret,
+      })
+    : {};
   const res = await fetch(`${baseUrl}/v1/channels/${encodeURIComponent(channelId)}/${action}`, {
     method: "POST",
+    headers,
   });
   const json = (await res.json()) as Record<string, unknown>;
   if (!res.ok) {

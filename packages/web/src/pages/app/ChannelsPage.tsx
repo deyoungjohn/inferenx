@@ -1,5 +1,6 @@
 import { CheckCircle2, ExternalLink, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { KpiCard } from "../../components/shell/KpiCard";
 import { PageHeader } from "../../components/shell/PageHeader";
@@ -35,9 +36,10 @@ function formatExitWindow(ledgers: number): string {
 
 export function ChannelsPage() {
   const { gatewayUrl, session, health, activeNetwork, openWalletSheet } = useAppShell();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [walletChannels, setWalletChannels] = useState<ChannelStatusResponse[]>([]);
   const [loadingList, setLoadingList] = useState(false);
-  const [selectedChannelId, setSelectedChannelId] = useState<string>(() => session?.channelId ?? "");
+  const [selectedChannelId, setSelectedChannelId] = useState<string>(() => searchParams.get("channel") || session?.channelId || "");
   const [manualOpen, setManualOpen] = useState(false);
   const [manualInput, setManualInput] = useState("");
   const [status, setStatus] = useState<ChannelStatusResponse | null>(null);
@@ -124,7 +126,7 @@ export function ChannelsPage() {
         label: shortenAddress(ch.channelId, 8, 6),
         provider: `${ch.status} · ${assetTag} · Deposited ${formatAssetAmount(ch.depositedUnits, ch.assetCode, ch.network)}`,
         meta: `${formatAssetAmount(ch.balanceUnits, ch.assetCode, ch.network)} left`,
-        badge: ch.status === "OPEN" ? "Active" : undefined,
+        badge: ch.status === "CLOSING" ? "Closing" : ch.status === "CLOSED" ? "Closed" : undefined,
       });
     }
     if (session?.channelId && !seen.has(session.channelId)) {
@@ -219,18 +221,11 @@ export function ChannelsPage() {
       ? "https://stellar.expert/explorer/public"
       : "https://stellar.expert/explorer/testnet";
 
-  const deposited = BigInt(status?.depositedUnits ?? "0");
-  const committed = BigInt(status?.latestCommittedUnits ?? "0");
-  const pctUsed =
-    deposited > 0n ? Math.min(100, Number((committed * 10000n) / deposited) / 100) : 0;
-
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="One-Way Payment Channels"
-        title="Channels"
-        subtitle="Inspect on-chain channel reserves, cumulative commitments, incremental settlement, and unilateral exit safety."
-        action={
+                title="Channels"
+                action={
           !session?.funderPublicKey ? (
             <button
               type="button"
@@ -292,6 +287,10 @@ export function ChannelsPage() {
                 value={selectedChannelId}
                 onChange={(nextId) => {
                   setSelectedChannelId(nextId);
+                  const params = new URLSearchParams(searchParams);
+                  if (nextId) params.set("channel", nextId);
+                  else params.delete("channel");
+                  setSearchParams(params, { replace: true });
                   void inspect(nextId);
                 }}
                 placeholder={
@@ -422,52 +421,43 @@ export function ChannelsPage() {
               </a>
             }
           >
-            {/* Usage bar (strictly monochrome white on dark track, capped at 0.00%) */}
-            <div className="mb-5">
-              <div className="mb-1.5 flex items-center justify-between text-[12px]">
-                <span className="text-fg-secondary">Channel Utilization</span>
-                <span className="tabular-nums text-fg">{pctUsed.toFixed(2)}%</span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
-                <div
-                  className="h-full rounded-full bg-white transition-all"
-                  style={{ width: `${Math.max(pctUsed, committed > 0n ? 1 : 0)}%` }}
-                />
-              </div>
-            </div>
-
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 disabled={actionBusy !== null || status.status !== "OPEN"}
                 onClick={() => void handleAction("settle")}
-                className="rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
+                className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
               >
-                {actionBusy === "settle" ? "Settling…" : "Incremental Settle"}
+                {actionBusy === "settle" ? "Settling…" : "Settle now"}
               </button>
               <button
                 type="button"
                 disabled={actionBusy !== null || status.status === "CLOSED"}
                 onClick={() => void handleAction("close")}
-                className="rounded-full bg-[var(--red-3)] px-4 py-2 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821] disabled:opacity-50"
+                className="inline-flex h-8 items-center rounded-full bg-[var(--red-3)] px-4 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821] disabled:opacity-50"
               >
-                {actionBusy === "close" ? "Closing…" : "Cooperative Close"}
+                {actionBusy === "close" ? "Closing…" : "Close channel"}
               </button>
             </div>
 
-            {/* Browser-Native Unilateral Dispute Exit (no CLI required) */}
-            <div className="mt-5 rounded-control border border-line-subtle bg-well p-4 text-[12px] text-fg-secondary">
-              <div className="flex flex-wrap items-start justify-between gap-3">
+            {/* Collapsible Emergency Exit (auto-open when a dispute is active) */}
+            <details
+              open={status.status === "CLOSING" || status.closeEffectiveAtLedger !== null}
+              className="mt-5 border-t border-line-subtle pt-4 text-[12px] text-fg-secondary"
+            >
+              <summary className="cursor-pointer font-medium text-fg-secondary hover:text-fg">
+                Advanced: Emergency exit
+              </summary>
+              <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium text-fg">Unilateral Dispute Exit (Non-Custodial)</p>
-                  <p className="mt-1 text-muted">
+                  <p className="text-muted">
                     If the gateway becomes unresponsive, sign directly against the Stellar contract
-                    from your wallet: start the exit timer, then claim your remaining balance after
-                    the waiting window elapses.
+                    from your wallet and claim your remaining balance after the{" "}
+                    {formatExitWindow(status.refundWaitingPeriodLedgers)} exit window.
                   </p>
                   {status.closeEffectiveAtLedger !== null && (
-                    <p className="mt-1.5 text-[11px] text-warning">
-                      Dispute active · Refund unlocks at ledger{" "}
+                    <p className="mt-1.5 text-[11.5px] text-warning">
+                      Dispute active — refund unlocks at ledger{" "}
                       {status.closeEffectiveAtLedger.toLocaleString()}.
                     </p>
                   )}
@@ -477,21 +467,21 @@ export function ChannelsPage() {
                     type="button"
                     disabled={actionBusy !== null || status.status !== "OPEN"}
                     onClick={() => void handleDisputeAction("close_start")}
-                    className="rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
+                    className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
                   >
-                    {actionBusy === "close_start" ? "Starting Exit…" : "Start Dispute Exit"}
+                    {actionBusy === "close_start" ? "Starting exit…" : "Start dispute exit"}
                   </button>
                   <button
                     type="button"
                     disabled={actionBusy !== null || status.status !== "CLOSING"}
                     onClick={() => void handleDisputeAction("refund")}
-                    className="rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-40"
+                    className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-40"
                   >
-                    {actionBusy === "refund" ? "Claiming Refund…" : "Claim Refund"}
+                    {actionBusy === "refund" ? "Claiming refund…" : "Claim refund"}
                   </button>
                 </div>
               </div>
-            </div>
+            </details>
           </SectionCard>
         </>
       )}

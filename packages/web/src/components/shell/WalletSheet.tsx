@@ -676,7 +676,7 @@ export function WalletSheet({
         <div className="mt-5">
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
-              Browser Wallets
+              Wallets
             </p>
             <button
               type="button"
@@ -800,7 +800,7 @@ export function WalletSheet({
             className="flex w-full items-center justify-between gap-2 rounded-control px-1 py-1 text-left transition-colors hover:text-fg"
           >
             <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
-              Advanced · Attach Existing Channel (CLI / SDK)
+              Attach existing channel (CLI or SDK)
             </span>
             <ChevronDown
               className={`h-4 w-4 text-muted transition-transform duration-200 ${

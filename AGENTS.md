@@ -48,6 +48,7 @@ FUNDER_SECRET=S... pnpm run e2e:live -- --mainnet --asset USDC --deposit 0.50
 
 ## UI Invariants
 
+- **Audit Report Precedence Rule:** If any uploaded audit report (UI, UX, security, or code review) conflicts with an explicit user instruction or invariant listed below (e.g., Inter-only typography, max 10 rows per table via `Pagination`, filled `rounded-full` buttons without outlines, Expo monochrome palette, or per-wallet dashboard isolation), skip the conflicting recommendation. Ask the user whenever unsure.
 - **Per-Wallet Dashboard Isolation Invariant:** Every `/app` dashboard view (`OverviewPage`, `ChannelsPage`, etc.) MUST scope channels, KPIs, and transaction tables strictly to the connected wallet (`?from=<G...>`) or attached channel (`?channelId=<C...>`). Never display global gateway activity or another address's CLI runs inside a user's dashboard.
 - **Table Pagination Invariant:** Every data `<table>` across `packages/web` MUST paginate with a maximum of **10 rows per page** using `packages/web/src/components/ui/Pagination.tsx` (enforced on `OverviewPage` and `ModelsPage`, and mandatory for any new table).
 - **Inter-Only Typography Invariant:** The entire web UI strictly uses Inter (`Inter Variable`, `Inter`, sans-serif) with `tabular-nums` for numeric alignment. Never load or switch to monospace fonts.

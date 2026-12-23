@@ -20,6 +20,11 @@ export function renderLlmsTxt(
     )
     .join("\n");
 
+  const assetLines = config.assets
+    .filter((a) => a.enabled && a.allowlisted)
+    .map((a) => `- \`${a.code}\` (${a.name}): SAC \`${a.contractId}\` (${a.decimals} decimals)`)
+    .join("\n");
+
   return [
     "# Inferenx — Pay-Per-Token AI Inference over Stellar MPP Channels",
     "",
@@ -34,10 +39,16 @@ export function renderLlmsTxt(
     `- Max Channel Deposit Cap (units): \`${config.maxChannelDepositUnits.toString()}\``,
     "- Experimental Notice: Stellar's `one-way-channel` is experimental and unaudited (see https://mpp.dev/payment-methods). Funders retain unilateral `close_start()` + `refund()` protection.",
     "",
-    "## Endpoints",
+    "## Accepted SEP-41 Assets",
+    assetLines || "- Default network asset",
+    "",
+    "## Discovery & Protocol Endpoints",
     `- \`GET ${origin}/health\` — Service status, network, factory contract, deposit cap`,
     `- \`GET ${origin}/llms.txt\` — This machine-readable agent guide`,
-    `- \`GET ${origin}/.well-known/agent.json\` — A2A Agent Card for autonomous discovery`,
+    `- \`GET ${origin}/.well-known/agent.json\` — A2A Agent Card (v0.3.0) for autonomous discovery`,
+    `- \`GET ${origin}/.well-known/agent-card.json\` — Canonical A2A v0.3 Agent Card alias`,
+    `- \`GET ${origin}/.well-known/mpp.json\` — Machine-readable MPP payment & asset manifest`,
+    `- \`POST ${origin}/a2a\` — A2A JSON-RPC 2.0 endpoint (\`message/send\`, \`tasks/send\`) for live model/pricing/channel discovery`,
     `- \`POST ${origin}/mcp\` — Hosted MCP 2025-03-26 Streamable HTTP server (connect any MCP agent with zero repo cloning)`,
     `- \`GET ${origin}/v1/models\` — Full dynamic model catalog with exact 7-decimal unit pricing`,
     `- \`GET ${origin}/v1/assets\` — Allowlisted SEP-41 stablecoins & assets`,
@@ -47,7 +58,7 @@ export function renderLlmsTxt(
     `- \`POST ${origin}/v1/chat/completions\` — OpenAI-compatible streaming & non-streaming inference`,
     `- \`POST ${origin}/v1/channels/:id/settle\` — Incremental on-chain \`settle()\` keeping channel OPEN`,
     `- \`POST ${origin}/v1/channels/:id/close\` — Cooperative \`close()\` settling final delta + refunding remainder`,
-    `- \`GET ${origin}/v1/stats\` — Public transparency dashboard metrics & recent Stellar Expert tx links`,
+    `- \`GET ${origin}/v1/stats\` — Public transparency metrics & recent Stellar Expert tx links (pass \`?from=G...\` for account scope)`,
     "",
     "## Mode A Streaming Quickstart",
     "1. Call `Factory::open(salt, token, from, commitment_key, to, amount, refund_waiting_period)` on Stellar.",
@@ -63,7 +74,8 @@ export function renderLlmsTxt(
 }
 
 /**
- * Generates an A2A-compatible Agent Card at `/.well-known/agent.json`.
+ * Generates an A2A v0.3-compatible Agent Card at `/.well-known/agent.json`
+ * and `/.well-known/agent-card.json`.
  */
 export function buildAgentCard(
   config: GatewayConfig,
@@ -71,33 +83,57 @@ export function buildAgentCard(
   baseUrl: string,
 ): Record<string, unknown> {
   const origin = baseUrl.replace(/\/+$/, "");
+  const acceptedAssets = config.assets
+    .filter((a) => a.enabled && a.allowlisted)
+    .map((a) => ({
+      code: a.code,
+      name: a.name,
+      contractId: a.contractId,
+      issuer: a.issuer,
+      decimals: a.decimals,
+    }));
+
   return {
+    protocolVersion: "0.3.0",
     name: "Inferenx",
     description:
-      "Pay-per-token AI inference gateway over Stellar MPP one-way payment channels (Soroban). Stream LLM tokens with off-chain ed25519 checkpoints and zero per-token gas fees.",
-    url: origin,
-    version: "0.1.0",
+      "Pay-per-token AI inference gateway over Stellar MPP one-way payment channels (Soroban). Stream LLM tokens across 450+ models with off-chain ed25519 checkpoints, multi-stablecoin SEP-41 settlement, and zero per-token gas fees.",
+    url: `${origin}/a2a`,
+    preferredTransport: "JSONRPC",
+    version: "0.2.0",
     documentationUrl: `${origin}/llms.txt`,
+    a2aEndpoint: `${origin}/a2a`,
     mcpEndpoint: `${origin}/mcp`,
     provider: {
       organization: "Inferenx",
-      url: "https://github.com/deyoungjohn/inferenx",
+      url: "https://inferenx.incepture.dev",
     },
     capabilities: {
       streaming: true,
       pushNotifications: false,
       stateTransitionHistory: true,
     },
+    securitySchemes: {
+      mppStellarChannel: {
+        type: "http",
+        scheme: "Payment",
+        description:
+          "Stellar Soroban MPP one-way payment channel (`@stellar/mpp/channel`) with monotonic ed25519 commitments.",
+      },
+    },
+    security: [{ mppStellarChannel: [] }],
     authentication: {
       schemes: ["MPP-Stellar-Channel", "MPP-Stellar-Charge"],
       credentials: null,
     },
     payment: {
       protocol: "MPP",
+      spec: "https://mpp.dev",
       network: `stellar:${config.network}`,
       rpcUrl: config.rpcUrl,
       channelFactoryContract: config.channelFactoryContract,
       defaultAssetContract: config.defaultAssetContract,
+      acceptedAssets,
       recipient: config.gatewayRecipientPublicKey,
       maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
       modes: ["stream-checkpoint", "turn-based"],
@@ -107,32 +143,259 @@ export function buildAgentCard(
     defaultOutputModes: ["text/event-stream", "application/json"],
     skills: [
       {
+        id: "model-catalog",
+        name: "Model Catalog & Pricing Discovery",
+        description:
+          "Search live OpenRouter models, context windows, and exact 7-decimal SEP-41 per-million-token pricing without requiring a payment channel.",
+        tags: ["models", "pricing", "discovery", "openrouter", "stellar"],
+        inputModes: ["text/plain", "application/json"],
+        outputModes: ["application/json", "text/plain"],
+        examples: [
+          "List available models and their USDC per-million-token pricing",
+          "Which stablecoins does Inferenx accept on Stellar Mainnet?",
+        ],
+      },
+      {
         id: "pay-per-token-chat",
         name: "Pay-Per-Token LLM Inference",
         description:
           "OpenAI-compatible /v1/chat/completions metered in 7-decimal Stellar SEP-41 units with mid-stream mpp_checkpoint signing and ed25519 mpp_receipt verification.",
         tags: ["llm", "inference", "stellar", "mpp", "payment-channels", "sse"],
+        inputModes: ["application/json", "text/plain"],
+        outputModes: ["text/event-stream", "application/json"],
         examples: [
-          "Stream a completion from openai/gpt-4o-mini paying exact units per token via Stellar MPP channel",
+          "Stream a completion from openai/gpt-4o-mini paying exact units per token via a Stellar MPP channel",
         ],
       },
       {
         id: "channel-lifecycle",
         name: "Stellar Payment Channel Management",
         description:
-          "Register, inspect, commit, incrementally settle, and cooperatively close one-way-channel contracts on Stellar Soroban.",
-        tags: ["stellar", "soroban", "one-way-channel", "settlement"],
+          "Register, inspect, commit, incrementally settle, and cooperatively close one-way-channel contracts on Stellar Soroban, with unilateral close_start() + refund() exit protection.",
+        tags: ["stellar", "soroban", "one-way-channel", "settlement", "non-custodial"],
+        inputModes: ["application/json"],
+        outputModes: ["application/json"],
+        examples: [
+          "How do I open and register a PYUSD or USDC payment channel on Stellar Mainnet?",
+        ],
       },
     ],
     modelsCount: models.length,
     endpoints: {
       health: `${origin}/health`,
       llmsTxt: `${origin}/llms.txt`,
+      agentCard: `${origin}/.well-known/agent-card.json`,
+      mppDiscovery: `${origin}/.well-known/mpp.json`,
+      a2a: `${origin}/a2a`,
+      mcp: `${origin}/mcp`,
       models: `${origin}/v1/models`,
       assets: `${origin}/v1/assets`,
       chatCompletions: `${origin}/v1/chat/completions`,
       registerChannel: `${origin}/v1/channels/register`,
       stats: `${origin}/v1/stats`,
+      explorer: "https://inferenx.incepture.dev/explorer",
+    },
+  };
+}
+
+/**
+ * Machine-readable MPP discovery manifest at `/.well-known/mpp.json`.
+ */
+export function buildMppDiscovery(
+  config: GatewayConfig,
+  models: InternalModelConfig[],
+  baseUrl: string,
+): Record<string, unknown> {
+  const origin = baseUrl.replace(/\/+$/, "");
+  return {
+    protocol: "MPP",
+    version: "1.0",
+    scheme: "MPP-Stellar-Channel",
+    network: `stellar:${config.network}`,
+    rpcUrl: config.rpcUrl,
+    channelFactoryContract: config.channelFactoryContract,
+    recipient: config.gatewayRecipientPublicKey,
+    maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
+    acceptedAssets: config.assets
+      .filter((a) => a.enabled && a.allowlisted)
+      .map((a) => ({
+        code: a.code,
+        name: a.name,
+        contractId: a.contractId,
+        issuer: a.issuer,
+        decimals: a.decimals,
+      })),
+    resources: [
+      {
+        path: "/v1/chat/completions",
+        url: `${origin}/v1/chat/completions`,
+        method: "POST",
+        metering: "per-token-streaming",
+        modes: ["stream-checkpoint", "turn-based"],
+        modelsCount: models.length,
+        catalogUrl: `${origin}/v1/models`,
+      },
+    ],
+    discovery: {
+      llmsTxt: `${origin}/llms.txt`,
+      agentCard: `${origin}/.well-known/agent-card.json`,
+      a2a: `${origin}/a2a`,
+      mcp: `${origin}/mcp`,
+      stats: `${origin}/v1/stats`,
+      explorer: "https://inferenx.incepture.dev/explorer",
+    },
+  };
+}
+
+interface A2aRpcRequest {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: {
+    id?: string;
+    message?: {
+      role?: string;
+      parts?: Array<{ kind?: string; type?: string; text?: string }>;
+    };
+  };
+}
+
+/**
+ * Lightweight A2A JSON-RPC 2.0 handler for `POST /a2a` (`message/send`, `tasks/send`,
+ * `agent/authenticatedExtendedCard`) enabling autonomous agents to query live models,
+ * SEP-41 stablecoin support, and Stellar MPP channel onboarding instructions.
+ */
+export function handleA2aRpc(
+  body: unknown,
+  config: GatewayConfig,
+  models: InternalModelConfig[],
+  baseUrl: string,
+): { status: number; payload: Record<string, unknown> } {
+  if (!body || typeof body !== "object") {
+    return {
+      status: 400,
+      payload: {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32600, message: "Invalid JSON-RPC request" },
+      },
+    };
+  }
+
+  const req = body as A2aRpcRequest;
+  const id = req.id ?? null;
+
+  if (req.jsonrpc !== "2.0" || typeof req.method !== "string") {
+    return {
+      status: 400,
+      payload: {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32600, message: "Expected jsonrpc '2.0' and method" },
+      },
+    };
+  }
+
+  if (req.method === "agent/authenticatedExtendedCard") {
+    return {
+      status: 200,
+      payload: {
+        jsonrpc: "2.0",
+        id,
+        result: buildAgentCard(config, models, baseUrl),
+      },
+    };
+  }
+
+  if (req.method !== "message/send" && req.method !== "tasks/send") {
+    return {
+      status: 200,
+      payload: {
+        jsonrpc: "2.0",
+        id,
+        error: {
+          code: -32601,
+          message: `Method '${req.method}' not supported. Supported methods: message/send, tasks/send, agent/authenticatedExtendedCard.`,
+        },
+      },
+    };
+  }
+
+  const parts = req.params?.message?.parts ?? [];
+  const queryText = parts
+    .map((p) => (typeof p?.text === "string" ? p.text : ""))
+    .join(" ")
+    .trim();
+  const q = queryText.toLowerCase();
+
+  const origin = baseUrl.replace(/\/+$/, "");
+  const enabledAssets = config.assets.filter((a) => a.enabled && a.allowlisted);
+  const serializedModels = models.map(serializeModelPricing);
+  const matchingModels = q
+    ? serializedModels
+        .filter(
+          (m) =>
+            m.id.toLowerCase().includes(q) ||
+            m.provider.toLowerCase().includes(q) ||
+            q.split(/\s+/).some((tok) => tok.length >= 3 && m.id.toLowerCase().includes(tok)),
+        )
+        .slice(0, 8)
+    : serializedModels.slice(0, 8);
+  const featured = matchingModels.length > 0 ? matchingModels : serializedModels.slice(0, 8);
+
+  const summaryLines = [
+    `Inferenx Gateway (${config.network}) — ${models.length} models metered per token over Stellar Soroban MPP one-way payment channels.`,
+    `Factory: ${config.channelFactoryContract || "unset"} | Recipient: ${config.gatewayRecipientPublicKey || "unset"}`,
+    `Accepted SEP-41 assets: ${enabledAssets.map((a) => a.code).join(", ") || "USDC"}`,
+    `Models (${featured.length} shown): ${featured
+      .map((m) => `${m.id} ($${m.inputPriceUsdPer1M}/$${m.outputPriceUsdPer1M} per 1M)`)
+      .join("; ")}`,
+    `To stream paid inference: open a channel on ${config.channelFactoryContract}, register via POST ${origin}/v1/channels/register, and call POST ${origin}/v1/chat/completions or connect MCP at ${origin}/mcp.`,
+  ];
+
+  const taskId = req.params?.id || `a2a_${Date.now()}`;
+  return {
+    status: 200,
+    payload: {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        id: taskId,
+        kind: "task",
+        status: {
+          state: "completed",
+          timestamp: new Date().toISOString(),
+        },
+        artifacts: [
+          {
+            artifactId: `${taskId}-catalog`,
+            name: "inferenx-discovery",
+            parts: [
+              { kind: "text", text: summaryLines.join("\n") },
+              {
+                kind: "data",
+                data: {
+                  network: `stellar:${config.network}`,
+                  channelFactoryContract: config.channelFactoryContract,
+                  recipient: config.gatewayRecipientPublicKey,
+                  acceptedAssets: enabledAssets.map((a) => ({
+                    code: a.code,
+                    contractId: a.contractId,
+                    decimals: a.decimals,
+                  })),
+                  models: featured,
+                  endpoints: {
+                    chatCompletions: `${origin}/v1/chat/completions`,
+                    registerChannel: `${origin}/v1/channels/register`,
+                    mcp: `${origin}/mcp`,
+                    mppDiscovery: `${origin}/.well-known/mpp.json`,
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
     },
   };
 }

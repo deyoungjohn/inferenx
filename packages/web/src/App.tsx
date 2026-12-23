@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppShellLayout } from "./components/shell/AppShellLayout";
 import { DocsPage } from "./pages/DocsPage";
+import { ExplorerPage } from "./pages/ExplorerPage";
 import { LandingPage } from "./pages/LandingPage";
 import { ChannelsPage } from "./pages/app/ChannelsPage";
 import { ModelsPage } from "./pages/app/ModelsPage";
@@ -15,6 +16,7 @@ export function App() {
         {/* Expo.dev-inspired external pages */}
         <Route path="/" element={<LandingPage />} />
         <Route path="/docs" element={<DocsPage />} />
+        <Route path="/explorer" element={<ExplorerPage />} />
 
         {/* Temper AppShell-ported in-app routes */}
         <Route path="/app" element={<AppShellLayout />}>

@@ -1,16 +1,9 @@
-import { ArrowRight, ExternalLink, Lock } from "lucide-react";
+import { ArrowRight, ExternalLink, Lock, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
-import { SectionCard } from "../../components/shell/SectionCard";
-import {
-  type GlassSearchItem,
-  LiquidGlassSearch,
-} from "../../components/ui/LiquidGlassSearch";
 import { Pagination } from "../../components/ui/Pagination";
-
-const MODELS_PAGE_SIZE = 10;
 import {
   FALLBACK_FREE_MODELS,
   type OpenRouterModel,
@@ -18,17 +11,36 @@ import {
   formatContextWindow,
 } from "../../lib/openrouter";
 
+const MODELS_PAGE_SIZE = 10;
+
 export function ModelsPage() {
   const { activeNetwork } = useAppShell();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const network = activeNetwork;
-  const isTestnet = network === "testnet";
+  const isTestnet = activeNetwork === "testnet";
 
   const [models, setModels] = useState<OpenRouterModel[]>(FALLBACK_FREE_MODELS);
   const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
+
+  const query = searchParams.get("q") ?? "";
+  const pageParam = Number(searchParams.get("page") ?? "1");
+  const page = Number.isFinite(pageParam) && pageParam >= 1 ? Math.floor(pageParam) : 1;
+
+  function setQuery(next: string) {
+    const params = new URLSearchParams(searchParams);
+    if (next.trim()) params.set("q", next);
+    else params.delete("q");
+    params.delete("page");
+    setSearchParams(params, { replace: true });
+  }
+
+  function setPage(next: number) {
+    const params = new URLSearchParams(searchParams);
+    if (next > 1) params.set("page", String(next));
+    else params.delete("page");
+    setSearchParams(params, { replace: true });
+  }
 
   async function loadModels() {
     setLoading(true);
@@ -43,29 +55,6 @@ export function ModelsPage() {
   useEffect(() => {
     void loadModels();
   }, [isTestnet]);
-
-  const providerLayers = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const m of models) {
-      counts.set(m.provider, (counts.get(m.provider) ?? 0) + 1);
-    }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([p]) => p);
-  }, [models]);
-
-  const searchItems: GlassSearchItem[] = useMemo(
-    () =>
-      models.map((m) => ({
-        value: m.id,
-        label: m.name,
-        description: `${m.provider} · ${formatContextWindow(m.contextLength)}`,
-        layer: m.provider,
-        badge: m.isFree ? "Free" : `$${m.inputPriceUsdPer1M}/1M`,
-        keywords: [m.id, m.provider],
-      })),
-    [models],
-  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -85,46 +74,35 @@ export function ModelsPage() {
     return filtered.slice(start, start + MODELS_PAGE_SIZE);
   }, [filtered, safePage]);
 
-  useEffect(() => {
-    setPage(1);
-  }, [query, isTestnet]);
-
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow={`OpenRouter Catalog · Stellar ${network}`}
         title="Models"
-        subtitle={
-          isTestnet
-            ? "Live free OpenRouter models available for Testnet pay-per-token channel testing."
-            : "Live OpenRouter models metered per million tokens on Mainnet."
-        }
         actions={
           <button
             type="button"
             onClick={() => void loadModels()}
-            className="inline-flex items-center rounded-full bg-surface-3 px-4 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+            className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
           >
-            {loading ? "Refreshing…" : `Refresh (${models.length})`}
+            {loading ? "Refreshing…" : "Refresh"}
           </button>
         }
       />
 
       {isTestnet && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-line-subtle bg-surface px-4 py-3 text-[12px]">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-surface px-4 py-3 text-[12px]">
           <div className="flex items-center gap-2.5 text-fg-secondary">
             <Lock className="h-3.5 w-3.5 shrink-0 text-fg-secondary" />
             <span>
               <strong className="font-semibold text-fg">Testnet mode:</strong> Only free OpenRouter
-              models are accepted because Testnet tokens have no real value. Switch to Mainnet to
-              access all paid models.
+              models are accepted because Testnet tokens have no real value.
             </span>
           </div>
           <a
             href="https://openrouter.ai/models?max_price=0"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[12px] font-medium text-link hover:underline"
+            className="inline-flex items-center gap-1 text-[12px] font-medium text-fg hover:underline"
           >
             View on OpenRouter
             <ExternalLink className="h-3 w-3" />
@@ -132,42 +110,38 @@ export function ModelsPage() {
         </div>
       )}
 
-      <SectionCard
-        title="Model Directory"
-        subtitle={
-          isTestnet
-            ? "All free OpenRouter models available to test immediately in the Playground."
-            : "Live per-million-token pricing across all supported OpenRouter models."
-        }
-      >
-        <div className="mb-5">
-          <LiquidGlassSearch
-            items={searchItems}
-            layers={providerLayers}
+      <div className="space-y-4">
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
             placeholder={
-              isTestnet ? "Search all free OpenRouter models…" : "Search all OpenRouter models…"
+              isTestnet ? "Search free OpenRouter models…" : "Search OpenRouter models…"
             }
-            onQueryChange={setQuery}
-            onSelect={(item) =>
-              navigate(`/app/playground?model=${encodeURIComponent(item.value)}`)
-            }
+            className="w-full rounded-[12px] border border-line-subtle bg-surface py-2.5 pr-4 pl-10 text-[13px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
           />
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-[12px] border border-line-subtle bg-surface px-5 py-3">
           <table className="w-full text-left text-[12.5px]">
             <thead>
-              <tr className="border-b border-line-subtle text-[11px] uppercase tracking-[0.05em] text-muted">
+              <tr className="border-b border-line-subtle text-[12px] text-muted">
                 <th className="pb-2.5 pr-3 font-medium">Model</th>
                 <th className="pb-2.5 pr-3 font-medium">Provider</th>
                 <th className="pb-2.5 pr-3 font-medium">Context</th>
-                <th className="pb-2.5 pr-3 font-medium">Pricing</th>
-                <th className="pb-2.5 text-right font-medium">Action</th>
+                <th className="pb-2.5 pr-3 font-medium">Input / output (per 1M)</th>
+                <th className="w-8 pb-2.5 text-right font-medium" aria-label="Open" />
               </tr>
             </thead>
             <tbody className="divide-y divide-line-subtle">
               {pageModels.map((m) => (
-                <tr key={m.id} className="hover:bg-surface-2/40">
+                <tr
+                  key={m.id}
+                  onClick={() => navigate(`/app/playground?model=${encodeURIComponent(m.id)}`)}
+                  className="group cursor-pointer transition-colors hover:bg-surface-2/60"
+                >
                   <td className="py-2.5 pr-3 font-medium text-fg">{m.name}</td>
                   <td className="py-2.5 pr-3 text-fg-secondary">{m.provider}</td>
                   <td className="py-2.5 pr-3 tabular-nums text-fg-secondary">
@@ -175,20 +149,13 @@ export function ModelsPage() {
                   </td>
                   <td className="py-2.5 pr-3 tabular-nums text-fg-secondary">
                     {m.isFree ? (
-                      <span className="rounded-full border border-[var(--green-7)] bg-[var(--green-3)] px-2 py-0.5 text-[10.5px] font-medium text-success">
-                        Free
-                      </span>
+                      <span className="text-muted">Free</span>
                     ) : (
                       `$${m.inputPriceUsdPer1M} / $${m.outputPriceUsdPer1M}`
                     )}
                   </td>
                   <td className="py-2.5 text-right">
-                    <Link
-                      to={`/app/playground?model=${encodeURIComponent(m.id)}`}
-                      className="inline-flex items-center gap-1 text-[12px] font-medium text-link hover:underline"
-                    >
-                      Try <ArrowRight className="h-3 w-3" />
-                    </Link>
+                    <ArrowRight className="ml-auto h-3.5 w-3.5 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-fg" />
                   </td>
                 </tr>
               ))}
@@ -201,22 +168,22 @@ export function ModelsPage() {
               )}
             </tbody>
           </table>
-        </div>
 
-        {totalPages > 1 && (
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-4">
-            <p className="text-[12px] tabular-nums text-muted">
-              Showing {(safePage - 1) * MODELS_PAGE_SIZE + 1}–
-              {Math.min(safePage * MODELS_PAGE_SIZE, filtered.length)} of {filtered.length} models
-            </p>
-            <Pagination
-              totalPages={totalPages}
-              page={safePage}
-              onPageChange={setPage}
-            />
-          </div>
-        )}
-      </SectionCard>
+          {totalPages > 1 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-4">
+              <p className="text-[12px] tabular-nums text-muted">
+                Showing {(safePage - 1) * MODELS_PAGE_SIZE + 1}–
+                {Math.min(safePage * MODELS_PAGE_SIZE, filtered.length)} of {filtered.length} models
+              </p>
+              <Pagination
+                totalPages={totalPages}
+                page={safePage}
+                onPageChange={setPage}
+              />
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

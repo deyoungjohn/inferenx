@@ -1,8 +1,7 @@
-import { ArrowRight, ExternalLink } from "lucide-react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
-import { KpiCard } from "../../components/shell/KpiCard";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
 import { Pagination } from "../../components/ui/Pagination";
@@ -64,7 +63,7 @@ export function OverviewPage() {
   );
   const ACTION_LABELS: Record<string, string> = {
     open: "Open",
-    top_up: "Top Up",
+    top_up: "Top up",
     settle: "Settle",
     close: "Close",
     dispute: "Dispute",
@@ -77,42 +76,26 @@ export function OverviewPage() {
     safeTxPage * TX_PAGE_SIZE,
   );
 
+  const isGatewayOffline = health !== null && health.status !== "ok";
+
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow={`Stellar ${health?.network ?? activeNetwork} · Account Overview`}
         title="Overview"
-        subtitle={
-          scopeFunder
-            ? `Your Soroban payment channels and on-chain settlements for ${shortenAddress(scopeFunder, 6, 6)}.`
-            : scopeChannelId
-              ? `Your attached Soroban channel ${shortenAddress(scopeChannelId, 6, 6)} and on-chain activity.`
-              : "Connect your wallet or attach a channel to view your channels, metered tokens, and on-chain settlements."
-        }
         actions={
           <>
-            <Link
-              to="/app/settings"
-              className="inline-flex items-center gap-2 rounded-full border border-line-subtle bg-well px-3 py-1.5 text-[12px] font-medium text-fg-secondary transition-colors hover:border-line hover:text-fg"
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  health?.status === "ok" ? "bg-success" : "bg-warning"
-                }`}
-              />
-              {health?.status === "ok" ? "Gateway Online" : "Gateway Offline"}
-            </Link>
-            <button
-              type="button"
-              onClick={() => void loadStats()}
-              disabled={!hasConnectedIdentity || loading}
-              className="inline-flex items-center rounded-full bg-surface-3 px-4 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
-            >
-              {loading ? "Refreshing…" : "Refresh"}
-            </button>
+            {(isGatewayOffline || error) && (
+              <Link
+                to="/app/settings"
+                className="inline-flex h-8 items-center gap-2 rounded-full bg-surface-3 px-3.5 text-[12px] font-medium text-warning transition-colors hover:bg-[#2d3036]"
+              >
+                <span className="h-2 w-2 rounded-full bg-warning" />
+                Gateway offline
+              </Link>
+            )}
             <Link
               to="/app/playground"
-              className="inline-flex items-center rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+              className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
             >
               Open Playground
             </Link>
@@ -120,46 +103,30 @@ export function OverviewPage() {
         }
       />
 
-      {/* 4 KPI cards — strictly scoped to connected address/channel */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Gateway Status"
-          value={health?.status === "ok" ? "Online" : "Offline"}
-          tone={health?.status === "ok" ? "success" : "warning"}
-          hint={
-            health
-              ? `${health.protocol} · uptime ${health.uptimeSeconds}s`
-              : error
-                ? `Configure in Settings (${gatewayUrl})`
-                : gatewayUrl
-          }
-        />
-        <KpiCard
-          label="Your Active Channels"
-          value={
-            hasConnectedIdentity
+      {/* Borderless horizontal summary strip — strictly scoped to connected address/channel */}
+      <div className="grid grid-cols-1 gap-6 border-b border-line-subtle pb-5 sm:grid-cols-3">
+        <div>
+          <p className="text-[12px] text-muted">Active channels</p>
+          <p className="mt-1 text-[22px] font-semibold tabular-nums text-fg">
+            {hasConnectedIdentity
               ? stats
                 ? `${stats.activeChannels} / ${stats.totalChannels}`
                 : "—"
-              : "0 / 0"
-          }
-          hint={hasConnectedIdentity ? "Open channels for this wallet" : "Connect a wallet to inspect"}
-        />
-        <KpiCard
-          label="Tokens Metered"
-          value={hasConnectedIdentity ? (stats ? totalTokens.toLocaleString() : "—") : "0"}
-          hint={
-            hasConnectedIdentity
-              ? "Metered across your channels"
-              : "Prompt + completion tokens"
-          }
-        />
-        <KpiCard
-          label="Settled Volume"
-          value={hasConnectedIdentity && stats ? formatUsdFromUnits(totalSettledUnits) : "$0.00"}
-          tone="accent"
-          hint={hasConnectedIdentity ? "Settled on-chain by your channels" : "Settled on-chain"}
-        />
+              : "0 / 0"}
+          </p>
+        </div>
+        <div>
+          <p className="text-[12px] text-muted">Tokens metered</p>
+          <p className="mt-1 text-[22px] font-semibold tabular-nums text-fg">
+            {hasConnectedIdentity ? (stats ? totalTokens.toLocaleString() : "—") : "0"}
+          </p>
+        </div>
+        <div>
+          <p className="text-[12px] text-muted">Settled volume</p>
+          <p className="mt-1 text-[22px] font-semibold tabular-nums text-fg">
+            {hasConnectedIdentity && stats ? formatUsdFromUnits(totalSettledUnits) : "$0.00"}
+          </p>
+        </div>
       </div>
 
       {/* Main 2-column content */}
@@ -167,37 +134,43 @@ export function OverviewPage() {
         {/* Connected wallet's on-chain channel activity */}
         <SectionCard
           className="lg:col-span-8"
-          title="On-Chain Channel Activity"
-          subtitle={
-            hasConnectedIdentity
-              ? "Opens, settlements, top-ups, and closes for your connected wallet."
-              : "Connect a wallet or attach a channel to view your on-chain transactions."
-          }
+          title="On-chain channel activity"
           action={
-            <Link
-              to="/app/channels"
-              className="inline-flex items-center gap-1 text-[12px] font-medium text-link hover:underline"
-            >
-              Inspect channels <ArrowRight className="h-3 w-3" />
-            </Link>
+            <div className="flex items-center gap-3">
+              {hasConnectedIdentity && (
+                <button
+                  type="button"
+                  onClick={() => void loadStats()}
+                  disabled={loading}
+                  className="inline-flex h-7 items-center rounded-full bg-surface-3 px-3 text-[11.5px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
+                >
+                  {loading ? "Refreshing…" : "Refresh"}
+                </button>
+              )}
+              <Link
+                to="/app/channels"
+                className="inline-flex items-center gap-1 text-[12px] font-medium text-fg-secondary hover:text-fg hover:underline"
+              >
+                View channels <ArrowRight className="h-3 w-3" />
+              </Link>
+            </div>
           }
         >
           {!hasConnectedIdentity ? (
-            <div className="flex flex-col items-start gap-3 py-6">
+            <div className="flex flex-col items-start gap-3 py-4">
               <p className="text-[13px] leading-relaxed text-fg-secondary">
-                Your dashboard only shows channels and settlements belonging to your connected
-                address. Connect your Stellar wallet or attach a channel to see your activity.
+                Connect your Stellar wallet or attach a channel to view your on-chain transactions.
               </p>
               <button
                 type="button"
                 onClick={openWalletSheet}
-                className="inline-flex items-center rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
               >
-                Connect Channel
+                Connect wallet
               </button>
             </div>
           ) : paginatedTxs.length === 0 ? (
-            <div className="py-6">
+            <div className="py-4">
               <p className="text-[13px] leading-relaxed text-fg-secondary">
                 {loading
                   ? "Loading on-chain activity for your wallet…"
@@ -207,9 +180,9 @@ export function OverviewPage() {
           ) : (
             <>
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-[12px]">
+                <table className="w-full text-left text-[12.5px]">
                   <thead>
-                    <tr className="border-b border-line-subtle text-[11px] uppercase tracking-[0.05em] text-muted">
+                    <tr className="border-b border-line-subtle text-[12px] text-muted">
                       <th className="pb-2.5 pr-3 font-medium">Action</th>
                       <th className="pb-2.5 pr-3 font-medium">Channel</th>
                       <th className="pb-2.5 pr-3 font-medium">Amount</th>
@@ -217,32 +190,54 @@ export function OverviewPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line-subtle">
-                    {paginatedTxs.map((tx) => (
-                      <tr key={`${tx.txHash}-${tx.type}`} className="hover:bg-surface-2/40">
-                        <td className="py-2.5 pr-3">
-                          <span className="inline-flex rounded-[6px] border border-line-subtle bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg">
-                            {ACTION_LABELS[tx.type] ?? tx.type}
-                          </span>
-                        </td>
-                        <td className="py-2.5 pr-3 text-fg-secondary">
-                          {shortenAddress(tx.channelId, 6, 5)}
-                        </td>
-                        <td className="py-2.5 pr-3 tabular-nums text-fg">
-                          {formatAssetAmount(tx.amountUnits, tx.assetCode, health?.network ?? activeNetwork)}
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <a
-                            href={normalizeExplorerUrl(tx.explorerUrl, tx.txHash, health?.network ?? activeNetwork)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-link hover:underline"
-                          >
-                            {tx.txHash.slice(0, 10)}…
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        </td>
-                      </tr>
-                    ))}
+                    {paginatedTxs.map((tx) => {
+                      const url = normalizeExplorerUrl(
+                        tx.explorerUrl,
+                        tx.txHash,
+                        health?.network ?? activeNetwork,
+                      );
+                      return (
+                        <tr
+                          key={`${tx.txHash}-${tx.type}`}
+                          onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
+                          className="group cursor-pointer transition-colors hover:bg-surface-2/60"
+                        >
+                          <td className="py-2.5 pr-3">
+                            <span
+                              className={
+                                tx.type === "dispute"
+                                  ? "font-medium text-warning"
+                                  : "font-medium text-fg"
+                              }
+                            >
+                              {ACTION_LABELS[tx.type] ?? tx.type}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-3 tabular-nums text-fg-secondary">
+                            {shortenAddress(tx.channelId, 6, 5)}
+                          </td>
+                          <td className="py-2.5 pr-3 tabular-nums text-fg">
+                            {formatAssetAmount(
+                              tx.amountUnits,
+                              tx.assetCode,
+                              health?.network ?? activeNetwork,
+                            )}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <a
+                              href={url}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 tabular-nums text-fg-secondary group-hover:text-fg"
+                            >
+                              {tx.txHash.slice(0, 10)}…
+                              <ArrowUpRight className="h-3.5 w-3.5 text-muted group-hover:text-fg" />
+                            </a>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -263,54 +258,52 @@ export function OverviewPage() {
           )}
         </SectionCard>
 
-        {/* Active session + quick actions */}
-        <SectionCard
-          className="lg:col-span-4"
-          title="Active Channel Session"
-          subtitle="Connect a wallet, fund a Testnet keypair, or attach a CLI channel."
-        >
+        {/* Active session — flat key-value list without nested bordered boxes */}
+        <SectionCard className="lg:col-span-4" title="Active channel session">
           {session ? (
-            <div className="space-y-3 text-[12px]">
-              <div className="rounded-control border border-line-subtle bg-well p-3">
-                <p className="text-[11px] uppercase tracking-[0.05em] text-muted">Session Mode</p>
-                <p className="mt-1 font-medium text-fg">{session.walletName ?? session.mode}</p>
-              </div>
-              {session.channelId && (
-                <div className="rounded-control border border-line-subtle bg-well p-3">
-                  <p className="text-[11px] uppercase tracking-[0.05em] text-muted">Channel ID</p>
-                  <p className="mt-1 break-all text-[11px] text-link">
-                    {session.channelId}
-                  </p>
+            <div className="space-y-4 text-[12.5px]">
+              <dl className="divide-y divide-line-subtle">
+                <div className="flex items-center justify-between gap-3 py-2.5 first:pt-0">
+                  <dt className="text-muted">Wallet</dt>
+                  <dd className="font-medium text-fg">{session.walletName ?? session.mode}</dd>
                 </div>
-              )}
-              {session.funderPublicKey && (
-                <div className="rounded-control border border-line-subtle bg-well p-3">
-                  <p className="text-[11px] uppercase tracking-[0.05em] text-muted">Funder Key</p>
-                  <p className="mt-1 break-all text-[11px] text-fg-secondary">
-                    {session.funderPublicKey}
-                  </p>
-                </div>
-              )}
+                {session.channelId && (
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <dt className="text-muted">Channel</dt>
+                    <dd className="tabular-nums text-fg-secondary">
+                      {shortenAddress(session.channelId, 6, 5)}
+                    </dd>
+                  </div>
+                )}
+                {session.funderPublicKey && (
+                  <div className="flex items-center justify-between gap-3 py-2.5 last:pb-0">
+                    <dt className="text-muted">Address</dt>
+                    <dd className="tabular-nums text-fg-secondary">
+                      {shortenAddress(session.funderPublicKey, 6, 5)}
+                    </dd>
+                  </div>
+                )}
+              </dl>
               <button
                 type="button"
                 onClick={openWalletSheet}
-                className="w-full rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+                className="inline-flex h-8 w-full items-center justify-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
               >
-                Manage Session
+                Switch wallet
               </button>
             </div>
           ) : (
             <div className="flex flex-col items-start gap-3">
               <p className="text-[13px] leading-relaxed text-fg-secondary">
-                No channel attached yet. Attach an existing CLI channel or generate a 1-click
-                Testnet keypair to stream paid tokens in the Playground.
+                No channel attached yet. Connect a Stellar wallet or attach an existing channel to
+                stream tokens in the Playground.
               </p>
               <button
                 type="button"
                 onClick={openWalletSheet}
-                className="inline-flex items-center rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
               >
-                Connect Channel
+                Connect channel
               </button>
             </div>
           )}

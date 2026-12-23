@@ -18,7 +18,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
 import type { ChainChannelService } from "./chain-channel.js";
 import type { GatewayConfig } from "./config.js";
-import { buildAgentCard, renderLlmsTxt } from "./discovery.js";
+import { buildAgentCard, buildMppDiscovery, handleA2aRpc, renderLlmsTxt } from "./discovery.js";
 import { registerMcpHttpRoutes } from "./mcp-http.js";
 import { ModelCatalog, serializeModelPricing } from "./models.js";
 import { buildMppChallengeHeader } from "./mpp.js";
@@ -387,6 +387,26 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     const models = await modelCatalog.listModels();
     const origin = resolvePublicOrigin(c.req.url);
     return c.json(buildAgentCard(config, models, origin));
+  });
+
+  app.get("/.well-known/agent-card.json", async (c) => {
+    const models = await modelCatalog.listModels();
+    const origin = resolvePublicOrigin(c.req.url);
+    return c.json(buildAgentCard(config, models, origin));
+  });
+
+  app.get("/.well-known/mpp.json", async (c) => {
+    const models = await modelCatalog.listModels();
+    const origin = resolvePublicOrigin(c.req.url);
+    return c.json(buildMppDiscovery(config, models, origin));
+  });
+
+  app.post("/a2a", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const models = await modelCatalog.listModels();
+    const origin = resolvePublicOrigin(c.req.url);
+    const { status, payload } = handleA2aRpc(body, config, models, origin);
+    return c.json(payload, status as 200 | 400);
   });
 
   app.get("/v1/models", async (c) => {

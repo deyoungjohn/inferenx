@@ -124,7 +124,7 @@ function MeteringBreakdownCard() {
         <div className="flex items-center justify-between gap-3">
           <dt className="flex items-center gap-2 text-muted">
             <span className="size-2 rounded-full bg-success" aria-hidden="true" />
-            Per-token L1 Contract gas
+            Per-token Soroban gas
           </dt>
           <dd className="font-medium tabular-nums text-fg">$0.0000</dd>
         </div>
@@ -161,8 +161,8 @@ export function TrustShowcase() {
     {
       id: "custody",
       icon: KeyRound,
-      title: "Your keys, your L1 Contract channel",
-      body: "Inferenx never holds custody of your funds. Your wallet locks a bounded balance in a one-way L1 Contract payment channel, and your key can trigger a unilateral exit anytime.",
+      title: "Your keys, your Soroban channel",
+      body: "Inferenx never holds custody of your funds. Your wallet locks a bounded balance in a one-way Soroban payment channel, and your key can trigger a unilateral exit anytime.",
       visual: (
         <div className="flex w-full max-w-sm flex-col gap-3">
           <ApprovalRow
@@ -171,8 +171,8 @@ export function TrustShowcase() {
                 <Wallet className="size-4" aria-hidden="true" />
               </span>
             }
-            wallet="Your L1 wallet"
-            what="Lock $25.00 deposit in L1 Contract channel"
+            wallet="Your Stellar wallet"
+            what="Lock $25.00 deposit in Soroban channel"
             actionLabel="Approve"
           />
           <ApprovalRow
@@ -210,20 +210,20 @@ export function TrustShowcase() {
       id: "metering",
       icon: Coins,
       title: "Exact token metering before settlement",
-      body: "Prompt and completion tokens are priced with exact integer precision across 5 L1 stablecoins—settling incrementally on-chain with zero gas per token.",
+      body: "Prompt and completion tokens are priced with exact integer precision across Stellar SEP-41 stablecoins—settling incrementally on-chain with zero gas per token.",
       visual: <MeteringBreakdownCard />,
     },
     {
       id: "account",
       icon: UserX,
       title: "No account, no API keys",
-      body: "No email, no credit card, no vendor lock-in. Open a L1 payment channel once, point any OpenAI SDK or MCP agent at Inferenx, and pay strictly for tokens streamed.",
+      body: "No email, no credit card, no vendor lock-in. Open a Stellar payment channel once, point any OpenAI SDK, CLI, or MCP agent at Inferenx, and pay strictly for tokens streamed.",
       visual: (
         <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-3xl border border-line bg-surface p-6 text-center text-fg shadow-card">
           <InferenxLogo size={48} className="rounded-2xl" />
           <p className="text-base font-medium text-fg">Open, stream, settle.</p>
           <p className="text-sm text-muted">
-            Non-custodial on L1. Verified on-chain, nowhere else.
+            Non-custodial on Stellar. Verified on-chain, nowhere else.
           </p>
         </div>
       ),

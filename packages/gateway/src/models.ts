@@ -10,7 +10,7 @@ export interface InternalModelConfig {
 }
 
 /**
- * Nominal gateway relay floor for `:free` OpenRouter models so L1 MPP
+ * Nominal gateway relay floor for `:free` OpenRouter models so Stellar MPP
  * payment channels still meter & settle non-zero micro-units per token
  * ($0.01 / 1M input, $0.02 / 1M output).
  */

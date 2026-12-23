@@ -9,12 +9,14 @@ import {
   type GatewayStatsResponse,
   VERIFIED_TESTNET_TXS,
   fetchGatewayStats,
+  formatAssetAmount,
   formatUsdFromUnits,
+  normalizeExplorerUrl,
   shortenAddress,
 } from "../../lib/gateway";
 
 export function OverviewPage() {
-  const { health, gatewayUrl, session, openWalletSheet } = useAppShell();
+  const { health, gatewayUrl, session, activeNetwork, openWalletSheet } = useAppShell();
   const [stats, setStats] = useState<GatewayStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -56,9 +58,9 @@ export function OverviewPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow={`L1 ${health?.network ?? "testnet"} · Gateway Overview`}
+        eyebrow={`Stellar ${health?.network ?? activeNetwork} · Gateway Overview`}
         title="Overview"
-        subtitle="Live metering telemetry, active L1 Contract payment channels, and verifiable on-chain settlements."
+        subtitle="Live metering telemetry, active Soroban payment channels, and verifiable on-chain settlements."
         actions={
           <>
             <Link
@@ -100,7 +102,7 @@ export function OverviewPage() {
         <KpiCard
           label="Active Channels"
           value={stats ? `${stats.activeChannels} / ${stats.totalChannels}` : "—"}
-          hint="Open L1 Contract one-way channels"
+          hint="Open Soroban one-way channels"
         />
         <KpiCard
           label="Tokens Metered"
@@ -161,11 +163,11 @@ export function OverviewPage() {
                       {shortenAddress(tx.channelId, 6, 5)}
                     </td>
                     <td className="py-2.5 pr-3 tabular-nums text-fg">
-                      {formatUsdFromUnits(tx.amountUnits)}
+                      {formatAssetAmount(tx.amountUnits, undefined, health?.network ?? activeNetwork)}
                     </td>
                     <td className="py-2.5 text-right">
                       <a
-                        href={tx.explorerUrl}
+                        href={normalizeExplorerUrl(tx.explorerUrl, tx.txHash, health?.network ?? activeNetwork)}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-link hover:underline"

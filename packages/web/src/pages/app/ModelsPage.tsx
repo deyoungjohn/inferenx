@@ -92,7 +92,7 @@ export function ModelsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow={`OpenRouter Catalog · L1 ${network}`}
+        eyebrow={`OpenRouter Catalog · Stellar ${network}`}
         title="Models"
         subtitle={
           isTestnet

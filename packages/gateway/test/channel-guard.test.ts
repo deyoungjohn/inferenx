@@ -52,7 +52,7 @@ class MockChainChannelService implements ChainChannelService {
     this.snapshot.withdrawnUnits = amountUnits;
     this.snapshot.balanceUnits = this.snapshot.depositedUnits - amountUnits;
     const txHash = `settle_tx_${this.txCounter}`;
-    return { txHash, explorerUrl: `https://explorer.inferenx.dev/testnet/tx/${txHash}` };
+    return { txHash, explorerUrl: `https://stellar.expert/explorer/testnet/tx/${txHash}` };
   }
 
   async closeChannel(_channelId: string, amountUnits: bigint): Promise<SettlementTxResult> {
@@ -60,7 +60,7 @@ class MockChainChannelService implements ChainChannelService {
     this.snapshot.withdrawnUnits = amountUnits;
     this.snapshot.balanceUnits = 0n;
     const txHash = `close_tx_${this.txCounter}`;
-    return { txHash, explorerUrl: `https://explorer.inferenx.dev/testnet/tx/${txHash}` };
+    return { txHash, explorerUrl: `https://stellar.expert/explorer/testnet/tx/${txHash}` };
   }
 }
 

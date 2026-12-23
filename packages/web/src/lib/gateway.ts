@@ -378,7 +378,7 @@ export async function buildBrowserAuthHeaders(params: {
   ].join(":");
   const kp = Keypair.fromSecret(params.commitmentSecret);
   const msg = new TextEncoder().encode(canonical);
-  const sig = kp.sign(Buffer.from(msg));
+  const sig = kp.sign(msg as unknown as Buffer);
   return {
     "X-Inferenx-Auth-Ts": timestamp,
     "X-Inferenx-Auth-Sig": bytesToHex(new Uint8Array(sig)),
@@ -431,7 +431,7 @@ export function verifyReceiptBrowser(
     const data = new TextEncoder().encode(`inferenx:receipt:v1:${canonical}`);
     const kp = Keypair.fromPublicKey(receipt.gatewayPublicKey);
     const sigBytes = hexToBytes(receipt.gatewaySignature);
-    return kp.verify(Buffer.from(data), Buffer.from(sigBytes));
+    return kp.verify(data as unknown as Buffer, sigBytes as unknown as Buffer);
   } catch {
     return false;
   }
@@ -836,4 +836,44 @@ export function formatUsdFromUnits(units: string | bigint | null | undefined): s
   } catch {
     return "$0.00";
   }
+}
+
+export function formatAssetAmount(
+  units: string | bigint | null | undefined,
+  assetCode?: string | null,
+  network?: NetworkMode,
+): string {
+  const code = (assetCode ?? "").toUpperCase();
+  const isNative = code === "NATIVE" || code === "XLM" || (!code && network === "testnet");
+  const isEur = code === "EURC";
+  const suffix = isNative ? "XLM" : isEur ? "EURC" : null;
+
+  if (units === null || units === undefined) {
+    return suffix ? `0.00 ${suffix}` : "$0.00";
+  }
+  try {
+    const raw = typeof units === "bigint" ? units : BigInt(units || "0");
+    if (raw <= 0n) return suffix ? `0.00 ${suffix}` : "$0.00";
+    const amount = Number(raw) / 10_000_000;
+    if (amount < 0.01) return suffix ? `<0.01 ${suffix}` : "<$0.01";
+    const formatted = amount.toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    return suffix ? `${formatted} ${suffix}` : `$${formatted}`;
+  } catch {
+    return suffix ? `0.00 ${suffix}` : "$0.00";
+  }
+}
+
+export function normalizeExplorerUrl(
+  url: string | undefined,
+  txHash: string,
+  network: NetworkMode,
+): string {
+  if (url && !url.includes("explorer.inferenx.dev")) {
+    return url;
+  }
+  const segment = network === "mainnet" ? "public" : "testnet";
+  return `https://stellar.expert/explorer/${segment}/tx/${txHash}`;
 }

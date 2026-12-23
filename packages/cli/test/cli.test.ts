@@ -76,10 +76,10 @@ describe("@inferenx/cli", () => {
           return { valid: true, closeEffectiveAtLedger: null };
         },
         async settleChannel() {
-          return { txHash: "a".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/a" };
+          return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/a" };
         },
         async closeChannel() {
-          return { txHash: "b".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/b" };
+          return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/b" };
         },
       };
 
@@ -148,7 +148,7 @@ describe("@inferenx/cli", () => {
 
       out = "";
       expect(await runCli(["close", "--session", sessionPath], io)).toBe(0);
-      expect(out).toContain("https://explorer.inferenx.dev/tx/b");
+      expect(out).toContain("https://stellar.expert/explorer/testnet/tx/b");
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

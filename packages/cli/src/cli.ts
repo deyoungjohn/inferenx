@@ -85,13 +85,13 @@ function getStringFlag(
 function printHelp(io: CliIo): void {
   io.stdout(
     [
-      "Inferenx CLI — Pay-Per-Token AI Inference over L1 MPP Channels",
+      "Inferenx CLI — Pay-Per-Token AI Inference over Stellar MPP Channels",
       "",
       "Usage: inferenx <command> [options]",
       "",
       "Commands:",
       "  models   [--limit 20]                                List gateway models & unit pricing",
-      "  open     [--deposit 1.0] [--asset NATIVE] [--faucet] Open & register a L1 channel",
+      "  open     [--deposit 1.0] [--asset NATIVE] [--faucet] Open & register a Stellar channel",
       "  chat     \"<prompt>\" [--model openai/gpt-4o-mini]     Stream Mode A metered completion",
       "  status   [--channel C...]                            Inspect on-chain + off-chain state",
       "  topup    --amount <decimal> [--channel C...]         Top up open channel on-chain",
@@ -101,7 +101,7 @@ function printHelp(io: CliIo): void {
       "",
       "Global options:",
       "  --gateway <url>      Gateway base URL (default: $INFERENX_GATEWAY_URL or http://localhost:8787)",
-      "  --network <net>      L1 network: testnet | mainnet",
+      "  --network <net>      Stellar network: testnet | mainnet",
       "  --session <path>     Session file path (default: ~/.inferenx/session.json)",
       "",
     ].join("\n"),
@@ -271,7 +271,7 @@ export async function runCli(
   if (command === "chat") {
     const prompt = positionals.join(" ").trim();
     if (!prompt) {
-      throw new Error('Provide a prompt: inferenx chat "Explain L1 MPP channels"');
+      throw new Error('Provide a prompt: inferenx chat "Explain Stellar MPP channels"');
     }
     const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
     if (!commitmentSecret) {

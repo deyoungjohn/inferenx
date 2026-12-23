@@ -14,10 +14,10 @@ const dummyL1: ChainChannelService = {
     return { valid: true, closeEffectiveAtLedger: null };
   },
   async settleChannel() {
-    return { txHash: "a".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/a" };
+    return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/a" };
   },
   async closeChannel() {
-    return { txHash: "b".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/b" };
+    return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/b" };
   },
 };
 
@@ -73,7 +73,7 @@ describe("Agent Discovery (/llms.txt & /.well-known/agent.json)", () => {
     };
     expect(card.name).toBe("Inferenx");
     expect(card.payment.protocol).toBe("MPP");
-    expect(card.payment.network).toBe("chain:testnet");
+    expect(card.payment.network).toBe("stellar:testnet");
     expect(card.payment.channelFactoryContract).toBe(config.channelFactoryContract);
     expect(card.skills.length).toBeGreaterThanOrEqual(2);
   });

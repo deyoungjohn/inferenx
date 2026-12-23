@@ -62,7 +62,7 @@ interface PaymentRequiredState {
 }
 
 const DEFAULT_PROMPT =
-  "Explain in two sentences how L1 Settlement one-way payment channels enable pay-per-token AI.";
+  "Explain in two sentences how Stellar Soroban one-way payment channels enable pay-per-token AI.";
 
 interface PlaygroundSnapshot {
   model: string;
@@ -244,44 +244,43 @@ export function PlaygroundPage() {
     setError(null);
     setWireLog([]);
 
-    const requestBody = JSON.stringify({
-      model,
-      stream: true,
-      max_tokens: 2048,
-      messages: [{ role: "user", content: prompt }],
-    });
-    const requestBaselineUnits = session?.channelId
-      ? (lastSignedUnitsRef.current.get(session.channelId) ?? 0n)
-      : 0n;
-    let lastSignedUnits = requestBaselineUnits;
-
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      "X-MPP-Mode": "stream-checkpoint",
-    };
-    if (session?.channelId) {
-      headers["X-Inferenx-Channel-Id"] = session.channelId;
-      headers["X-MPP-Channel"] = session.channelId;
-      if (session.commitmentSecret) {
-        Object.assign(
-          headers,
-          await buildBrowserAuthHeaders({
-            method: "POST",
-            path: "/v1/chat/completions",
-            channelId: session.channelId,
-            commitmentSecret: session.commitmentSecret,
-            body: requestBody,
-          }),
-        );
-      }
-    }
-
-    pushLog(
-      "HTTP",
-      `POST ${gatewayUrl}/v1/chat/completions · model=${model}${session?.channelId ? ` · channel=${shortenAddress(session.channelId, 6, 4)}` : " (no channel)"}`,
-    );
-
     try {
+      const requestBody = JSON.stringify({
+        model,
+        stream: true,
+        max_tokens: 2048,
+        messages: [{ role: "user", content: prompt }],
+      });
+      const requestBaselineUnits = session?.channelId
+        ? (lastSignedUnitsRef.current.get(session.channelId) ?? 0n)
+        : 0n;
+      let lastSignedUnits = requestBaselineUnits;
+
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-MPP-Mode": "stream-checkpoint",
+      };
+      if (session?.channelId) {
+        headers["X-Inferenx-Channel-Id"] = session.channelId;
+        headers["X-MPP-Channel"] = session.channelId;
+        if (session.commitmentSecret) {
+          Object.assign(
+            headers,
+            await buildBrowserAuthHeaders({
+              method: "POST",
+              path: "/v1/chat/completions",
+              channelId: session.channelId,
+              commitmentSecret: session.commitmentSecret,
+              body: requestBody,
+            }),
+          );
+        }
+      }
+
+      pushLog(
+        "HTTP",
+        `POST ${gatewayUrl}/v1/chat/completions · model=${model}${session?.channelId ? ` · channel=${shortenAddress(session.channelId, 6, 4)}` : " (no channel)"}`,
+      );
 
       let res = await fetch(`${gatewayUrl}/v1/chat/completions`, {
         method: "POST",
@@ -431,7 +430,7 @@ export function PlaygroundPage() {
               ? "Your channel deposit is exhausted. Top up or open a new channel to continue."
               : session?.channelId
                 ? "Your attached channel needs additional funds or a valid commitment key to continue."
-                : "Connect a L1 wallet or attach a funded payment channel to stream tokens.",
+                : "Connect a Stellar wallet or attach a funded payment channel to stream tokens.",
           });
           return;
         }
@@ -627,7 +626,7 @@ export function PlaygroundPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow={`L1 ${network} · Streaming Metering`}
+        eyebrow={`Stellar ${network} · Streaming Metering`}
         title="Playground"
         subtitle="Stream tokens from OpenRouter models and watch mid-stream channel commitments sign live."
         actions={

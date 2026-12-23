@@ -188,7 +188,7 @@ export function ModelMarquee50() {
 }
 
 /**
- * Rotating circular arc marquee of the 5 supported L1 stablecoins
+ * Rotating circular arc marquee of the 5 supported Stellar stablecoins
  * (USDC, EURC, PYUSD, USDT0, USDe) with a centered upward arrow matching image_88ff67.png.
  */
 export function StablecoinArcMarquee() {
@@ -201,7 +201,7 @@ export function StablecoinArcMarquee() {
       {/* Rotating circular wheel centered below viewport so top arc sweeps cleanly across card */}
       <div
         className="animate-arc-orbit relative h-[320px] w-[320px] translate-y-[108px]"
-        aria-label="Supported L1 stablecoins rotating arc"
+        aria-label="Supported Stellar stablecoins rotating arc"
       >
         {wheelItems.map((coin, i) => {
           const deg = i * 36;
@@ -476,7 +476,7 @@ export function StackedSettlementCard() {
         <div className="mt-2 grid grid-cols-3 items-center rounded-[10px] border border-white/[0.06] bg-gradient-to-r from-[#141517] via-[#101c17] to-[#0c291c] px-3.5 py-2.5 text-[13px]">
           <div className="flex items-center gap-2 font-semibold text-white">
             <Zap className="h-3.5 w-3.5 text-white" />
-            <span>L1</span>
+            <span>Stellar</span>
           </div>
           <span className="font-medium text-[#c5c9d0]">4.2s</span>
           <div className="flex items-center justify-end gap-1.5 font-semibold text-[#3dd68c]">

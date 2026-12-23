@@ -194,7 +194,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     return c.json({
       status: "ok",
       service: "inferenx-gateway",
-      protocol: "One-Way Channel Protocol",
+      protocol: "MPP-Stellar-Channel",
       network: config.network,
       channelFactoryContract: config.channelFactoryContract,
       defaultAssetContract: config.defaultAssetContract,
@@ -569,7 +569,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           depositedUnits: onChain.depositedUnits.toString(),
           maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
           notice:
-            "L1 one-way-channel is unaudited; Mainnet/gateway deposit cap is enforced for user safety.",
+            "Stellar one-way-channel is unaudited; Mainnet/gateway deposit cap is enforced for user safety.",
         },
         400,
       );
@@ -807,7 +807,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           amountUnits: amount - BigInt(currentRec.depositedUnits),
           assetCode: currentRec.assetCode,
           assetContract: currentRec.token,
-          description: "Top up L1 MPP payment channel to continue",
+          description: "Top up Stellar MPP payment channel to continue",
           channelId,
           cumulativeAmountUnits: BigInt(currentRec.latestCommittedUnits),
         });
@@ -1026,7 +1026,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   });
 
   /**
-   * OpenAI-compatible chat completions metered per-token over L1 MPP channels.
+   * OpenAI-compatible chat completions metered per-token over Stellar MPP channels.
    * Requires proof-of-possession auth, atomic budget reservation, and bounded maxTokens.
    */
   app.post("/v1/chat/completions", async (c) => {
@@ -1112,7 +1112,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         {
           error: "PAYMENT_REQUIRED",
           mode,
-          message: "Provide X-Inferenx-Channel-Id with a funded L1 MPP one-way channel",
+          message: "Provide X-Inferenx-Channel-Id with a funded Stellar MPP one-way channel",
           requiredDeltaUnits: initialTurnCostUnits.toString(),
           factoryContract: config.channelFactoryContract,
           assetContract: config.defaultAssetContract,
@@ -1265,11 +1265,16 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       store.getStats(config.network),
       store.getRecentTxs(25),
     ]);
+    const explorerSegment = config.network === "mainnet" ? "public" : "testnet";
     return c.json({
       ...stats,
       recentTxs: recentTxs.map((tx) => ({
         ...tx,
         channelId: maskChannelId(tx.channelId),
+        explorerUrl:
+          tx.explorerUrl && !tx.explorerUrl.includes("explorer.inferenx.dev")
+            ? tx.explorerUrl
+            : `https://stellar.expert/explorer/${explorerSegment}/tx/${tx.txHash}`,
       })),
     });
   });

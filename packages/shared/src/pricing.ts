@@ -1,5 +1,5 @@
 /**
- * Integer-exact L1 SEP-41 pricing math (7 decimal places: 1 USDC = 10_000_000n units).
+ * Integer-exact Stellar SEP-41 pricing math (7 decimal places: 1 USDC = 10_000_000n units).
  * Zero floating-point arithmetic is used in any billing or commitment calculation.
  */
 

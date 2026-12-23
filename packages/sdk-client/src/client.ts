@@ -26,6 +26,7 @@ export interface InferenxClientOptions {
   gatewayUrl: string;
   network?: L1Network;
   rpcUrl?: string;
+  fallbackRpcUrl?: string;
   networkPassphrase?: string;
   fetchImpl?: typeof fetch;
   /**
@@ -88,6 +89,8 @@ export class InferenxClient {
     this.net = {
       network,
       rpcUrl: options.rpcUrl ?? "",
+      fallbackRpcUrl:
+        options.fallbackRpcUrl ?? (this.gatewayUrl ? `${this.gatewayUrl}/v1/rpc` : undefined),
       networkPassphrase:
         options.networkPassphrase ??
         (network === "testnet" ? "Test SDF Network ; September 2015" : ""),

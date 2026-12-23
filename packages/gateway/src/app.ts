@@ -57,6 +57,7 @@ export interface GatewayDependencies {
   modelCatalog?: ModelCatalog;
   receiptSigner?: Keypair;
   metering?: Partial<MeteringOptions>;
+  rpcProxyFetch?: typeof fetch;
 }
 
 function deriveReceiptSigner(config: GatewayConfig): Keypair {
@@ -201,8 +202,176 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       experimentalUnauditedContract: true,
       maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
       minRefundWaitingPeriodLedgers: config.minRefundWaitingPeriodLedgers,
+      rpcProxyAvailable: Boolean(config.rpcProxyEnabled && config.paidRpcUrl),
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
     });
+  });
+
+  // Restricted, rate-limited Soroban JSON-RPC fallback proxy backed by PAID_RPC_URL.
+  // Never exposes PAID_RPC_URL in responses, headers, or logs.
+  const ALLOWED_RPC_METHODS = new Set([
+    "getHealth",
+    "getLatestLedger",
+    "getAccount",
+    "getLedgerEntries",
+    "simulateTransaction",
+    "sendTransaction",
+    "getTransaction",
+  ]);
+  const RPC_PROXY_MAX_BODY_BYTES = 64 * 1024;
+  const rpcProxyFetch = deps.rpcProxyFetch ?? fetch;
+  const rpcReadBuckets = new Map<string, { count: number; resetAt: number }>();
+  const rpcSendBuckets = new Map<string, { count: number; resetAt: number }>();
+  let rpcDailyUsage = { dayKey: new Date().toISOString().slice(0, 10), count: 0 };
+
+  app.post("/v1/rpc", async (c) => {
+    if (!config.rpcProxyEnabled || !config.paidRpcUrl) {
+      return c.json(
+        {
+          error: "RPC_PROXY_UNAVAILABLE",
+          message: "Gateway RPC fallback proxy is not enabled.",
+        },
+        503,
+      );
+    }
+
+    const rawBody = await c.req.text();
+    if (Buffer.byteLength(rawBody, "utf8") > RPC_PROXY_MAX_BODY_BYTES) {
+      return c.json(
+        {
+          error: "RPC_PAYLOAD_TOO_LARGE",
+          message: "RPC request body exceeds 64 KB limit.",
+        },
+        413,
+      );
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawBody);
+    } catch {
+      return c.json(
+        { error: "INVALID_JSON", message: "Invalid JSON-RPC payload." },
+        400,
+      );
+    }
+
+    if (Array.isArray(parsed)) {
+      return c.json(
+        {
+          error: "RPC_BATCH_NOT_ALLOWED",
+          message: "JSON-RPC batch requests are not permitted on this proxy.",
+        },
+        400,
+      );
+    }
+
+    const reqObj = parsed as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown } | null;
+    if (!reqObj || typeof reqObj !== "object" || reqObj.jsonrpc !== "2.0" || typeof reqObj.method !== "string") {
+      return c.json(
+        {
+          error: "INVALID_JSONRPC",
+          message: "Expected a single JSON-RPC 2.0 request object.",
+        },
+        400,
+      );
+    }
+
+    const method = reqObj.method;
+    if (!ALLOWED_RPC_METHODS.has(method)) {
+      return c.json(
+        {
+          error: "RPC_METHOD_NOT_ALLOWED",
+          message: `RPC method "${method}" is not allowed on this proxy.`,
+        },
+        403,
+      );
+    }
+
+    const now = Date.now();
+    const today = new Date(now).toISOString().slice(0, 10);
+    if (rpcDailyUsage.dayKey !== today) {
+      rpcDailyUsage = { dayKey: today, count: 0 };
+    }
+    if (rpcDailyUsage.count >= config.rpcProxyDailyCap) {
+      return c.json(
+        {
+          error: "RPC_DAILY_QUOTA_EXCEEDED",
+          message: "Daily RPC fallback quota reached; use a public or personal Stellar RPC endpoint.",
+        },
+        429,
+      );
+    }
+
+    const ip = resolveClientIp(c.req);
+    const isSend = method === "sendTransaction";
+    const buckets = isSend ? rpcSendBuckets : rpcReadBuckets;
+    const limit = isSend ? config.rpcProxySendRpm : config.rpcProxyReadRpm;
+    const bucket = buckets.get(ip);
+    if (!bucket || now >= bucket.resetAt) {
+      buckets.set(ip, { count: 1, resetAt: now + 60_000 });
+    } else if (bucket.count >= limit) {
+      const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+      c.header("Retry-After", String(retryAfterSec));
+      return c.json(
+        {
+          error: "RPC_RATE_LIMITED",
+          message: isSend
+            ? "RPC transaction submission rate limit exceeded; retry shortly."
+            : "RPC fallback rate limit exceeded; retry shortly.",
+        },
+        429,
+      );
+    } else {
+      bucket.count += 1;
+    }
+
+    if (buckets.size > 10_000) {
+      for (const [k, v] of buckets.entries()) {
+        if (now >= v.resetAt) buckets.delete(k);
+      }
+    }
+
+    rpcDailyUsage.count += 1;
+
+    const forwardedPayload: Record<string, unknown> = {
+      jsonrpc: "2.0",
+      id: reqObj.id ?? 1,
+      method,
+    };
+    if (reqObj.params !== undefined) {
+      forwardedPayload.params = reqObj.params;
+    }
+
+    try {
+      const upstreamRes = await rpcProxyFetch(config.paidRpcUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(forwardedPayload),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const text = await upstreamRes.text();
+      if (!upstreamRes.ok) {
+        return c.json(
+          {
+            error: "RPC_UPSTREAM_ERROR",
+            message: `Upstream Stellar RPC returned HTTP ${upstreamRes.status}.`,
+          },
+          502,
+        );
+      }
+      return c.body(text, 200, {
+        "Content-Type": "application/json; charset=utf-8",
+      });
+    } catch {
+      return c.json(
+        {
+          error: "RPC_UPSTREAM_ERROR",
+          message: "Upstream Stellar RPC failed to respond.",
+        },
+        502,
+      );
+    }
   });
 
   app.get("/llms.txt", async (c) => {

@@ -22,6 +22,7 @@ export interface GatewayHealth {
   experimentalUnauditedContract: boolean;
   maxChannelDepositUnits: string;
   minRefundWaitingPeriodLedgers?: number;
+  rpcProxyAvailable?: boolean;
   uptimeSeconds: number;
 }
 
@@ -523,30 +524,31 @@ export async function openChannelInBrowser(
     health.minRefundWaitingPeriodLedgers ??
     (health.network === "mainnet" ? 17_280 : 10);
 
-  const server = new rpc.Server(rpcUrl);
-  const account = await server.getAccount(params.funderPublicKey);
+  const fallbackRpcUrl = health.rpcProxyAvailable ? `${gatewayUrl}/v1/rpc` : undefined;
   const factory = new Contract(health.channelFactoryContract);
 
-  const rawTx = new TransactionBuilder(account, {
-    fee: health.network === "mainnet" ? "100000" : "10000",
-    networkPassphrase,
-  })
-    .addOperation(
-      factory.call(
-        "open",
-        nativeToScVal(salt, { type: "bytes" }),
-        nativeToScVal(health.defaultAssetContract, { type: "address" }),
-        nativeToScVal(params.funderPublicKey, { type: "address" }),
-        nativeToScVal(commitmentKeypair.rawPublicKey(), { type: "bytes" }),
-        nativeToScVal(health.gatewayRecipientPublicKey, { type: "address" }),
-        nativeToScVal(initialDepositUnits, { type: "i128" }),
-        nativeToScVal(refundWaitingPeriodLedgers, { type: "u32" }),
-      ),
-    )
-    .setTimeout(60)
-    .build();
-
-  const prepared = await server.prepareTransaction(rawTx);
+  const prepared = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
+    const account = await server.getAccount(params.funderPublicKey);
+    const rawTx = new TransactionBuilder(account, {
+      fee: health.network === "mainnet" ? "100000" : "10000",
+      networkPassphrase,
+    })
+      .addOperation(
+        factory.call(
+          "open",
+          nativeToScVal(salt, { type: "bytes" }),
+          nativeToScVal(health.defaultAssetContract, { type: "address" }),
+          nativeToScVal(params.funderPublicKey, { type: "address" }),
+          nativeToScVal(commitmentKeypair.rawPublicKey(), { type: "bytes" }),
+          nativeToScVal(health.gatewayRecipientPublicKey, { type: "address" }),
+          nativeToScVal(initialDepositUnits, { type: "i128" }),
+          nativeToScVal(refundWaitingPeriodLedgers, { type: "u32" }),
+        ),
+      )
+      .setTimeout(60)
+      .build();
+    return server.prepareTransaction(rawTx);
+  });
 
   let signedTx: ReturnType<typeof TransactionBuilder.fromXDR>;
   if (params.funderSecret) {
@@ -563,14 +565,22 @@ export async function openChannelInBrowser(
     throw new Error("No signing method available for this wallet session.");
   }
 
-  const sendRes = await server.sendTransaction(signedTx);
+  const sendRes = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
+    const res = await server.sendTransaction(signedTx);
+    if (res.status === "TRY_AGAIN_LATER") {
+      throw new Error("RPC_UNAVAILABLE: TRY_AGAIN_LATER");
+    }
+    return res;
+  });
   if (sendRes.status === "ERROR") {
     throw new Error("Could not submit the channel open transaction to the network.");
   }
 
   let channelId = "";
   for (let i = 0; i < 30; i += 1) {
-    const status = await server.getTransaction(sendRes.hash);
+    const status = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
+      server.getTransaction(sendRes.hash),
+    );
     if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
       if (!status.returnValue) {
         throw new Error("Channel transaction confirmed without returning a contract ID.");
@@ -615,6 +625,42 @@ export async function openChannelInBrowser(
   };
 }
 
+function isTransientBrowserRpcError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes("429") ||
+    msg.includes("500") ||
+    msg.includes("502") ||
+    msg.includes("503") ||
+    msg.includes("504") ||
+    msg.includes("bad gateway") ||
+    msg.includes("service unavailable") ||
+    msg.includes("rpc_unavailable") ||
+    msg.includes("try_again_later") ||
+    msg.includes("failed to fetch") ||
+    msg.includes("networkerror") ||
+    msg.includes("timeout")
+  );
+}
+
+async function withBrowserRpcFallback<T>(
+  primaryRpcUrl: string,
+  fallbackRpcUrl: string | undefined,
+  fn: (server: rpc.Server) => Promise<T>,
+): Promise<T> {
+  const primary = new rpc.Server(primaryRpcUrl);
+  try {
+    return await fn(primary);
+  } catch (err) {
+    const fallback = fallbackRpcUrl?.trim();
+    if (!fallback || fallback === primaryRpcUrl || !isTransientBrowserRpcError(err)) {
+      throw err;
+    }
+    const secondary = new rpc.Server(fallback);
+    return await fn(secondary);
+  }
+}
+
 const SIMULATION_DUMMY_ACCOUNT =
   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
@@ -623,12 +669,14 @@ export async function signCommitmentBrowser(params: {
   cumulativeAmountUnits: bigint;
   network: NetworkMode;
   commitmentKeypair: Keypair;
+  gatewayUrl?: string;
 }): Promise<string> {
   const rpcUrl = getChainRpcUrl(params.network);
+  const gatewayUrl = (params.gatewayUrl ?? getGatewayUrl(params.network)).replace(/\/+$/, "");
+  const fallbackRpcUrl = `${gatewayUrl}/v1/rpc`;
   const networkPassphrase =
     params.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
 
-  const server = new rpc.Server(rpcUrl);
   const ch = new Contract(params.channelId);
   const dummy = new Account(SIMULATION_DUMMY_ACCOUNT, "0");
 
@@ -645,7 +693,9 @@ export async function signCommitmentBrowser(params: {
     .setTimeout(30)
     .build();
 
-  const sim = await server.simulateTransaction(simTx);
+  const sim = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
+    server.simulateTransaction(simTx),
+  );
   if (rpc.Api.isSimulationError(sim) || !sim.result?.retval) {
     throw new Error(
       `prepare_commitment simulation failed: ${

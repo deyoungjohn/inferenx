@@ -12,10 +12,66 @@ import {
 
 const SIMULATION_DUMMY_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
+export interface RpcFallbackEvent {
+  operation: string;
+  primaryUrl: string;
+  fallbackUrl: string;
+  reason: string;
+}
+
 export interface RpcNetworkConfig {
   network: L1Network;
   rpcUrl: string;
+  fallbackRpcUrl?: string;
   networkPassphrase: string;
+  onRpcFallback?: (event: RpcFallbackEvent) => void;
+}
+
+export function isTransientRpcError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes("429") ||
+    msg.includes("500") ||
+    msg.includes("502") ||
+    msg.includes("503") ||
+    msg.includes("504") ||
+    msg.includes("bad gateway") ||
+    msg.includes("service unavailable") ||
+    msg.includes("gateway timeout") ||
+    msg.includes("rpc_unavailable") ||
+    msg.includes("try_again_later") ||
+    msg.includes("fetch failed") ||
+    msg.includes("network error") ||
+    msg.includes("econnreset") ||
+    msg.includes("etimedout") ||
+    msg.includes("enotfound") ||
+    msg.includes("socket hang up") ||
+    msg.includes("timeout")
+  );
+}
+
+async function withRpcFallback<T>(
+  net: RpcNetworkConfig,
+  operation: string,
+  fn: (server: rpc.Server) => Promise<T>,
+): Promise<T> {
+  const primary = new rpc.Server(net.rpcUrl);
+  try {
+    return await fn(primary);
+  } catch (err) {
+    const fallback = net.fallbackRpcUrl?.trim();
+    if (!fallback || fallback === net.rpcUrl || !isTransientRpcError(err)) {
+      throw err;
+    }
+    net.onRpcFallback?.({
+      operation,
+      primaryUrl: net.rpcUrl,
+      fallbackUrl: fallback,
+      reason: err instanceof Error ? err.message : String(err),
+    });
+    const secondary = new rpc.Server(fallback);
+    return await fn(secondary);
+  }
 }
 
 export function getL1ExpertTxUrl(network: L1Network, txHash: string): string {
@@ -33,26 +89,32 @@ export async function submitContractOperation(
   signer: Keypair,
   operation: ReturnType<Contract["call"]>,
 ): Promise<{ txHash: string; explorerUrl: string; returnValue?: unknown }> {
-  const server = new rpc.Server(net.rpcUrl);
-  const account = await server.getAccount(signer.publicKey());
+  const prepared = await withRpcFallback(net, "prepareTransaction", async (server) => {
+    const account = await server.getAccount(signer.publicKey());
+    const rawTx = new TransactionBuilder(account, {
+      fee: net.network === "mainnet" ? "100000" : "10000",
+      networkPassphrase: net.networkPassphrase,
+    })
+      .addOperation(operation)
+      .setTimeout(60)
+      .build();
+    return server.prepareTransaction(rawTx);
+  });
 
-  const rawTx = new TransactionBuilder(account, {
-    fee: net.network === "mainnet" ? "100000" : "10000",
-    networkPassphrase: net.networkPassphrase,
-  })
-    .addOperation(operation)
-    .setTimeout(60)
-    .build();
-
-  const prepared = await server.prepareTransaction(rawTx);
   prepared.sign(signer);
-  const sendRes = await server.sendTransaction(prepared);
+  const sendRes = await withRpcFallback(net, "sendTransaction", async (server) => {
+    const res = await server.sendTransaction(prepared);
+    if (res.status === "TRY_AGAIN_LATER") {
+      throw new Error(`Contract sendTransaction failed (TRY_AGAIN_LATER): ${JSON.stringify(res)}`);
+    }
+    return res;
+  });
   if (sendRes.status === "ERROR" || sendRes.status === "TRY_AGAIN_LATER") {
     throw new Error(`Contract sendTransaction failed (${sendRes.status}): ${JSON.stringify(sendRes)}`);
   }
 
   for (let i = 0; i < 40; i += 1) {
-    const status = await server.getTransaction(sendRes.hash);
+    const status = await withRpcFallback(net, "getTransaction", (server) => server.getTransaction(sendRes.hash));
     if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
       return {
         txHash: sendRes.hash,
@@ -164,7 +226,6 @@ export async function signChannelCommitment(params: {
   cumulativeAmountUnits: bigint;
   commitmentKeypair: Keypair;
 }): Promise<string> {
-  const server = new rpc.Server(params.net.rpcUrl);
   const ch = new Contract(params.channelId);
   const dummy = new Account(SIMULATION_DUMMY_ACCOUNT, "0");
 
@@ -181,7 +242,7 @@ export async function signChannelCommitment(params: {
     .setTimeout(30)
     .build();
 
-  const sim = await server.simulateTransaction(simTx);
+  const sim = await withRpcFallback(params.net, "prepare_commitment", (server) => server.simulateTransaction(simTx));
   if (rpc.Api.isSimulationError(sim) || !sim.result?.retval) {
     throw new Error(
       `prepare_commitment simulation failed on ${params.channelId}: ${

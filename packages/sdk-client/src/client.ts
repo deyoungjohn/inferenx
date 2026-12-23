@@ -13,6 +13,7 @@ import {
   refundChannelOnChain,
   signChannelCommitment,
   topUpChannelOnChain,
+  type RpcFallbackEvent,
   type RpcNetworkConfig,
 } from "./channel-rpc.js";
 
@@ -22,12 +23,23 @@ export type CommitmentSignerFn = (
   commitmentKeypair: Keypair,
 ) => Promise<string>;
 
+export interface ClientRetryEvent {
+  operation: string;
+  attempt: number;
+  maxAttempts: number;
+  delayMs: number;
+  reason: string;
+}
+
 export interface InferenxClientOptions {
   gatewayUrl: string;
   network?: L1Network;
   rpcUrl?: string;
+  fallbackRpcUrl?: string;
   networkPassphrase?: string;
   fetchImpl?: typeof fetch;
+  onRetry?: (event: ClientRetryEvent) => void;
+  onRpcFallback?: (event: RpcFallbackEvent) => void;
   /**
    * Optional custom commitment signer override (defaults to Contract prepare_commitment simulation).
    */
@@ -78,6 +90,7 @@ export class InferenxClient {
   private readonly gatewayUrl: string;
   private readonly net: RpcNetworkConfig;
   private readonly fetchImpl: typeof fetch;
+  private readonly onRetry?: (event: ClientRetryEvent) => void;
   private readonly commitmentSigner: CommitmentSignerFn;
   private readonly knownCommitmentKeys = new Map<string, Keypair>();
   private readonly lastSignedUnits = new Map<string, bigint>();
@@ -88,11 +101,15 @@ export class InferenxClient {
     this.net = {
       network,
       rpcUrl: options.rpcUrl ?? "",
+      fallbackRpcUrl:
+        options.fallbackRpcUrl ?? (this.gatewayUrl ? `${this.gatewayUrl}/v1/rpc` : undefined),
       networkPassphrase:
         options.networkPassphrase ??
         (network === "testnet" ? "Test SDF Network ; September 2015" : ""),
+      onRpcFallback: options.onRpcFallback,
     };
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.onRetry = options.onRetry;
     this.commitmentSigner =
       options.commitmentSigner ??
       ((channelId, cumulativeAmountUnits, commitmentKeypair) =>
@@ -174,28 +191,18 @@ export class InferenxClient {
       commitmentKeypair,
     });
 
-    const regRes = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/register`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        channelId: onChain.channelId,
-        commitmentKey: commitmentKeypair.publicKey(),
-        assetCode: params.assetCode ?? (this.net.network === "mainnet" ? "USDC" : "NATIVE"),
-      }),
+    const gatewayChannel = await this.registerChannel({
+      channelId: onChain.channelId,
+      commitmentKey: commitmentKeypair.publicKey(),
+      assetCode: params.assetCode,
     });
-
-    if (!regRes.ok) {
-      throw new Error(`Gateway channel registration failed (${regRes.status}): ${await regRes.text()}`);
-    }
-
-    const regJson = (await regRes.json()) as { channel: Record<string, unknown> };
     this.knownCommitmentKeys.set(onChain.channelId, commitmentKeypair);
     this.lastSignedUnits.set(onChain.channelId, 0n);
 
     return {
       ...onChain,
       commitmentKeypair,
-      gatewayChannel: regJson.channel,
+      gatewayChannel,
     };
   }
 
@@ -203,21 +210,64 @@ export class InferenxClient {
     channelId: string;
     commitmentKey: string;
     assetCode?: string;
+    maxAttempts?: number;
   }): Promise<Record<string, unknown>> {
-    const regRes = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/register`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        channelId: params.channelId,
-        commitmentKey: params.commitmentKey,
-        assetCode: params.assetCode ?? (this.net.network === "mainnet" ? "USDC" : "NATIVE"),
-      }),
-    });
-    if (!regRes.ok) {
-      throw new Error(`Gateway channel registration failed (${regRes.status}): ${await regRes.text()}`);
+    const maxAttempts = params.maxAttempts ?? 6;
+    const retryDelaysMs = [1_500, 2_500, 4_000, 6_000, 8_000];
+    let lastError = "unknown error";
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const regRes = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/register`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            channelId: params.channelId,
+            commitmentKey: params.commitmentKey,
+            assetCode: params.assetCode ?? (this.net.network === "mainnet" ? "USDC" : "NATIVE"),
+          }),
+        });
+        if (regRes.ok) {
+          const regJson = (await regRes.json()) as { channel: Record<string, unknown> };
+          return regJson.channel;
+        }
+        const errBody = await regRes.text();
+        lastError = `Gateway channel registration failed (${regRes.status}): ${errBody}`;
+        const isTransient =
+          regRes.status === 429 ||
+          regRes.status === 502 ||
+          regRes.status === 503 ||
+          regRes.status === 504 ||
+          errBody.includes("RPC_UNAVAILABLE");
+        if (!isTransient || attempt === maxAttempts) {
+          throw new Error(lastError);
+        }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+        const isTransient =
+          lastError.includes("RPC_UNAVAILABLE") ||
+          lastError.includes("(502)") ||
+          lastError.includes("(503)") ||
+          lastError.includes("(504)") ||
+          lastError.includes("(429)") ||
+          lastError.toLowerCase().includes("fetch failed") ||
+          lastError.toLowerCase().includes("timeout");
+        if (!isTransient || attempt === maxAttempts) {
+          throw err instanceof Error ? err : new Error(lastError);
+        }
+      }
+      const delayMs = retryDelaysMs[Math.min(attempt - 1, retryDelaysMs.length - 1)]!;
+      this.onRetry?.({
+        operation: "registerChannel",
+        attempt,
+        maxAttempts,
+        delayMs,
+        reason: lastError,
+      });
+      await new Promise((r) => setTimeout(r, delayMs));
     }
-    const regJson = (await regRes.json()) as { channel: Record<string, unknown> };
-    return regJson.channel;
+
+    throw new Error(lastError);
   }
 
   async getChannelStatus(channelId: string): Promise<Record<string, unknown>> {

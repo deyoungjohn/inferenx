@@ -10,6 +10,11 @@ export interface GatewayConfig {
   port: number;
   network: L1Network;
   rpcUrl: string;
+  paidRpcUrl: string;
+  rpcProxyEnabled: boolean;
+  rpcProxyReadRpm: number;
+  rpcProxySendRpm: number;
+  rpcProxyDailyCap: number;
   networkPassphrase: string;
   channelFactoryContract: string;
   expectedChannelWasmHash: string;
@@ -81,6 +86,21 @@ export function loadGatewayConfig(
     env.CHAIN_RPC_URL ??
     (network === "mainnet" ? MAINNET_DEFAULTS.rpcUrl : TESTNET_DEFAULTS.rpcUrl)
   ).trim();
+
+  const paidRpcUrl = env.PAID_RPC_URL?.trim() ?? "";
+  const rpcProxyEnabled =
+    env.RPC_PROXY_ENABLED === "false"
+      ? false
+      : env.RPC_PROXY_ENABLED === "true"
+        ? Boolean(paidRpcUrl)
+        : Boolean(paidRpcUrl);
+  const parsePositiveInt = (raw: string | undefined, fallback: number, min = 1): number => {
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= min ? Math.floor(n) : fallback;
+  };
+  const rpcProxyReadRpm = parsePositiveInt(env.RPC_PROXY_READ_RPM, 20, 1);
+  const rpcProxySendRpm = parsePositiveInt(env.RPC_PROXY_SEND_RPM, 5, 1);
+  const rpcProxyDailyCap = parsePositiveInt(env.RPC_PROXY_DAILY_CAP, 5000, 1);
 
   const networkPassphrase = (
     env.CHAIN_NETWORK_PASSPHRASE ??
@@ -176,6 +196,11 @@ export function loadGatewayConfig(
     port: Number(env.PORT ?? "8787"),
     network,
     rpcUrl,
+    paidRpcUrl,
+    rpcProxyEnabled,
+    rpcProxyReadRpm,
+    rpcProxySendRpm,
+    rpcProxyDailyCap,
     networkPassphrase,
     channelFactoryContract,
     expectedChannelWasmHash: env.EXPECTED_CHANNEL_WASM_HASH?.trim().toLowerCase() ?? "",

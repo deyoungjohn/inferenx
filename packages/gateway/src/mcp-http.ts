@@ -422,7 +422,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             return c.json(jsonRpcOk(id, toolErr(`Testnet faucet returned HTTP ${fRes.status}`)), 200);
           }
 
-          const server = new rpc.Server(config.rpcUrl);
+          const server = new rpc.Server(config.paidRpcUrl || config.rpcUrl);
           const account = await server.getAccount(funder.publicKey());
           const factory = new Contract(config.channelFactoryContract);
           const salt = randomBytes(32);

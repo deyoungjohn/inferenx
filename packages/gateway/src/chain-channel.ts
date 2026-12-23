@@ -111,7 +111,7 @@ export class RpcChainChannelService implements ChainChannelService {
   private cachedFactoryWasmHash: string | null = null;
 
   constructor(private readonly config: GatewayConfig) {
-    this.server = new rpc.Server(config.rpcUrl);
+    this.server = new rpc.Server(config.paidRpcUrl || config.rpcUrl);
   }
 
   private async fetchContractInstance(contractId: string): Promise<ParsedContractInstance> {

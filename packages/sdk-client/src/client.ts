@@ -201,6 +201,7 @@ export class InferenxClient {
       channelId: onChain.channelId,
       commitmentKey: commitmentKeypair.publicKey(),
       assetCode: params.assetCode,
+      openTxHash: onChain.txHash,
     });
     this.knownCommitmentKeys.set(onChain.channelId, commitmentKeypair);
     this.lastSignedUnits.set(onChain.channelId, 0n);
@@ -216,6 +217,7 @@ export class InferenxClient {
     channelId: string;
     commitmentKey: string;
     assetCode?: string;
+    openTxHash?: string;
     maxAttempts?: number;
   }): Promise<Record<string, unknown>> {
     const maxAttempts = params.maxAttempts ?? 6;
@@ -231,6 +233,7 @@ export class InferenxClient {
             channelId: params.channelId,
             commitmentKey: params.commitmentKey,
             assetCode: params.assetCode ?? (this.net.network === "mainnet" ? "USDC" : "NATIVE"),
+            ...(params.openTxHash ? { openTxHash: params.openTxHash } : {}),
           }),
         });
         if (regRes.ok) {

@@ -102,11 +102,11 @@ export function HeroStarburst() {
           />
         ))}
       </svg>
-      <div className="relative flex h-[108px] w-[108px] items-center justify-center rounded-[26px] border border-white/15 bg-black p-1 shadow-[0_18px_48px_rgba(0,0,0,0.65)]">
+      <div className="relative flex h-[108px] w-[108px] items-center justify-center rounded-[16px] border border-white/15 bg-black p-1 shadow-[0_18px_48px_rgba(0,0,0,0.65)]">
         <img
           src={inferenxLogoSvg}
           alt="Inferenx"
-          className="h-full w-full rounded-[22px] object-contain"
+          className="h-full w-full rounded-[12px] object-contain"
         />
       </div>
     </div>
@@ -121,23 +121,23 @@ export function AgentStackGraphic() {
   return (
     <div className="relative flex h-24 w-[190px] shrink-0 items-center justify-center">
       {/* Antigravity (back-left) */}
-      <div className="absolute left-0 flex h-[64px] w-[64px] -rotate-12 items-center justify-center rounded-[18px] border border-white/15 bg-[#1b1d22] p-3 shadow-lg">
+      <div className="absolute left-0 flex h-[64px] w-[64px] -rotate-12 items-center justify-center rounded-[12px] border border-white/15 bg-[#1b1d22] p-3 shadow-lg">
         <img src={antigravitySvg} alt="Antigravity" className="h-full w-full object-contain" />
       </div>
       {/* Codex / OpenAI (mid-left) */}
-      <div className="absolute left-9 flex h-[66px] w-[66px] -rotate-6 items-center justify-center rounded-[18px] border border-white/15 bg-[#111214] p-3.5 shadow-lg">
+      <div className="absolute left-9 flex h-[66px] w-[66px] -rotate-6 items-center justify-center rounded-[12px] border border-white/15 bg-[#111214] p-3.5 shadow-lg">
         <img src={codexSvg} alt="Codex" className="h-full w-full object-contain" />
       </div>
       {/* Claude Code (mid-right) */}
-      <div className="absolute left-[72px] flex h-[68px] w-[68px] -rotate-2 items-center justify-center rounded-[18px] bg-[#d97757] p-3 shadow-xl">
+      <div className="absolute left-[72px] flex h-[68px] w-[68px] -rotate-2 items-center justify-center rounded-[12px] bg-[#d97757] p-3 shadow-xl">
         <img
           src={claudeSvg}
           alt="Claude Code"
           className="h-full w-full object-contain brightness-0 invert"
         />
       </div>
-      {/* User's attached MCP logo stacked ON TOP of all of them */}
-      <div className="absolute left-[112px] z-30 flex h-[72px] w-[72px] rotate-[10deg] items-center justify-center overflow-hidden rounded-[20px] border-2 border-[#3b9eff] bg-black shadow-[0_14px_32px_rgba(0,144,255,0.32)]">
+      {/* MCP logo stacked on top without ambient blue glow */}
+      <div className="absolute left-[112px] z-30 flex h-[72px] w-[72px] rotate-[10deg] items-center justify-center overflow-hidden rounded-[12px] border border-white/15 bg-black shadow-lg">
         <img src={mcpPng} alt="MCP" className="h-full w-full object-cover" />
       </div>
     </div>
@@ -160,7 +160,7 @@ export function ModelMarquee50() {
   ];
 
   return (
-    <div className="relative mx-auto h-[230px] w-full max-w-[270px] overflow-hidden rounded-[22px] [mask-image:linear-gradient(to_bottom,transparent,black_16%,black_84%,transparent)]">
+    <div className="relative mx-auto h-[230px] w-full max-w-[270px] overflow-hidden rounded-[12px] [mask-image:linear-gradient(to_bottom,transparent,black_16%,black_84%,transparent)]">
       <div className="grid h-full grid-cols-3 gap-3 px-2">
         {columns.map((col, cIdx) => (
           <div key={cIdx} className="overflow-hidden">
@@ -397,7 +397,7 @@ export function IsometricWorkflowGraphic({ activeStage }: { activeStage: string 
 export function HubSpokeGraphic() {
   return (
     <div className="flex flex-col items-center pt-2 pb-4">
-      <div className="flex h-[96px] w-[96px] items-center justify-center overflow-hidden rounded-[24px] bg-[#000000] shadow-[0_14px_34px_rgba(0,0,0,0.55)]">
+      <div className="flex h-[96px] w-[96px] items-center justify-center overflow-hidden rounded-[16px] bg-[#000000] shadow-[0_14px_34px_rgba(0,0,0,0.55)]">
         <img src={inferenxLogoSvg} alt="Inferenx" className="h-full w-full object-contain" />
       </div>
 
@@ -447,21 +447,21 @@ export function HubSpokeGraphic() {
 export function StackedSettlementCard() {
   return (
     <div className="mx-auto flex w-full max-w-[390px] flex-col items-center pt-6 pb-8">
-      <div className="z-0 -mb-3 flex w-[88%] items-center justify-between rounded-t-[16px] border border-b-0 border-white/[0.06] bg-[#1e2023] px-4 pt-3 pb-6">
+      <div className="z-0 -mb-3 flex w-[88%] items-center justify-between rounded-t-[12px] border border-b-0 border-white/[0.06] bg-[#1e2023] px-4 pt-3 pb-6">
         <div className="flex items-center gap-2 text-[12.5px]">
           <GitBranch className="h-3.5 w-3.5 text-[#777b84]" />
           <span className="font-medium text-[#b0b4ba]">Channel settles</span>
-          <span className="text-caption text-[#696e77]">#124</span>
+          <span className="font-mono text-[11.5px] text-[#696e77]">#124</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-caption text-[11px] text-[#696e77]">4s ago</span>
-          <span className="rounded-full bg-[#6b7078]/85 px-2.5 py-0.5 text-[10.5px] font-medium text-[#edeef0]">
+          <span className="font-mono text-[11px] text-[#696e77]">4s ago</span>
+          <span className="rounded-[6px] bg-surface-3 px-2 py-0.5 text-[10.5px] font-medium text-[#edeef0]">
             Settles
           </span>
         </div>
       </div>
 
-      <div className="z-10 w-full rounded-[20px] border border-white/[0.08] bg-[#050506] p-5 text-left shadow-[0_22px_48px_rgba(0,0,0,0.72)]">
+      <div className="z-10 w-full rounded-[12px] border border-white/[0.08] bg-[#050506] p-5 text-left shadow-[0_22px_48px_rgba(0,0,0,0.72)]">
         <div className="flex items-center gap-2.5 text-[15px] font-semibold text-white">
           <Layers className="h-4 w-4 text-white" />
           <span>Incremental settlement</span>
@@ -473,12 +473,12 @@ export function StackedSettlementCard() {
           <span className="text-right">Status</span>
         </div>
 
-        <div className="mt-2 grid grid-cols-3 items-center rounded-[10px] border border-white/[0.06] bg-gradient-to-r from-[#141517] via-[#101c17] to-[#0c291c] px-3.5 py-2.5 text-[13px]">
+        <div className="mt-2 grid grid-cols-3 items-center rounded-[10px] border border-white/[0.06] bg-[#141517] px-3.5 py-2.5 text-[13px]">
           <div className="flex items-center gap-2 font-semibold text-white">
             <Zap className="h-3.5 w-3.5 text-white" />
             <span>Stellar</span>
           </div>
-          <span className="font-medium text-[#c5c9d0]">4.2s</span>
+          <span className="font-mono font-medium text-[#c5c9d0]">4.2s</span>
           <div className="flex items-center justify-end gap-1.5 font-semibold text-[#3dd68c]">
             <span>100%</span>
             <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#3dd68c] text-[#050506]">
@@ -495,32 +495,32 @@ export function StackedSettlementCard() {
  * Real SVG area chart matching expo.dev's "Built-in monitoring and observability" card.
  */
 export function LatencyAreaChart() {
+  // Lower Y = higher latency; curve trends downward left-to-right to match "-0.18ms" improvement
   const points = [
-    [0, 56],
-    [38, 44],
-    [76, 62],
-    [114, 52],
-    [152, 70],
-    [190, 48],
-    [228, 36],
-    [266, 50],
-    [304, 30],
-    [342, 34],
-    [380, 26],
+    [0, 28],
+    [38, 34],
+    [76, 30],
+    [114, 42],
+    [152, 38],
+    [190, 50],
+    [228, 56],
+    [266, 52],
+    [304, 66],
+    [342, 68],
+    [380, 74],
   ];
   const linePath = points.map(([x, y], i) => `${i === 0 ? "M" : "L"} ${x} ${y}`).join(" ");
   const areaPath = `${linePath} L 380 110 L 0 110 Z`;
 
   return (
-    <div className="rounded-[20px] border border-line-subtle bg-well p-5">
+    <div className="rounded-[12px] border border-line-subtle bg-well p-5">
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="text-caption text-[12px] text-muted">Checkpoint signing latency</p>
-          <p className="mt-1 text-[24px] font-semibold tabular-nums text-fg">0.82ms</p>
-          <p className="text-caption text-[11.5px] text-success">-0.18ms since last session</p>
+          <p className="mt-1 font-mono text-[24px] font-semibold tabular-nums text-fg">0.82ms</p>
+          <p className="font-mono text-[11.5px] text-success">-0.18ms since last session</p>
         </div>
-        <span className="text-caption inline-flex items-center gap-1.5 rounded-full border border-line-subtle bg-surface px-2.5 py-0.5 text-[10.5px] text-muted">
-          <span className="h-1.5 w-1.5 rounded-full bg-success" />
+        <span className="font-mono text-[11px] text-muted">
           3.8K checkpoints
         </span>
       </div>
@@ -554,7 +554,7 @@ export function LatencyAreaChart() {
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          <circle cx="380" cy="26" r="3.5" fill="#3dd68c" />
+          <circle cx="380" cy="74" r="3.5" fill="#3dd68c" />
         </svg>
         <div className="text-caption mt-1 flex justify-between text-[10.5px] text-muted">
           <span>Turn 1</span>
@@ -575,7 +575,7 @@ export function LatencyAreaChart() {
         ].map((m) => (
           <div key={m.k}>
             <p className="text-caption text-[10.5px] text-muted">{m.k}</p>
-            <p className="mt-0.5 text-[12.5px] font-semibold tabular-nums text-fg">
+            <p className="mt-0.5 font-mono text-[12.5px] font-semibold tabular-nums text-fg">
               {m.v}
             </p>
           </div>
@@ -590,25 +590,25 @@ export function LatencyAreaChart() {
  */
 export function ConsoleWorkflowMockup() {
   return (
-    <div className="overflow-hidden rounded-[32px] border border-white/[0.05] bg-[#141517] shadow-card">
+    <div className="overflow-hidden rounded-[16px] border border-white/[0.05] bg-[#141517] shadow-card">
       <div className="flex items-center justify-between border-b border-line-subtle bg-well px-5 py-3">
         <div className="flex items-center gap-2">
           <span className="h-2.5 w-2.5 rounded-full bg-surface-3" />
           <span className="h-2.5 w-2.5 rounded-full bg-surface-3" />
           <span className="h-2.5 w-2.5 rounded-full bg-surface-3" />
-          <span className="text-caption ml-2 text-[11.5px] text-muted">
+          <span className="ml-2 font-mono text-[11.5px] text-muted">
             inferenx / channels / CBPJE3…6XL
           </span>
         </div>
-        <span className="text-caption inline-flex items-center gap-1.5 rounded-full border border-[var(--green-7)] bg-[var(--green-3)] px-2.5 py-0.5 text-[10.5px] text-success">
+        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-success">
           <CheckCircle2 className="h-3 w-3" />
-          Verified on Testnet
+          Verified on Stellar
         </span>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-12">
         <div className="hidden border-r border-line-subtle bg-well/60 p-5 md:col-span-3 md:block">
-          <p className="text-caption mb-2.5 text-[10.5px] uppercase tracking-[0.06em] text-muted">
+          <p className="mb-2.5 text-[12px] font-medium text-muted">
             Console
           </p>
           <div className="space-y-1.5 text-[13px]">
@@ -640,29 +640,28 @@ export function ConsoleWorkflowMockup() {
                 One on-chain open, unlimited off-chain token vouchers, incremental settlement
               </p>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-well px-3 py-1 text-[11.5px] font-medium text-link">
-              <Zap className="h-3.5 w-3.5" />
+            <span className="font-mono text-[11.5px] text-muted">
               0 gas per token
             </span>
           </div>
 
           <div className="mt-7 grid grid-cols-1 items-center gap-4 sm:grid-cols-4">
             {[
-              { title: "Open channel", sub: "$10.00 locked", time: "4.1s" },
-              { title: "Mode A Stream", sub: "96 tokens · 17 str", time: "0.8ms/sig" },
-              { title: "Channel::settle", sub: "Incremental claim", time: "4.3s" },
-              { title: "Close / Refund", sub: "Non-custodial exit", time: "10 ledgers" },
+              { title: "Open channel", sub: "$10.00 locked", time: "4.2s", monoTitle: false },
+              { title: "Mode A Stream", sub: "96 tokens · 17 units", time: "0.82ms", monoTitle: false },
+              { title: "Channel::settle", sub: "Incremental claim", time: "4.2s", monoTitle: true },
+              { title: "Close / Refund", sub: "Non-custodial exit", time: "10 ledgers", monoTitle: false },
             ].map((node, idx) => (
               <div key={node.title} className="relative">
-                <div className="rounded-[14px] border border-line bg-well p-4">
-                  <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-fg">
+                <div className="rounded-[10px] border border-line bg-well p-4">
+                  <span className={`inline-flex items-center gap-1.5 text-[13px] font-semibold text-fg ${node.monoTitle ? "font-mono" : ""}`}>
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
                     {node.title}
                   </span>
-                  <p className="text-caption mt-2 text-[11.5px] text-muted">
+                  <p className="mt-2 font-mono text-[11.5px] text-muted">
                     {node.sub}
                   </p>
-                  <p className="text-caption mt-2 text-[10.5px] text-link">{node.time}</p>
+                  <p className="mt-2 font-mono text-[11px] text-fg-secondary">{node.time}</p>
                 </div>
                 {idx < 3 && (
                   <div

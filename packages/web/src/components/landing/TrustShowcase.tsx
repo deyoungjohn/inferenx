@@ -35,13 +35,13 @@ function ApprovalRow({
   actionLabel?: string;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface p-3.5 text-fg shadow-card">
+    <div className="flex items-center gap-3 rounded-[12px] border border-line bg-surface p-3.5 text-fg shadow-card">
       {logo}
       <span className="min-w-0 flex-1 text-left">
         <span className="block text-sm font-medium text-fg">{wallet}</span>
-        <span className="block truncate text-xs text-muted">{what}</span>
+        <span className="block text-xs leading-snug text-muted">{what}</span>
       </span>
-      <span className="shrink-0 rounded-full border border-line bg-surface-3 px-3 py-1 text-xs font-medium text-fg">
+      <span className="shrink-0 rounded-[6px] border border-line bg-surface-3 px-2.5 py-1 text-xs font-medium text-fg">
         {actionLabel}
       </span>
     </div>
@@ -109,8 +109,8 @@ function GuardTimeline({
 
 function MeteringBreakdownCard() {
   return (
-    <div className="flex w-full max-w-sm flex-col gap-3 rounded-3xl border border-line bg-surface p-5 text-left text-sm text-fg shadow-card">
-      <p className="text-[11px] font-medium uppercase tracking-[0.09em] text-muted">
+    <div className="flex w-full max-w-md flex-col gap-3 rounded-[12px] border border-line bg-surface p-5 text-left text-sm text-fg shadow-card">
+      <p className="font-mono text-[11px] font-medium text-muted">
         Live · 1,000 tokens · Claude Sonnet 4
       </p>
       <dl className="flex flex-col gap-2.5 text-[13px]">
@@ -164,7 +164,7 @@ export function TrustShowcase() {
       title: "Your keys, your Soroban channel",
       body: "Inferenx never holds custody of your funds. Your wallet locks a bounded balance in a one-way Soroban payment channel, and your key can trigger a unilateral exit anytime.",
       visual: (
-        <div className="flex w-full max-w-sm flex-col gap-3">
+        <div className="flex w-full max-w-md flex-col gap-3">
           <ApprovalRow
             logo={
               <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-fg-secondary">
@@ -194,7 +194,7 @@ export function TrustShowcase() {
       title: "Mid-stream checkpoint guard",
       body: "Every streaming response meters exact tokens in lockstep with signed payment checkpoints. If a request exceeds your channel cap, the stream halts before overspending.",
       visual: (
-        <div className="w-full max-w-sm rounded-3xl border border-line bg-surface p-5 shadow-card">
+        <div className="w-full max-w-md rounded-[12px] border border-line bg-surface p-5 shadow-card">
           <GuardTimeline
             reduced={still}
             steps={[
@@ -219,7 +219,7 @@ export function TrustShowcase() {
       title: "No account, no API keys",
       body: "No email, no credit card, no vendor lock-in. Open a Stellar payment channel once, point any OpenAI SDK, CLI, or MCP agent at Inferenx, and pay strictly for tokens streamed.",
       visual: (
-        <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-3xl border border-line bg-surface p-6 text-center text-fg shadow-card">
+        <div className="flex w-full max-w-md flex-col items-center gap-3 rounded-[12px] border border-line bg-surface p-6 text-center text-fg shadow-card">
           <InferenxLogo size={48} className="rounded-2xl" />
           <p className="text-base font-medium text-fg">Open, stream, settle.</p>
           <p className="text-sm text-muted">
@@ -237,11 +237,11 @@ export function TrustShowcase() {
       <div className="grid items-center gap-10 lg:grid-cols-[1fr_1.1fr]">
         {/* Left column: Temper borderless list with full-row sweep fill */}
         <div className="flex flex-col gap-6">
-          <p className="text-caption text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
-            / Trust
+          <p className="text-[12px] font-medium text-muted">
+            Trust
           </p>
-          <h2 className="text-[36px] font-bold leading-[1.08] tracking-[-0.03em] text-fg text-balance sm:text-[44px]">
-            Pay-per-token, safe by design.
+          <h2 className="text-[36px] font-bold leading-[1.1] tracking-[-0.015em] text-fg text-balance sm:text-[44px]">
+            Pay-per-token, safe by design
           </h2>
 
           <ul className="flex flex-col gap-2">
@@ -298,8 +298,8 @@ export function TrustShowcase() {
           </ul>
         </div>
 
-        {/* Right column: Dark showcase panel with dot-grid, blurred bottom glow & tilted rising visual */}
-        <div className="relative isolate flex min-h-[24rem] flex-col overflow-hidden rounded-[2.25rem] border border-line bg-surface-2 p-6 text-fg shadow-card sm:min-h-[30rem] sm:p-8">
+        {/* Right column: Dark showcase panel with dot-grid & rising visual */}
+        <div className="relative isolate flex min-h-[24rem] flex-col overflow-hidden rounded-[16px] border border-line bg-surface-2 p-6 text-fg shadow-card sm:min-h-[30rem] sm:p-8">
           {/* Subtle fading dot-grid pattern */}
           <div
             aria-hidden="true"
@@ -324,19 +324,19 @@ export function TrustShowcase() {
           />
 
           {/* Top caption bar */}
-          <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.08em] text-muted">
+          <div className="flex items-center justify-between text-[12px] font-medium text-muted">
             <span>
-              / 0{active + 1} — {point.title}
+              0{active + 1} — {point.title}
             </span>
-            <span className="tabular-nums">
+            <span className="font-mono tabular-nums">
               {active + 1} / {points.length}
             </span>
           </div>
 
-          {/* Tilted rising showcase card */}
+          {/* Rising showcase card (unrotated so copy never clips) */}
           <div className="flex flex-1 items-center justify-center py-8">
             <div key={point.id} className="temper-rise flex w-full justify-center">
-              <div className="flex w-full max-w-sm -rotate-2 justify-center drop-shadow-[0_30px_40px_rgba(0,0,0,0.55)]">
+              <div className="flex w-full max-w-md justify-center drop-shadow-[0_24px_32px_rgba(0,0,0,0.45)]">
                 {point.visual}
               </div>
             </div>

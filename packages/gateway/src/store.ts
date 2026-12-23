@@ -120,6 +120,7 @@ export interface ChannelStore {
   recordRequestMetrics(promptTokens: number, completionTokens: number): Promise<void>;
   getStats(network: L1Network): Promise<GatewayStats>;
   getRecentTxs(limit?: number): Promise<RecentTxRecord[]>;
+  appendTx(tx: RecentTxRecord): Promise<void>;
   closeConnection?(): Promise<void>;
 }
 
@@ -414,6 +415,11 @@ export class InMemoryChannelStore implements ChannelStore {
 
   async getRecentTxs(limit: number = 25): Promise<RecentTxRecord[]> {
     return this.recentTxs.slice(0, limit);
+  }
+
+  async appendTx(tx: RecentTxRecord): Promise<void> {
+    this.pushTx(tx);
+    this.persist();
   }
 
   private pushTx(tx: RecentTxRecord): void {
@@ -1029,6 +1035,10 @@ export class RedisChannelStore implements ChannelStore {
   async getRecentTxs(limit: number = 25): Promise<RecentTxRecord[]> {
     const items = await this.redis.lrange(this.recentTxsKey, 0, limit - 1);
     return items.map((s) => JSON.parse(s) as RecentTxRecord);
+  }
+
+  async appendTx(tx: RecentTxRecord): Promise<void> {
+    await this.pushTx(tx);
   }
 
   async closeConnection(): Promise<void> {

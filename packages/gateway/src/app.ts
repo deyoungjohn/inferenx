@@ -40,6 +40,7 @@ const RegisterChannelBodySchema = z.object({
   channelId: ContractIdSchema,
   commitmentKey: AccountPublicKeySchema,
   assetCode: z.string().min(1).optional(),
+  openTxHash: z.string().regex(/^[0-9a-f]{64}$/i).optional(),
 });
 
 const ChatCompletionsBodySchema = ChatCompletionRequestSchema.extend({
@@ -627,6 +628,19 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         },
         409,
       );
+    }
+
+    if (parsed.data.openTxHash) {
+      const seg = config.network === "mainnet" ? "public" : "testnet";
+      await store.appendTx({
+        type: "open",
+        channelId,
+        assetCode: assetMeta.code,
+        amountUnits: onChain.depositedUnits.toString(),
+        txHash: parsed.data.openTxHash,
+        explorerUrl: `https://stellar.expert/explorer/${seg}/tx/${parsed.data.openTxHash}`,
+        timestamp: new Date().toISOString(),
+      });
     }
 
     return c.json({ channel: regResult.record }, 201);
@@ -1261,21 +1275,82 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   });
 
   app.get("/v1/stats", async (c) => {
+    const fromParam = c.req.query("from")?.trim();
+    const channelIdParam = c.req.query("channelId")?.trim();
+    const explorerSegment = config.network === "mainnet" ? "public" : "testnet";
+
+    const formatTx = (tx: {
+      type: "open" | "top_up" | "settle" | "close" | "dispute";
+      channelId: string;
+      assetCode: string;
+      amountUnits: string;
+      txHash: string;
+      explorerUrl: string;
+      timestamp: string;
+    }) => ({
+      ...tx,
+      channelId: maskChannelId(tx.channelId),
+      explorerUrl:
+        tx.explorerUrl && !tx.explorerUrl.includes("explorer.inferenx.dev")
+          ? tx.explorerUrl
+          : `https://stellar.expert/explorer/${explorerSegment}/tx/${tx.txHash}`,
+    });
+
+    if (fromParam || channelIdParam) {
+      if (fromParam && !AccountPublicKeySchema.safeParse(fromParam).success) {
+        return c.json({ error: "INVALID_FUNDER_ADDRESS", message: "Query parameter 'from' must be a valid Stellar G... public key." }, 400);
+      }
+      if (channelIdParam && !ContractIdSchema.safeParse(channelIdParam).success) {
+        return c.json({ error: "INVALID_CHANNEL_ID", message: "Query parameter 'channelId' must be a valid Soroban C... contract ID." }, 400);
+      }
+      const [channels, allRecentTxs] = await Promise.all([
+        store.listChannels(),
+        store.getRecentTxs(200),
+      ]);
+      const ownedChannels = channels.filter(
+        (ch) =>
+          (fromParam ? ch.funder === fromParam : true) &&
+          (channelIdParam ? ch.channelId === channelIdParam : true),
+      );
+      const ownedIds = new Set(ownedChannels.map((ch) => ch.channelId));
+      const settledByAsset: Record<string, bigint> = {};
+      let totalTokensMetered = 0;
+      for (const ch of ownedChannels) {
+        totalTokensMetered += ch.tokensMetered || 0;
+        const withdrawn = BigInt(ch.withdrawnUnits || "0");
+        if (withdrawn > 0n) {
+          settledByAsset[ch.assetCode] = (settledByAsset[ch.assetCode] ?? 0n) + withdrawn;
+        }
+      }
+      const totalSettledUnitsByAsset: Record<string, string> = {};
+      for (const [asset, units] of Object.entries(settledByAsset)) {
+        totalSettledUnitsByAsset[asset] = units.toString();
+      }
+      const scopedTxs = allRecentTxs
+        .filter((tx) => ownedIds.has(tx.channelId))
+        .slice(0, 100);
+      return c.json({
+        scope: "account" as const,
+        network: config.network,
+        totalChannels: ownedChannels.length,
+        activeChannels: ownedChannels.filter((ch) => ch.status === "OPEN").length,
+        totalRequests: 0,
+        totalPromptTokens: 0,
+        totalCompletionTokens: 0,
+        totalTokensMetered,
+        totalSettledUnitsByAsset,
+        recentTxs: scopedTxs.map(formatTx),
+      });
+    }
+
     const [stats, recentTxs] = await Promise.all([
       store.getStats(config.network),
-      store.getRecentTxs(25),
+      store.getRecentTxs(100),
     ]);
-    const explorerSegment = config.network === "mainnet" ? "public" : "testnet";
     return c.json({
+      scope: "global" as const,
       ...stats,
-      recentTxs: recentTxs.map((tx) => ({
-        ...tx,
-        channelId: maskChannelId(tx.channelId),
-        explorerUrl:
-          tx.explorerUrl && !tx.explorerUrl.includes("explorer.inferenx.dev")
-            ? tx.explorerUrl
-            : `https://stellar.expert/explorer/${explorerSegment}/tx/${tx.txHash}`,
-      })),
+      recentTxs: recentTxs.map(formatTx),
     });
   });
 

@@ -48,12 +48,14 @@ export interface RecentTx {
 }
 
 export interface GatewayStatsResponse {
+  scope?: "account" | "global";
   network: NetworkMode;
   totalChannels: number;
   activeChannels: number;
   totalRequests: number;
   totalPromptTokens: number;
   totalCompletionTokens: number;
+  totalTokensMetered?: number;
   totalSettledUnitsByAsset: Record<string, string>;
   recentTxs: RecentTx[];
 }
@@ -471,8 +473,15 @@ export async function fetchGatewayAssets(baseUrl = getGatewayUrl()): Promise<Gat
   return (json.data ?? []).filter((a) => a.enabled && a.allowlisted && a.validation?.valid !== false);
 }
 
-export async function fetchGatewayStats(baseUrl = getGatewayUrl()): Promise<GatewayStatsResponse> {
-  const res = await fetch(`${baseUrl}/v1/stats`);
+export async function fetchGatewayStats(
+  baseUrl = getGatewayUrl(),
+  scope?: { from?: string; channelId?: string },
+): Promise<GatewayStatsResponse> {
+  const params = new URLSearchParams();
+  if (scope?.from?.trim()) params.set("from", scope.from.trim());
+  if (scope?.channelId?.trim()) params.set("channelId", scope.channelId.trim());
+  const qs = params.toString();
+  const res = await fetch(`${baseUrl}/v1/stats${qs ? `?${qs}` : ""}`);
   if (!res.ok) throw new Error(`Gateway /v1/stats returned ${res.status}`);
   return (await res.json()) as GatewayStatsResponse;
 }
@@ -645,6 +654,7 @@ export async function openChannelInBrowser(
       channelId,
       commitmentKey: commitmentKeypair.publicKey(),
       ...(params.assetCode ? { assetCode: params.assetCode } : {}),
+      ...(sendRes.hash ? { openTxHash: sendRes.hash } : {}),
     }),
   });
   if (!regRes.ok) {

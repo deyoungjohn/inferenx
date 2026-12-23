@@ -20,6 +20,7 @@ export interface GatewayConfig {
   operatorApiKey: string;
   publicBaseUrl: string;
   corsAllowedOrigins: string[];
+  trustProxy: "caddy" | "cloudflare" | "none";
   rateLimitMaxPerMinute: number;
   maxChannelDepositUnits: bigint;
   autoSettleThresholdUnits: bigint;
@@ -164,6 +165,14 @@ export function loadGatewayConfig(
     operatorApiKey: env.OPERATOR_API_KEY?.trim() ?? "",
     publicBaseUrl: env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, "") ?? "",
     corsAllowedOrigins,
+    trustProxy:
+      env.TRUST_PROXY === "cloudflare"
+        ? "cloudflare"
+        : env.TRUST_PROXY === "none"
+          ? "none"
+          : nodeEnv === "production"
+            ? "caddy"
+            : "none",
     rateLimitMaxPerMinute: Math.max(10, Number(env.RATE_LIMIT_MAX_PER_MINUTE ?? "120")),
     maxChannelDepositUnits: BigInt(env.MAX_CHANNEL_DEPOSIT_UNITS ?? "50000000"),
     autoSettleThresholdUnits: BigInt(env.AUTO_SETTLE_THRESHOLD_UNITS ?? "20000000"),

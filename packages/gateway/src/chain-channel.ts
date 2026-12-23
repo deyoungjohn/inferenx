@@ -345,6 +345,11 @@ export class RpcChainChannelService implements ChainChannelService {
       .build();
 
     const prepared = await this.server.prepareTransaction(rawTx);
+    if (BigInt(prepared.fee) > this.config.maxFeeBumpUnits) {
+      throw new Error(
+        `Prepared ${method} transaction fee (${prepared.fee}) exceeds MAX_FEE_BUMP_UNITS (${this.config.maxFeeBumpUnits})`,
+      );
+    }
     prepared.sign(signer);
 
     const sendRes = await this.server.sendTransaction(prepared);
@@ -368,10 +373,7 @@ export class RpcChainChannelService implements ChainChannelService {
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
 
-    return {
-      txHash,
-      explorerUrl: buildL1ExpertTxUrl(this.config.network, txHash),
-    };
+    throw new Error(`Channel ${method} transaction confirmation timed out: ${txHash}`);
   }
 
   async settleChannel(

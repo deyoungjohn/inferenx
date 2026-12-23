@@ -116,7 +116,9 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     "*",
     cors({
       origin: (origin) => {
-        if (config.corsAllowedOrigins.length === 0) return "*";
+        if (config.corsAllowedOrigins.length === 0) {
+          return config.nodeEnv === "production" ? "" : "*";
+        }
         return config.corsAllowedOrigins.includes(origin) ? origin : "";
       },
       allowHeaders: [
@@ -142,13 +144,25 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }),
   );
 
-  // Sliding-window per-IP rate limiter
+  // Sliding-window per-IP rate limiter using only trusted proxy headers
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  const resolveClientIp = (req: { header: (name: string) => string | undefined }): string => {
+    if (config.trustProxy === "cloudflare") {
+      return req.header("cf-connecting-ip")?.trim() || req.header("x-real-ip")?.trim() || "local";
+    }
+    if (config.trustProxy === "caddy") {
+      const realIp = req.header("x-real-ip")?.trim();
+      if (realIp) return realIp;
+      const xff = req.header("x-forwarded-for");
+      if (xff) {
+        const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+        if (parts.length > 0) return parts[parts.length - 1]!;
+      }
+    }
+    return "local";
+  };
   app.use("*", async (c, next) => {
-    const ip =
-      c.req.header("cf-connecting-ip") ??
-      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ??
-      "local";
+    const ip = resolveClientIp(c.req);
     const now = Date.now();
     const bucket = rateBuckets.get(ip);
     if (!bucket || now >= bucket.resetAt) {
@@ -168,6 +182,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   });
 
   const startedAt = Date.now();
+  const settleCooldowns = new Map<string, number>();
 
   const resolvePublicOrigin = (reqUrl: string): string => {
     if (config.publicBaseUrl) return config.publicBaseUrl;
@@ -623,6 +638,30 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       });
     }
 
+    const unsettledDelta = latest - withdrawn;
+    if (!isOperator && unsettledDelta < config.autoSettleThresholdUnits) {
+      return c.json(
+        {
+          error: "SETTLE_THRESHOLD_NOT_MET",
+          message:
+            "Unsettled delta is below the minimum incremental settlement threshold; close the channel to settle smaller balances.",
+          unsettledDeltaUnits: unsettledDelta.toString(),
+          minSettleUnits: config.autoSettleThresholdUnits.toString(),
+        },
+        400,
+      );
+    }
+
+    const lastSettleAt = settleCooldowns.get(channelId) ?? 0;
+    const nowMs = Date.now();
+    if (!isOperator && nowMs - lastSettleAt < 30_000) {
+      return c.json(
+        { error: "SETTLE_COOLDOWN", message: "Please wait before triggering another settle." },
+        429,
+      );
+    }
+    settleCooldowns.set(channelId, nowMs);
+
     const txRes = await chain.settleChannel(channelId, latest, stored.latestSignatureHex);
     const updated = await store.recordSettle(channelId, latest, {
       type: "settle",
@@ -742,7 +781,13 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
    * Requires proof-of-possession auth, atomic budget reservation, and bounded maxTokens.
    */
   app.post("/v1/chat/completions", async (c) => {
-    const rawBody = await c.req.json().catch(() => null);
+    const rawBodyText = await c.req.text();
+    let rawBody: unknown = null;
+    try {
+      rawBody = JSON.parse(rawBodyText);
+    } catch {
+      rawBody = null;
+    }
     const parsed = ChatCompletionsBodySchema.safeParse(rawBody);
     if (!parsed.success) {
       return c.json(
@@ -844,12 +889,13 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    // Proof-of-possession auth prevents third-party credit theft on observed channelIds
+    // Proof-of-possession auth prevents third-party credit theft and body tampering
     const auth = verifyChannelAuthHeaders({
       method: "POST",
       path: "/v1/chat/completions",
       channelId,
       commitmentPublicKey: stored.commitmentKey,
+      body: rawBodyText,
       timestamp: c.req.header(CHANNEL_AUTH_TIMESTAMP_HEADER),
       signatureHex: c.req.header(CHANNEL_AUTH_SIGNATURE_HEADER),
     });

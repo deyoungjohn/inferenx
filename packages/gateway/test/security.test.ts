@@ -179,6 +179,12 @@ describe("Security audit regression suite (Critical & High findings)", () => {
     });
 
     // Probe exact 1-turn cost, then commit exactly 1x turn cost (not enough for 2 concurrent turns)
+    const chatBody = JSON.stringify({
+      model: "openai/gpt-4o-mini",
+      max_tokens: 100,
+      stream: false,
+      messages: [{ role: "user", content: "hello" }],
+    });
     const probe = await app.request("/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -189,14 +195,10 @@ describe("Security audit regression suite (Critical & High findings)", () => {
           path: "/v1/chat/completions",
           channelId: CHANNEL_ID,
           commitmentKeypair: commitmentKp,
+          body: chatBody,
         }),
       },
-      body: JSON.stringify({
-        model: "openai/gpt-4o-mini",
-        max_tokens: 100,
-        stream: false,
-        messages: [{ role: "user", content: "hello" }],
-      }),
+      body: chatBody,
     });
     expect(probe.status).toBe(402);
     const probeJson = (await probe.json()) as { requiredCumulativeUnits: string };
@@ -213,14 +215,10 @@ describe("Security audit regression suite (Critical & High findings)", () => {
             path: "/v1/chat/completions",
             channelId: CHANNEL_ID,
             commitmentKeypair: commitmentKp,
+            body: chatBody,
           }),
         },
-        body: JSON.stringify({
-          model: "openai/gpt-4o-mini",
-          max_tokens: 100,
-          stream: false,
-          messages: [{ role: "user", content: "hello" }],
-        }),
+        body: chatBody,
       });
 
     const [r1, r2] = await Promise.all([makeReq(), makeReq()]);
@@ -243,5 +241,97 @@ describe("Security audit regression suite (Critical & High findings)", () => {
     expect(chatTool).toBeDefined();
     expect(chatTool?.inputSchema.properties).not.toHaveProperty("commitmentSecret");
     expect(chatTool?.inputSchema.properties).toHaveProperty("authSignatureHex");
+  });
+
+  it("rejects tampered request body when PoP auth signature covers a different payload [R2-9]", async () => {
+    const { app, commitmentKp } = setup();
+    await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        channelId: CHANNEL_ID,
+        commitmentKey: commitmentKp.publicKey(),
+        assetCode: "USDC",
+        assetContract: ALLOWED_TOKEN,
+      }),
+    });
+
+    const signedBody = JSON.stringify({
+      model: "openai/gpt-4o-mini",
+      messages: [{ role: "user", content: "harmless prompt" }],
+      stream: false,
+    });
+    const tamperedBody = JSON.stringify({
+      model: "openai/gpt-4o-mini",
+      messages: [{ role: "user", content: "tampered expensive prompt" }],
+      stream: false,
+    });
+
+    const res = await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-inferenx-channel-id": CHANNEL_ID,
+        ...signChannelAuthHeaders({
+          method: "POST",
+          path: "/v1/chat/completions",
+          channelId: CHANNEL_ID,
+          commitmentKeypair: commitmentKp,
+          body: signedBody,
+        }),
+      },
+      body: tamperedBody,
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("blocks dust /settle gas-griefing below autoSettleThresholdUnits for non-operators [R2-5]", async () => {
+    const { app, store, commitmentKp } = setup();
+    await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        channelId: CHANNEL_ID,
+        commitmentKey: commitmentKp.publicKey(),
+        assetCode: "USDC",
+        assetContract: ALLOWED_TOKEN,
+      }),
+    });
+    await store.compareAndSwapCommitment(CHANNEL_ID, 1n, SIG_VALID);
+
+    const res = await app.request(`/v1/channels/${CHANNEL_ID}/settle`, {
+      method: "POST",
+      headers: signChannelAuthHeaders({
+        method: "POST",
+        path: `/v1/channels/${CHANNEL_ID}/settle`,
+        channelId: CHANNEL_ID,
+        commitmentKeypair: commitmentKp,
+      }),
+    });
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error: string };
+    expect(json.error).toBe("SETTLE_THRESHOLD_NOT_MET");
+  });
+
+  it("fails closed on CORS in production when CORS_ALLOWED_ORIGINS is unset [R2-6]", async () => {
+    const { store, chain } = setup();
+    const baseCfg = loadGatewayConfig({
+      NODE_ENV: "development",
+      CHAIN_NETWORK: "testnet",
+      DEFAULT_ASSET_CONTRACT: ALLOWED_TOKEN,
+      GATEWAY_RECIPIENT_PUBLIC_KEY: Keypair.random().publicKey(),
+    });
+    const prodApp = createGatewayApp({
+      config: { ...baseCfg, nodeEnv: "production", corsAllowedOrigins: [] },
+      store,
+      chain,
+    });
+    const res = await prodApp.request("/health", {
+      method: "GET",
+      headers: { origin: "https://evil.example" },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("access-control-allow-origin")).not.toBe("*");
+    expect(res.headers.get("access-control-allow-origin")).not.toBe("https://evil.example");
   });
 });

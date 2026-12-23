@@ -56,7 +56,7 @@ function asToolResult(data: unknown) {
 }
 
 /**
- * Creates the Inferenx MCP Server exposing all 6 pay-per-token L1 MPP tools:
+ * Creates the Inferenx MCP Server exposing all 6 pay-per-token Stellar MPP tools:
  *  - inferenx_list_models
  *  - inferenx_open_channel
  *  - inferenx_chat
@@ -274,7 +274,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
     "inferenx_list_models",
     {
       description:
-        "List available LLM models on the Inferenx gateway with exact 7-decimal L1 SEP-41 unit and USD per-1M token pricing.",
+        "List available LLM models on the Inferenx gateway with exact 7-decimal Stellar SEP-41 unit and USD per-1M token pricing.",
       inputSchema: {
         limit: z.number().int().positive().max(100).optional(),
       },
@@ -286,10 +286,10 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
     "inferenx_open_channel",
     {
       description:
-        "Open a new L1 Channel Protocol one-way payment channel via the Inferenx Factory contract and register it with the gateway.",
+        "Open a new Stellar Soroban one-way payment channel via the Inferenx Factory contract and register it with the gateway.",
       inputSchema: {
         depositDecimal: z.string().describe("Initial deposit amount in token units, e.g. '1.0'"),
-        funderSecret: z.string().optional().describe("L1 S... secret key of the funder"),
+        funderSecret: z.string().optional().describe("Stellar S... secret key of the funder"),
         assetCode: z.string().optional().describe("Asset code such as USDC or NATIVE"),
         assetContractId: z.string().optional().describe("Optional SEP-41 token contract ID (C...)"),
         refundWaitingPeriodLedgers: z.number().int().positive().optional(),
@@ -302,7 +302,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
     "inferenx_chat",
     {
       description:
-        "Run a Mode A pay-per-token streaming LLM completion over an open L1 MPP payment channel with automatic mid-stream checkpoint signing and signed mpp_receipt verification.",
+        "Run a Mode A pay-per-token streaming LLM completion over an open Stellar MPP payment channel with automatic mid-stream checkpoint signing and signed mpp_receipt verification.",
       inputSchema: {
         prompt: z.string().min(1),
         model: z.string().default("openai/gpt-4o-mini"),
@@ -319,7 +319,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
     "inferenx_channel_status",
     {
       description:
-        "Inspect live on-chain balance, deposited/withdrawn totals, and off-chain cumulative commitment state for an Inferenx L1 payment channel.",
+        "Inspect live on-chain balance, deposited/withdrawn totals, and off-chain cumulative commitment state for an Inferenx Stellar payment channel.",
       inputSchema: {
         channelId: z.string().optional(),
       },

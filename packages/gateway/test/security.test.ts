@@ -29,11 +29,11 @@ class SecurityMockChain implements ChainChannelService {
   }
   async settleChannel(_id: string, amountUnits: bigint): Promise<SettlementTxResult> {
     this.snapshot.withdrawnUnits = amountUnits;
-    return { txHash: "tx_settle", explorerUrl: "https://explorer.inferenx.dev/testnet/tx/tx_settle" };
+    return { txHash: "tx_settle", explorerUrl: "https://stellar.expert/explorer/testnet/tx/tx_settle" };
   }
   async closeChannel(_id: string, amountUnits: bigint): Promise<SettlementTxResult> {
     this.snapshot.withdrawnUnits = amountUnits;
-    return { txHash: "tx_close", explorerUrl: "https://explorer.inferenx.dev/testnet/tx/tx_close" };
+    return { txHash: "tx_close", explorerUrl: "https://stellar.expert/explorer/testnet/tx/tx_close" };
   }
 }
 

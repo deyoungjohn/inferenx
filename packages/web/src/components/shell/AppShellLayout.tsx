@@ -46,6 +46,7 @@ export function AppShellLayout() {
   const [health, setHealth] = useState<GatewayHealth | null>(null);
   const [gatewayUrl, setGatewayUrlState] = useState(() => getGatewayUrl(getActiveNetwork()));
   const [prepaidBalanceUnits, setPrepaidBalanceUnits] = useState<string | null>(null);
+  const [prepaidAssetCode, setPrepaidAssetCode] = useState<string | null>(null);
 
   async function refreshHealth(overrideNetwork?: NetworkMode) {
     const net = overrideNetwork ?? activeNetwork;
@@ -65,6 +66,7 @@ export function AppShellLayout() {
     setActiveNetworkState(next);
     setSessionState(loadBrowserSession(next));
     setPrepaidBalanceUnits(null);
+    setPrepaidAssetCode(null);
     setHealth(null);
     const nextUrl = getGatewayUrl(next);
     setGatewayUrlState(nextUrl);
@@ -79,11 +81,18 @@ export function AppShellLayout() {
   useEffect(() => {
     if (!session?.channelId) {
       setPrepaidBalanceUnits(null);
+      setPrepaidAssetCode(null);
       return;
     }
     fetchChannelStatus(session.channelId, gatewayUrl)
-      .then((ch) => setPrepaidBalanceUnits(ch.balanceUnits))
-      .catch(() => setPrepaidBalanceUnits(null));
+      .then((ch) => {
+        setPrepaidBalanceUnits(ch.balanceUnits);
+        setPrepaidAssetCode(ch.assetCode ?? null);
+      })
+      .catch(() => {
+        setPrepaidBalanceUnits(null);
+        setPrepaidAssetCode(null);
+      });
   }, [session?.channelId, gatewayUrl]);
 
   function setSession(next: BrowserSession | null) {
@@ -118,6 +127,7 @@ export function AppShellLayout() {
           session={session}
           network={activeNetwork}
           prepaidBalanceUnits={prepaidBalanceUnits}
+          prepaidAssetCode={prepaidAssetCode}
           onSwitchNetwork={switchNetwork}
           onOpenWalletSheet={() => setWalletOpen(true)}
         />
@@ -126,6 +136,7 @@ export function AppShellLayout() {
             session={session}
             network={activeNetwork}
             prepaidBalanceUnits={prepaidBalanceUnits}
+            prepaidAssetCode={prepaidAssetCode}
             onSwitchNetwork={switchNetwork}
             onOpenWalletSheet={() => setWalletOpen(true)}
           />

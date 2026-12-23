@@ -12,14 +12,14 @@ export interface MppChallengeOptions {
 
 /**
  * Builds an IETF HTTP Payment Authentication (`WWW-Authenticate: Payment ...`)
- * header aligned with MPP (`@chain/mpp` + `mppx`) for both `channel` and `charge` intents.
+ * header aligned with MPP (`@stellar/mpp` + `mppx`) for both `channel` and `charge` intents.
  */
 export function buildMppChallengeHeader(
   config: GatewayConfig,
   opts: MppChallengeOptions,
 ): string {
   const params: string[] = [
-    `method="chain"`,
+    `method="stellar"`,
     `intent="${opts.intent}"`,
     `network="${config.network}"`,
     `recipient="${config.gatewayRecipientPublicKey}"`,

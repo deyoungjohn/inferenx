@@ -36,18 +36,44 @@ function toKitNetwork(network: "testnet" | "mainnet"): Networks {
  * `isAvailable()` always resolves true in a normal browser without probing
  * for an installed browser extension.
  */
-function isWebPopupModule(mod: { isAvailable?: () => Promise<boolean> }): boolean {
+const KNOWN_WEB_POPUP_WALLET_IDS = new Set([
+  "albedo",
+  "xbull",
+  "ghostsig",
+  "hana",
+  "hot-wallet",
+  "klever",
+  "lobstr",
+  "wallet_connect",
+  "walletconnect",
+  "rabet-web",
+]);
+
+function isWebPopupModule(mod: {
+  productId?: string;
+  productName?: string;
+  isAvailable?: () => Promise<boolean>;
+}): boolean {
+  const id = (mod.productId ?? "").toLowerCase();
+  const name = (mod.productName ?? "").toLowerCase();
+  if (
+    KNOWN_WEB_POPUP_WALLET_IDS.has(id) ||
+    name.includes("albedo") ||
+    name.includes("xbull") ||
+    name.includes("ghostsig") ||
+    name.includes("walletconnect")
+  ) {
+    return true;
+  }
   if (typeof mod.isAvailable !== "function") return false;
   const src = mod.isAvailable.toString().replace(/\s+/g, " ").trim();
-  // Matches `async isAvailable() { return true; }` and `Promise.resolve(true)`
-  if (/return\s+(?:Promise\.resolve\(\s*)?true\s*\)?\s*;?\s*\}$/.test(src)) {
+  // Matches both unminified (`true`) and Vite/esbuild-minified (`!0`) constant-true implementations
+  if (/return\s*(?:Promise\.resolve\(\s*)?(?:true|!0)\s*\)?\s*;?\s*\}$/.test(src)) {
     return true;
   }
-  // Matches `=> true` / `=> Promise.resolve(true)`
-  if (/=>\s*(?:Promise\.resolve\(\s*)?true\s*\)?$/.test(src)) {
+  if (/=>\s*(?:Promise\.resolve\(\s*)?(?:true|!0)\s*\)?$/.test(src)) {
     return true;
   }
-  // Matches popup-only capability check: `typeof globalThis.window?.open === "function"`
   if (/window\??\.open\s*===?\s*["']function["']/.test(src)) {
     return true;
   }
@@ -55,7 +81,7 @@ function isWebPopupModule(mod: { isAvailable?: () => Promise<boolean> }): boolea
 }
 
 /**
- * Initialize Web3 Wallet Kit once with dark Expo/Inter theme and all default L1 wallet modules
+ * Initialize Stellar Wallets Kit once with dark Expo/Inter theme and all default Stellar wallet modules
  * (browser extensions, web wallets, and hardware signers).
  */
 export function ensureWalletKit(network: "testnet" | "mainnet" = "testnet"): void {
@@ -175,7 +201,15 @@ export async function getSupportedChainWallets(
   try {
     const list: ISupportedWallet[] = await WalletKit.refreshSupportedWallets();
     const mapped: WalletOption[] = list.map((w) => {
-      const isPopup = webPopupWalletIds.has(w.id);
+      const idLower = w.id.toLowerCase();
+      const nameLower = w.name.toLowerCase();
+      const isPopup =
+        webPopupWalletIds.has(w.id) ||
+        KNOWN_WEB_POPUP_WALLET_IDS.has(idLower) ||
+        nameLower.includes("albedo") ||
+        nameLower.includes("xbull") ||
+        nameLower.includes("ghostsig") ||
+        nameLower.includes("walletconnect");
       const availability: WalletAvailabilityKind = isPopup
         ? "web-popup"
         : w.isAvailable

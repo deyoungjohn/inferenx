@@ -10,7 +10,7 @@ import {
   disputeChannelInBrowser,
   fetchChannelStatus,
   fetchWalletChannels,
-  formatUsdFromUnits,
+  formatAssetAmount,
   postChannelAction,
   shortenAddress,
 } from "../../lib/gateway";
@@ -118,12 +118,12 @@ export function ChannelsPage() {
     const opts: MorphSelectOption[] = [];
     for (const ch of walletChannels) {
       seen.add(ch.channelId);
-      const assetTag = ch.assetCode === "NATIVE" ? "XLM" : (ch.assetCode ?? "USDC");
+      const assetTag = ch.assetCode === "NATIVE" ? "XLM" : (ch.assetCode ?? (ch.network === "testnet" ? "XLM" : "USDC"));
       opts.push({
         value: ch.channelId,
         label: shortenAddress(ch.channelId, 8, 6),
-        provider: `${ch.status} · ${assetTag} · Deposited ${formatUsdFromUnits(ch.depositedUnits)}`,
-        meta: `${formatUsdFromUnits(ch.balanceUnits)} left`,
+        provider: `${ch.status} · ${assetTag} · Deposited ${formatAssetAmount(ch.depositedUnits, ch.assetCode, ch.network)}`,
+        meta: `${formatAssetAmount(ch.balanceUnits, ch.assetCode, ch.network)} left`,
         badge: ch.status === "OPEN" ? "Active" : undefined,
       });
     }
@@ -392,17 +392,17 @@ export function ChannelsPage() {
             />
             <KpiCard
               label="Deposited"
-              value={formatUsdFromUnits(status.depositedUnits)}
+              value={formatAssetAmount(status.depositedUnits, status.assetCode, network)}
               hint={assetLabel}
             />
             <KpiCard
               label="Latest Committed"
-              value={formatUsdFromUnits(status.latestCommittedUnits)}
-              hint={`Settled: ${formatUsdFromUnits(status.withdrawnUnits)}`}
+              value={formatAssetAmount(status.latestCommittedUnits, status.assetCode, network)}
+              hint={`Settled: ${formatAssetAmount(status.withdrawnUnits, status.assetCode, network)}`}
             />
             <KpiCard
               label="Remaining Balance"
-              value={formatUsdFromUnits(status.balanceUnits)}
+              value={formatAssetAmount(status.balanceUnits, status.assetCode, network)}
               hint={`${status.tokensMetered.toLocaleString()} tokens metered`}
             />
           </div>

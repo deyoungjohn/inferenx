@@ -10,7 +10,7 @@ export const ContractIdSchema = z
 
 export const AccountPublicKeySchema = z
   .string()
-  .regex(/^G[A-Z2-7]{55}$/, "Must be a valid L1 G... public key");
+  .regex(/^G[A-Z2-7]{55}$/, "Must be a valid Stellar G... public key");
 
 export const ChatMessageSchema = z.object({
   role: z.enum(["system", "user", "assistant", "tool"]),

@@ -11,7 +11,7 @@ import { cn } from "../../lib/cn";
 import {
   type BrowserSession,
   type NetworkMode,
-  formatUsdFromUnits,
+  formatAssetAmount,
   shortenAddress,
 } from "../../lib/gateway";
 import { InferenxLogo } from "../brand/InferenxLogo";
@@ -21,6 +21,7 @@ interface SidebarProps {
   session: BrowserSession | null;
   network: NetworkMode;
   prepaidBalanceUnits?: string | null;
+  prepaidAssetCode?: string | null;
   onSwitchNetwork: (next: NetworkMode) => void;
   onOpenWalletSheet: () => void;
 }
@@ -138,16 +139,20 @@ function NavList({
 
 function PrepaidBalanceCard({
   session,
+  network,
   prepaidBalanceUnits,
+  prepaidAssetCode,
   onOpenWalletSheet,
 }: {
   session: BrowserSession | null;
+  network: NetworkMode;
   prepaidBalanceUnits?: string | null;
+  prepaidAssetCode?: string | null;
   onOpenWalletSheet: () => void;
 }) {
   const hasFunds =
     Boolean(prepaidBalanceUnits && BigInt(prepaidBalanceUnits) > 0n);
-  const formatted = formatUsdFromUnits(prepaidBalanceUnits);
+  const formatted = formatAssetAmount(prepaidBalanceUnits, prepaidAssetCode, network);
 
   return (
     <button
@@ -230,6 +235,7 @@ export function Sidebar({
   session,
   network,
   prepaidBalanceUnits,
+  prepaidAssetCode,
   onSwitchNetwork,
   onOpenWalletSheet,
 }: SidebarProps) {
@@ -331,7 +337,9 @@ export function Sidebar({
           {!collapsed && (
             <PrepaidBalanceCard
               session={session}
+              network={network}
               prepaidBalanceUnits={prepaidBalanceUnits}
+              prepaidAssetCode={prepaidAssetCode}
               onOpenWalletSheet={onOpenWalletSheet}
             />
           )}
@@ -356,6 +364,7 @@ export function MobileNav({
   session,
   network,
   prepaidBalanceUnits,
+  prepaidAssetCode,
   onSwitchNetwork,
   onOpenWalletSheet,
 }: SidebarProps) {
@@ -435,7 +444,9 @@ export function MobileNav({
               <NavList items={PRIMARY_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />
               <PrepaidBalanceCard
                 session={session}
+                network={network}
                 prepaidBalanceUnits={prepaidBalanceUnits}
+                prepaidAssetCode={prepaidAssetCode}
                 onOpenWalletSheet={() => {
                   setOpen(false);
                   onOpenWalletSheet();

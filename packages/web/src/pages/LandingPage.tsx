@@ -3,7 +3,9 @@ import {
   CheckCircle2,
   ChevronRight,
   ExternalLink,
+  Menu,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -27,8 +29,8 @@ import { TrustShowcase } from "../components/landing/TrustShowcase";
 import { VERIFIED_TESTNET_FACTORY } from "../lib/gateway";
 
 const INFRA_STACK = [
-  { name: "L1", icon: chainSvg },
-  { name: "L1 Contract", icon: contractSvg },
+  { name: "Stellar", icon: chainSvg },
+  { name: "Soroban", icon: contractSvg },
   { name: "MPP Channels", icon: inferenxLogoSvg },
   { name: "OpenRouter", icon: openrouterSvg },
   { name: "MCP Protocol", icon: mcpPng },
@@ -36,6 +38,7 @@ const INFRA_STACK = [
 
 export function LandingPage() {
   const [inspectorTab, setInspectorTab] = useState<"checkpoints" | "settlements">("checkpoints");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
     <div className="min-h-dvh bg-bg text-fg selection:bg-[var(--blue-3)] selection:text-link">
@@ -88,8 +91,70 @@ export function LandingPage() {
             >
               Open App
             </Link>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={mobileMenuOpen}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-3 text-fg transition-colors hover:bg-[#2d3036] md:hidden"
+            >
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
           </div>
         </div>
+        {mobileMenuOpen && (
+          <div className="border-t border-line-subtle bg-bg/98 px-4 py-4 md:hidden">
+            <nav className="flex flex-col gap-2 text-[14px] font-medium text-fg-secondary">
+              <Link
+                to="/docs"
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-control px-3 py-2 transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                Docs
+              </Link>
+              <Link
+                to="/app/playground"
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-control px-3 py-2 transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                Playground
+              </Link>
+              <Link
+                to="/app/models"
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-control px-3 py-2 transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                Models
+              </Link>
+              <Link
+                to="/app/channels"
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-control px-3 py-2 transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                Channels
+              </Link>
+              <a
+                href={`https://stellar.expert/explorer/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setMobileMenuOpen(false)}
+                className="inline-flex items-center gap-1.5 rounded-control px-3 py-2 transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                Soroban Factory
+                <ExternalLink className="h-3.5 w-3.5 text-muted" />
+              </a>
+              <a
+                href="https://github.com/deyoungjohn/inferenx"
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-control px-3 py-2 transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                GitHub
+              </a>
+            </nav>
+          </div>
+        )}
       </header>
 
       <main>
@@ -126,15 +191,15 @@ export function LandingPage() {
                 className="inline-flex items-center gap-2 rounded-full border border-line-subtle bg-surface px-3.5 py-1.5 text-[12.5px] font-medium text-fg-secondary transition-colors hover:border-line hover:text-fg"
               >
                 <span className="h-2 w-2 rounded-full bg-success" />
-                <span className="font-semibold text-fg">Live on Testnet</span>
+                <span className="font-semibold text-fg">Stellar Mainnet &amp; Testnet</span>
                 <span className="text-muted">·</span>
                 <span>MPP Channels</span>
                 <ArrowRight className="h-3.5 w-3.5 text-muted" />
               </Link>
               <p className="mt-5 text-[16.5px] leading-[1.6] text-fg-secondary">
-                Stream tokens from 480+ AI models over L1 Settlement payment channels. Sign
-                sub-cent commitments mid-stream with zero API keys, zero credit cards, and
-                non-custodial on-chain settlement.
+                Built for autonomous AI agents without credit cards or API keys. Open one
+                Stellar Soroban payment channel, stream 480+ models over zero-gas mid-stream
+                Ed25519 checkpoints, and settle exact token costs with unilateral on-chain exit.
               </p>
             </div>
           </div>
@@ -191,13 +256,17 @@ export function LandingPage() {
                   <AgentStackGraphic />
                   <div className="min-w-0 flex-1">
                     <h3 className="text-[24px] font-semibold tracking-[-0.025em] text-fg sm:text-[26px]">
-                      Powering AI agents over x402
+                      Beyond flat x402 paywalls
                     </h3>
+                    <p className="mt-2 max-w-[380px] text-[13.5px] leading-[1.55] text-fg-secondary">
+                      1 on-chain open funds hundreds of zero-gas mid-stream checkpoints via hosted
+                      MCP, CLI, or SDK—with channel deposit as a hard spend cap.
+                    </p>
                     <Link
                       to="/docs#agents"
-                      className="mt-3 inline-flex items-center rounded-full border border-white/10 bg-[#26282d]/90 px-4 py-1.5 text-[13.5px] font-medium text-fg transition-colors hover:bg-[#31343b]"
+                      className="mt-3 inline-flex items-center rounded-full bg-[#26282d]/90 px-4 py-1.5 text-[13.5px] font-medium text-fg transition-colors hover:bg-[#31343b]"
                     >
-                      Try the Inferenx MCP connector
+                      Connect MCP or CLI
                     </Link>
                   </div>
                 </div>
@@ -220,7 +289,7 @@ export function LandingPage() {
                   </div>
                 </Link>
 
-                {/* Rotating Arc Marquee of 5 True Supported L1 Stablecoins */}
+                {/* Rotating Arc Marquee of Supported Stellar Stablecoins */}
                 <Link
                   to="/app/channels"
                   className="group flex min-h-[345px] flex-col justify-between overflow-hidden rounded-[32px] border border-white/[0.04] bg-[#141517] px-6 pt-6 pb-8 text-center transition-colors hover:border-white/10"
@@ -278,7 +347,7 @@ export function LandingPage() {
                 on every interface
               </h3>
               <p className="mx-auto mt-4 max-w-[360px] text-[15px] leading-[1.6] text-[#9ea3ab]">
-                Fund a single L1 Contract payment channel and reuse it across CLI, TypeScript SDK, and
+                Fund a single Soroban payment channel and reuse it across CLI, TypeScript SDK, and
                 autonomous MCP agents.
               </p>
               <Link
@@ -299,7 +368,7 @@ export function LandingPage() {
                 without dropping streams
               </h3>
               <p className="mx-auto mt-4 max-w-[360px] text-[15px] leading-[1.6] text-[#9ea3ab]">
-                Claim accrued vouchers incrementally on L1 Settlement while keeping live AI
+                Claim accrued vouchers incrementally on Stellar while keeping live AI
                 sessions open and uninterrupted.
               </p>
               <Link
@@ -364,7 +433,7 @@ export function LandingPage() {
                   <p className="text-caption text-[11px] text-muted">96 tokens · 17 str</p>
                 </div>
                 <div className="rounded-[14px] border border-line-subtle bg-well p-3.5">
-                  <p className="text-caption text-[10.5px] text-link">L1 Contract ✓</p>
+                  <p className="text-caption text-[10.5px] text-link">Soroban ✓</p>
                   <p className="mt-1 text-[13px] font-semibold text-fg">Settle Proof</p>
                   <p className="text-caption text-[11px] text-muted">tx 831117…47e1</p>
                 </div>
@@ -383,7 +452,7 @@ export function LandingPage() {
                 </div>
                 <div className="mt-3.5 rounded-[14px] border border-line-subtle bg-surface p-4">
                   <p className="text-[13.5px] leading-[1.6] text-fg-secondary">
-                    L1 Contract payment channels meter AI streams down to a single unit—settling
+                    Soroban payment channels meter AI streams down to a single 7-decimal unit—settling
                     on-chain only when needed.
                   </p>
                 </div>
@@ -466,7 +535,7 @@ export function LandingPage() {
               </h3>
               <p className="mx-auto mt-3 max-w-sm text-[15px] leading-[1.6] text-fg-secondary">
                 If a gateway ever goes offline, recover your entire unspent deposit directly from
-                L1 Contract with zero counterparty permission.
+                Soroban with zero counterparty permission.
               </p>
               <Link
                 to="/app/channels"
@@ -525,7 +594,7 @@ export function LandingPage() {
               Automate channels, metering, and settlement
             </h2>
             <p className="mx-auto mt-3 max-w-xl text-[16px] text-fg-secondary">
-              Inspect every open channel, signed voucher, and on-chain L1 Contract transaction from one
+              Inspect every open channel, signed voucher, and on-chain Stellar transaction from one
               unified console.
             </p>
             <Link
@@ -549,7 +618,7 @@ export function LandingPage() {
               models
             </p>
             <p className="text-[34px] font-bold tracking-[-0.035em] text-fg sm:text-[50px]">
-              5 L1 stablecoins supported
+              Multi-stablecoin SEP-41 support
             </p>
             <p className="text-[34px] font-bold tracking-[-0.035em] text-fg sm:text-[50px]">
               7-decimal{" "}
@@ -559,7 +628,7 @@ export function LandingPage() {
               precision
             </p>
             <p className="text-[34px] font-bold tracking-[-0.035em] text-fg sm:text-[50px]">
-              100% verifiable on L1
+              100% verifiable on Stellar
             </p>
           </div>
         </section>
@@ -599,7 +668,7 @@ export function LandingPage() {
               <span className="text-[15px] font-semibold text-fg">Inferenx</span>
             </div>
             <p className="text-caption mt-3 text-[12.5px] leading-relaxed text-muted">
-              Open-source pay-per-token AI inference gateway over L1 MPP one-way payment
+              Open-source pay-per-token AI inference gateway over Stellar MPP one-way payment
               channels.
             </p>
           </div>

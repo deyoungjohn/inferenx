@@ -201,7 +201,7 @@ export function validateAssetForChannel(
     errors.push(`Asset ${asset.code} has invalid Contract contract ID: ${asset.contractId}`);
   }
   if (asset.issuer !== "" && !CHAIN_PUBLIC_KEY_RE.test(asset.issuer)) {
-    errors.push(`Asset ${asset.code} has invalid L1 issuer key: ${asset.issuer}`);
+    errors.push(`Asset ${asset.code} has invalid Stellar issuer key: ${asset.issuer}`);
   }
   if (asset.decimals !== UNITS_DECIMALS) {
     errors.push(

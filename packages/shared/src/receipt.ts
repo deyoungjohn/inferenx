@@ -26,7 +26,7 @@ export function serializeReceiptPayload(payload: MppReceiptPayload): Buffer {
 }
 
 /**
- * Signs a receipt payload using a L1 ed25519 Keypair (or S... secret key).
+ * Signs a receipt payload using a Stellar ed25519 Keypair (or S... secret key).
  */
 export function signReceipt(
   payload: MppReceiptPayload,

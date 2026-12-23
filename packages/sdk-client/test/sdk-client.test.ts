@@ -51,10 +51,10 @@ describe("@inferenx/sdk-client InferenxClient", () => {
         return { valid: true, closeEffectiveAtLedger: null };
       },
       async settleChannel() {
-        return { txHash: "a".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/a" };
+        return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/a" };
       },
       async closeChannel() {
-        return { txHash: "b".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/b" };
+        return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/b" };
       },
     };
 
@@ -132,10 +132,10 @@ describe("@inferenx/sdk-client InferenxClient", () => {
         return { valid: true, closeEffectiveAtLedger: null };
       },
       async settleChannel() {
-        return { txHash: "a".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/a" };
+        return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/a" };
       },
       async closeChannel() {
-        return { txHash: "b".repeat(64), explorerUrl: "https://explorer.inferenx.dev/tx/b" };
+        return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/b" };
       },
     };
 

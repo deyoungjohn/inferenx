@@ -45,10 +45,10 @@ export function DocsPage() {
             Developer Documentation
           </p>
           <h1 className="mt-2 text-[34px] font-semibold tracking-[-0.03em] text-fg">
-            Pay-per-token AI over L1 MPP Channels
+            Pay-per-token AI over Stellar MPP Channels
           </h1>
           <p className="mt-3 text-[15px] leading-[1.65] text-fg-secondary">
-            Inferenx exposes an OpenAI-compatible inference gateway metered by L1 Contract one-way payment channels. Clients lock a small deposit once, sign cumulative off-chain vouchers mid-stream, and settle or unilaterally exit on-chain.
+            Inferenx exposes an OpenAI-compatible inference gateway metered by Stellar Soroban one-way payment channels (@stellar/mpp/channel). Autonomous agents lock a bounded deposit once, sign cumulative off-chain Ed25519 checkpoints mid-stream with zero per-token gas, and settle or unilaterally exit on-chain.
           </p>
         </section>
 
@@ -69,7 +69,7 @@ pnpm --filter @inferenx/gateway run dev
 pnpm --filter @inferenx/cli run start -- open --deposit 10000000 --faucet
 
 # Stream metered inference with live mid-stream mpp_checkpoint signing
-pnpm --filter @inferenx/cli run start -- chat --model "nvidia/nemotron-3.5-super-vl:free" "Explain L1 Contract"
+pnpm --filter @inferenx/cli run start -- chat --model "openai/gpt-4o-mini" "Explain Stellar Soroban channels"
 
 # Top up, settle incrementally, or execute trustless unilateral dispute exit
 pnpm --filter @inferenx/cli run start -- topup --amount 5000000
@@ -83,6 +83,19 @@ pnpm --filter @inferenx/cli run start -- dispute --wait`}
           <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-fg">
             2. Mode A SSE Checkpoint Metering
           </h2>
+          <div className="rounded-card border border-line-subtle bg-surface p-5">
+            <p className="text-[11px] uppercase tracking-[0.06em] text-fg-secondary">
+              Why Streaming Channels Beat Flat x402 Paywalls
+            </p>
+            <p className="mt-2 text-[13px] leading-relaxed text-fg-secondary">
+              Flat HTTP 402 paywalls require an on-chain transaction per request and force callers
+              to overpay up front for unknown output lengths. With Inferenx, an agent opens one
+              Soroban channel (which doubles as a hard blast-radius spend cap), streams hundreds of
+              requests using zero-gas off-chain Ed25519 checkpoints, pays exact 7-decimal token
+              costs even on aborted streams, and retains non-custodial unilateral exit via{" "}
+              <code>close_start()</code> + <code>refund()</code>.
+            </p>
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="rounded-card border border-line-subtle bg-surface p-5">
               <p className="text-[11px] uppercase tracking-[0.06em] text-link">

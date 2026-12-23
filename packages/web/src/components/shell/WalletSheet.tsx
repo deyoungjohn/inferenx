@@ -7,6 +7,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   type BrowserSession,
   type GatewayAsset,
@@ -126,6 +127,13 @@ export function WalletSheet({
   const [maxDepositUnits, setMaxDepositUnits] = useState<bigint | null>(null);
   const [walletNetworkMismatch, setWalletNetworkMismatch] = useState<NetworkMode | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [kitModalOpen, setKitModalOpen] = useState(false);
+  const [openedChannelInfo, setOpenedChannelInfo] = useState<{
+    channelId: string;
+    depositDisplay: string;
+    explorerUrl: string;
+  } | null>(null);
+  const navigate = useNavigate();
   const modalRef = useRef<HTMLDivElement>(null);
   const [wallets, setWallets] = useState<WalletOption[]>([
     { id: "extension", name: "Extension Wallet", isAvailable: false, availability: "not-installed" },
@@ -146,6 +154,7 @@ export function WalletSheet({
     setError(null);
     setNotice(null);
     setWalletNetworkMismatch(null);
+    setOpenedChannelInfo(null);
     setChannelInput(session?.channelId ?? "");
     setCommitSecretInput(session?.commitmentSecret ?? "");
 
@@ -211,7 +220,7 @@ export function WalletSheet({
     }
   }, [error, notice]);
 
-  if (!open) return null;
+  if (!open || kitModalOpen) return null;
 
   async function handleEphemeralTestnet() {
     setBusy("ephemeral");
@@ -241,6 +250,7 @@ export function WalletSheet({
 
   async function handleOpenWalletKitModal() {
     setBusy("kit-modal");
+    setKitModalOpen(true);
     setError(null);
     setNotice(null);
     try {
@@ -262,6 +272,7 @@ export function WalletSheet({
     } catch (err) {
       setError(extractWalletErrorMessage(err));
     } finally {
+      setKitModalOpen(false);
       setBusy(null);
     }
   }
@@ -346,6 +357,12 @@ export function WalletSheet({
       });
       setChannelInput(result.channelId);
       setCommitSecretInput(result.commitmentSecret);
+      const seg = result.network === "mainnet" ? "public" : "testnet";
+      setOpenedChannelInfo({
+        channelId: result.channelId,
+        depositDisplay: `${depositInput} ${selectedAssetDisplay}`,
+        explorerUrl: `https://stellar.expert/explorer/${seg}/contract/${result.channelId}`,
+      });
       setNotice(
         `Payment channel ${shortenAddress(result.channelId, 6, 5)} opened and registered with the gateway.`,
       );
@@ -361,7 +378,7 @@ export function WalletSheet({
 
   async function handleClaimTestTokens() {
     if (!session?.funderPublicKey) {
-      setError("Connect a L1 wallet or create an ephemeral keypair first to claim Testnet NATIVE.");
+      setError("Connect a Stellar wallet or create an ephemeral keypair first to claim Testnet XLM.");
       return;
     }
     setBusy("faucet");
@@ -370,7 +387,7 @@ export function WalletSheet({
     try {
       await claimTestnetFaucet(session.funderPublicKey);
       setNotice(
-        `Testnet account ${shortenAddress(session.funderPublicKey, 5, 4)} is funded with Testnet NATIVE via Testnet Faucet.`,
+        `Testnet account ${shortenAddress(session.funderPublicKey, 5, 4)} is funded with Testnet XLM via Stellar Friendbot.`,
       );
     } catch (err) {
       setError(extractWalletErrorMessage(err));
@@ -384,7 +401,7 @@ export function WalletSheet({
     setNotice(null);
     const trimmedChannel = channelInput.trim();
     if (!trimmedChannel.startsWith("C") || trimmedChannel.length !== 56) {
-      setError("Channel ID must be a 56-character L1 Settlement contract ID (starts with C).");
+      setError("Channel ID must be a 56-character Soroban contract ID (starts with C).");
       return;
     }
     let commitmentPublicKey = session?.commitmentPublicKey;
@@ -393,7 +410,7 @@ export function WalletSheet({
       try {
         commitmentPublicKey = Keypair.fromSecret(trimmedSecret).publicKey();
       } catch {
-        setError("Commitment secret key is invalid (must be a valid L1 secret key).");
+        setError("Commitment secret key is invalid (must be a valid Stellar secret key).");
         return;
       }
     }
@@ -418,7 +435,7 @@ export function WalletSheet({
       return { label: "Installed", textClass: "text-success", iconClass: "text-success" };
     }
     if (w.availability === "web-popup") {
-      return { label: "Web popup", textClass: "text-fg-secondary", iconClass: "text-muted" };
+      return { label: "Web", textClass: "text-fg-secondary", iconClass: "text-muted" };
     }
     return { label: "Not installed", textClass: "text-muted", iconClass: "text-muted" };
   }
@@ -437,7 +454,7 @@ export function WalletSheet({
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted">
-              L1 Channel Session · {network.toUpperCase()}
+              Stellar Channel Session · {network.toUpperCase()}
             </p>
             <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.02em] text-fg">
               Connect Wallet or Open Channel
@@ -494,6 +511,53 @@ export function WalletSheet({
             >
               Disconnect
             </button>
+          </div>
+        )}
+
+        {/* Post-deploy Channel Ready confirmation with Open Playground CTA */}
+        {openedChannelInfo && (
+          <div className="mt-4 rounded-[14px] border border-[var(--green-7)] bg-[var(--green-3)]/40 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[13px] font-semibold text-success">
+                  Channel Ready · {openedChannelInfo.depositDisplay}
+                </p>
+                <p className="mt-1 break-all text-[11px] text-fg-secondary">
+                  {openedChannelInfo.channelId}
+                </p>
+              </div>
+              <a
+                href={openedChannelInfo.explorerUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 text-[11px] text-link hover:underline"
+              >
+                Stellar Expert
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+            <div className="mt-3.5 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  navigate("/app/playground");
+                }}
+                className="inline-flex items-center rounded-full bg-white px-4 py-2 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+              >
+                Open Playground
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  navigate("/app/channels");
+                }}
+                className="inline-flex items-center rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+              >
+                Inspect Channel
+              </button>
+            </div>
           </div>
         )}
 
@@ -668,8 +732,8 @@ export function WalletSheet({
                   1-Click Testnet Ephemeral Session
                 </p>
                 <p className="mt-0.5 text-[12px] text-muted">
-                  Generates a fresh browser funder and commitment keypair and funds it via L1
-                  Testnet Faucet.
+                  Generates a fresh browser funder and commitment keypair and funds it via Stellar
+                  Friendbot.
                 </p>
               </div>
               <button
@@ -691,7 +755,7 @@ export function WalletSheet({
               <div>
                 <p className="text-[13px] font-semibold text-fg">Claim Testnet Tokens</p>
                 <p className="mt-0.5 text-[12px] text-muted">
-                  Fund your connected Testnet wallet with free NATIVE or Testnet USDC.
+                  Fund your connected Testnet wallet with free Testnet XLM or Testnet USDC.
                 </p>
               </div>
               <button
@@ -700,7 +764,7 @@ export function WalletSheet({
                 onClick={() => void handleClaimTestTokens()}
                 className="inline-flex shrink-0 items-center rounded-full bg-surface-3 px-4 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-45"
               >
-                {busy === "faucet" ? "Claiming…" : "Claim NATIVE"}
+                {busy === "faucet" ? "Claiming…" : "Claim Testnet XLM"}
               </button>
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px]">
@@ -715,12 +779,12 @@ export function WalletSheet({
               </a>
               <span className="text-muted">·</span>
               <a
-                href="https://faucet.circle.com/"
+                href="https://laboratory.stellar.org/#account-creator?network=test"
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-link hover:underline"
               >
-                Testnet Faucet
+                Stellar Friendbot (XLM)
                 <ExternalLink className="h-3 w-3" />
               </a>
             </div>

@@ -83,7 +83,17 @@ function extractContractInstance(entry: unknown): ParsedContractInstance {
   const wasmHash = Buffer.from(wasmBytes).toString("hex").toLowerCase();
   const storageBySymbol = new Map<string, Record<string, unknown>>();
   for (const item of instance?.storage ?? []) {
-    const sym = item.key?.vec?.[0]?.sym;
+    const rawSym = item.key?.vec?.[0]?.sym as unknown;
+    const sym =
+      typeof rawSym === "string"
+        ? rawSym
+        : rawSym && typeof rawSym === "object" && "bytes" in rawSym && (rawSym as { bytes?: unknown }).bytes instanceof Uint8Array
+          ? Buffer.from((rawSym as { bytes: Uint8Array }).bytes).toString("utf8")
+          : rawSym instanceof Uint8Array
+            ? Buffer.from(rawSym).toString("utf8")
+            : rawSym != null
+              ? String(rawSym)
+              : "";
     if (sym && item.val) {
       storageBySymbol.set(sym, item.val);
     }

@@ -48,6 +48,7 @@ FUNDER_SECRET=S... pnpm run e2e:live -- --mainnet --asset USDC --deposit 0.50
 
 ## UI Invariants
 
+- **Per-Wallet Dashboard Isolation Invariant:** Every `/app` dashboard view (`OverviewPage`, `ChannelsPage`, etc.) MUST scope channels, KPIs, and transaction tables strictly to the connected wallet (`?from=<G...>`) or attached channel (`?channelId=<C...>`). Never display global gateway activity or another address's CLI runs inside a user's dashboard.
 - **Table Pagination Invariant:** Every data `<table>` across `packages/web` MUST paginate with a maximum of **10 rows per page** using `packages/web/src/components/ui/Pagination.tsx` (enforced on `OverviewPage` and `ModelsPage`, and mandatory for any new table).
 - **Inter-Only Typography Invariant:** The entire web UI strictly uses Inter (`Inter Variable`, `Inter`, sans-serif) with `tabular-nums` for numeric alignment. Never load or switch to monospace fonts.
 - **Decimal Cap Invariant:** All displayed currency, asset, and percentage figures are capped at 2 decimal places (`0.00%`, `$0.00`, `<$0.01`, `1.00 XLM`).

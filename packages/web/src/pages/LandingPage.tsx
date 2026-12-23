@@ -56,6 +56,9 @@ export function LandingPage() {
               <Link to="/docs" className="transition-colors hover:text-fg">
                 Docs
               </Link>
+              <Link to="/explorer" className="transition-colors hover:text-fg">
+                Explorer
+              </Link>
               <Link to="/app/playground" className="transition-colors hover:text-fg">
                 Playground
               </Link>

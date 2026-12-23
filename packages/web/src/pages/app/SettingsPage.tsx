@@ -61,7 +61,7 @@ export function SettingsPage() {
           <div className="mt-6 border-t border-line-subtle pt-4">
             <p className="text-[12px] font-medium text-fg-secondary">Discovery endpoints</p>
             <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
-              {["/health", "/v1/models", "/llms.txt", "/.well-known/agent.json"].map((ep) => (
+              {["/health", "/v1/models", "/llms.txt", "/.well-known/agent.json", "/.well-known/agent-card.json", "/.well-known/mpp.json"].map((ep) => (
                 <a
                   key={ep}
                   href={`${gatewayUrl}${ep}`}

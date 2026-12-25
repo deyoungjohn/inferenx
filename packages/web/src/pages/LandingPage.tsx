@@ -283,7 +283,7 @@ export function LandingPage() {
                   <AgentStackGraphic />
                   <div className="min-w-0 flex-1">
                     <h3 className="text-[24px] font-semibold tracking-[-0.01em] text-fg sm:text-[26px]">
-                      Beyond flat x402 paywalls
+                      Beyond per-request x402 settlement
                     </h3>
                     <p className="mt-2 max-w-[380px] text-[13.5px] leading-[1.55] text-fg-secondary">
                       1 on-chain open funds hundreds of zero-gas mid-stream checkpoints via hosted
@@ -380,16 +380,16 @@ export function LandingPage() {
             {/* Left: Standard x402 */}
             <div>
               <h3 className="mb-4 text-center text-[20px] font-semibold tracking-[-0.01em] text-muted">
-                Standard x402
+                Per-Request x402 (Exact &amp; Upto)
               </h3>
               <div className="rounded-[16px] border border-line-subtle bg-[#111214] p-7 sm:p-8">
                 <ul className="space-y-5 text-[15px] text-muted">
                   {[
-                    "Flat fee per request regardless of output length",
-                    "On-chain transfer and latency on every API call",
-                    "Single-asset payment lock-in",
-                    "No mid-stream spend cap or halt guard",
-                    "Overspend on short replies or retries",
+                    "On-chain or facilitator settlement on every API call",
+                    "x402 v2 upto still pre-authorizes a max ceiling per request",
+                    "No mid-stream checkpoint halting on runaway streams",
+                    "Per-call facilitator latency and signing overhead",
+                    "No reusable multi-request channel with unilateral exit",
                   ].map((item) => (
                     <li key={item} className="flex items-start gap-3.5">
                       <X className="mt-0.5 h-4 w-4 shrink-0 text-muted/70" />
@@ -411,11 +411,11 @@ export function LandingPage() {
               <div className="rounded-[16px] border border-line bg-[#141517] p-7 sm:p-8">
                 <ul className="space-y-5 text-[15px] font-medium text-fg">
                   {[
-                    "Exact per-token metering down to fractions of a cent",
-                    "Zero per-token gas via off-chain ed25519 checkpoints",
-                    "Multi-stablecoin SEP-41 (USDC, PYUSD, EURC, USDT0, USDe)",
-                    "Mid-stream checkpoint guard halts before overspending",
-                    "Non-custodial Soroban channel with unilateral exit",
+                    "1 channel open funds hundreds of calls with zero per-request settlement",
+                    "Live mid-stream Ed25519 checkpoints meter exact 7-decimal token cost",
+                    "Hard channel deposit cap halts runaway streams mid-generation",
+                    "5 Stellar SEP-41 stablecoins (USDC, PYUSD, EURC, USDT0, USDe)",
+                    "Non-custodial Soroban channel with trustless close_start() + refund()",
                   ].map((item) => (
                     <li key={item} className="flex items-start gap-3.5">
                       <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-fg">

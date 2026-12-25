@@ -228,7 +228,7 @@ export function loadGatewayConfig(
     minRefundWaitingPeriodLedgers,
     priceMarkupBps,
     autoSettleThresholdUnits: BigInt(env.AUTO_SETTLE_THRESHOLD_UNITS ?? "20000000"),
-    maxFeeBumpUnits: BigInt(env.MAX_FEE_BUMP_UNITS ?? "1000000"),
+    maxFeeBumpUnits: BigInt(env.MAX_FEE_BUMP_UNITS ?? "5000000"),
     maxCloseSends: Number(env.MAX_CLOSE_SENDS ?? "10"),
     sponsorOpenEnabled:
       env.SPONSOR_OPEN_ENABLED === "false"

@@ -99,7 +99,7 @@ const NETWORK_PRESETS: Record<L1Network, NetworkPreset> = {
     gatewayUrl: "https://testnet-api.inferenx.incepture.dev",
     rpcUrl: "https://soroban-testnet.stellar.org",
     networkPassphrase: "Test SDF Network ; September 2015",
-    assetCode: "NATIVE",
+    assetCode: "XLM",
     defaultDeposit: "1.00",
     defaultModel: "nvidia/nemotron-3.5-super-vl:free",
     faucetUrl: "https://friendbot.stellar.org",
@@ -114,6 +114,7 @@ function parseArgs(argv: string[]) {
   let prompt =
     "Reply in one concise sentence: how do Stellar payment channels enable pay-per-token AI?";
   let keepOpen = false;
+  let sponsored = false;
   let help = false;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -154,10 +155,12 @@ function parseArgs(argv: string[]) {
       prompt = arg.slice("--prompt=".length);
     } else if (arg === "--keep-open") {
       keepOpen = true;
+    } else if (arg === "--sponsored") {
+      sponsored = true;
     }
   }
 
-  return { network, asset, deposit, model, prompt, keepOpen, help };
+  return { network, asset, deposit, model, prompt, keepOpen, sponsored, help };
 }
 
 function printUsage(): void {
@@ -166,8 +169,8 @@ function printUsage(): void {
       c.banner("Inferenx Live End-to-End Verification Script"),
       "",
       c.step("Usage:"),
-      "  pnpm run e2e:live -- --mainnet [--asset USDC|PYUSD|USDT0|EURC] [--deposit 0.50] [--model openai/gpt-4o-mini] [--keep-open]",
-      "  pnpm run e2e:live -- --testnet [--asset NATIVE|USDC|EURC] [--deposit 1.00] [--model nvidia/nemotron-3.5-super-vl:free]",
+      "  pnpm run e2e:live -- --mainnet [--asset USDC|PYUSD|USDT0|EURC|USDe] [--deposit 0.50] [--model openai/gpt-4o-mini] [--sponsored] [--keep-open]",
+      "  pnpm run e2e:live -- --testnet [--asset XLM|USDC|EURC] [--deposit 1.00] [--model nvidia/nemotron-3.5-super-vl:free] [--sponsored]",
       "",
       c.step("Environment:"),
       "  INFERENX_FUNDER_SECRET   Funded Stellar secret key (S...). Required on --mainnet.",
@@ -266,9 +269,19 @@ async function main(): Promise<void> {
     gatewayRecipientPublicKey?: string;
     minRefundWaitingPeriodLedgers?: number;
     rpcProxyAvailable?: boolean;
+    feeBumpSponsorAvailable?: boolean;
+    minSponsoredDepositUnits?: string;
   };
   if (health.rpcProxyAvailable) {
     console.log(`${c.label("Fallback: ")} ${c.url(`${preset.gatewayUrl}/v1/rpc`)} ${c.ok("(enabled)")}`);
+  }
+  if (args.sponsored) {
+    if (!health.feeBumpSponsorAvailable) {
+      throw new Error(
+        `--sponsored was requested, but ${preset.gatewayUrl}/health reports feeBumpSponsorAvailable=false.`,
+      );
+    }
+    console.log(`${c.label("Gas Mode: ")} ${c.ok("Fee-Bumped by Gateway (0 XLM spent by agent)")}`);
   }
 
   if (
@@ -323,8 +336,10 @@ async function main(): Promise<void> {
   console.log(`${c.label("Asset:    ")} ${c.id(`${resolvedAssetCode} (${assetContractId})`)}`);
   console.log(`${c.label("Recipient:")} ${c.id(health.gatewayRecipientPublicKey)}`);
 
-  // 2. Open & register on-chain payment channel (with RPC retry + auto changeTrust)
-  console.log(`\n${c.step("1. Opening payment channel on-chain & registering with gateway...")}`);
+  // 2. Open & register on-chain payment channel (with RPC retry + optional Fee-Bump sponsorship)
+  console.log(
+    `\n${c.step(args.sponsored ? "1. Opening payment channel via Gateway Fee-Bump (0 XLM gas) & registering..." : "1. Opening payment channel on-chain & registering with gateway...")}`,
+  );
   const opened = await withRetry("openChannel", () =>
     client.openChannel({
       factoryContractId: health.channelFactoryContract!,
@@ -335,11 +350,17 @@ async function main(): Promise<void> {
       recipientPublicKey: health.gatewayRecipientPublicKey!,
       initialDepositUnits: depositUnits,
       refundWaitingPeriodLedgers: health.minRefundWaitingPeriodLedgers,
+      sponsored: args.sponsored,
     }),
   );
   console.log(`   ${c.label("Channel ID:")} ${c.ok(opened.channelId)}`);
   console.log(`   ${c.label("Contract:  ")} ${c.url(opened.contractUrl)}`);
   console.log(`   ${c.label("Open Tx:   ")} ${c.url(opened.explorerUrl)}`);
+  if (opened.sponsored) {
+    console.log(
+      `   ${c.label("Fee-Bump:  ")} ${c.ok(`Gateway paid ${opened.feeChargedUnits ?? "auto"} stroops (0 XLM spent by funder)`)}`,
+    );
+  }
 
   // 3. Stream metered Mode A completion
   console.log(`\n${c.step("2. Streaming Mode A metered completion...")}`);

@@ -214,7 +214,7 @@ describe("Fee-Bumped Factory::open validation & endpoint", () => {
       ],
       [
         "FEE_EXCEEDS_CAP",
-        { funder: funderKp, recipient: gatewayKp.publicKey(), fee: "2000000" },
+        { funder: funderKp, recipient: gatewayKp.publicKey(), fee: "6000000" },
       ],
     ];
 

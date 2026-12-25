@@ -15,6 +15,7 @@ export interface GatewayConfig {
   rpcProxyReadRpm: number;
   rpcProxySendRpm: number;
   rpcProxyDailyCap: number;
+  rpcProxyPerIpDailyCap: number;
   networkPassphrase: string;
   channelFactoryContract: string;
   expectedChannelWasmHash: string;
@@ -105,6 +106,7 @@ export function loadGatewayConfig(
   const rpcProxyReadRpm = parsePositiveInt(env.RPC_PROXY_READ_RPM, 20, 1);
   const rpcProxySendRpm = parsePositiveInt(env.RPC_PROXY_SEND_RPM, 5, 1);
   const rpcProxyDailyCap = parsePositiveInt(env.RPC_PROXY_DAILY_CAP, 5000, 1);
+  const rpcProxyPerIpDailyCap = parsePositiveInt(env.RPC_PROXY_PER_IP_DAILY_CAP, 500, 1);
 
   const networkPassphrase = (
     env.CHAIN_NETWORK_PASSPHRASE ??
@@ -205,6 +207,7 @@ export function loadGatewayConfig(
     rpcProxyReadRpm,
     rpcProxySendRpm,
     rpcProxyDailyCap,
+    rpcProxyPerIpDailyCap,
     networkPassphrase,
     channelFactoryContract,
     expectedChannelWasmHash: env.EXPECTED_CHANNEL_WASM_HASH?.trim().toLowerCase() ?? "",

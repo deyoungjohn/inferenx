@@ -14,7 +14,7 @@ import {
   validateAssetForChannel,
   verifyChannelAuthHeaders,
 } from "@inferenx/shared";
-import { Keypair } from "@stellar/stellar-sdk";
+import { Address, FeeBumpTransaction, Keypair, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -252,6 +252,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   const rpcProxyFetch = deps.rpcProxyFetch ?? fetch;
   const rpcReadBuckets = new Map<string, { count: number; resetAt: number }>();
   const rpcSendBuckets = new Map<string, { count: number; resetAt: number }>();
+  const rpcPerIpDailyUsage = new Map<string, { dayKey: string; count: number }>();
   let rpcDailyUsage = { dayKey: new Date().toISOString().slice(0, 10), count: 0 };
 
   app.post("/v1/rpc", async (c) => {
@@ -334,7 +335,97 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const ip = resolveClientIp(c.req);
+    const ipDay = rpcPerIpDailyUsage.get(ip);
+    if (ipDay && ipDay.dayKey === today && ipDay.count >= config.rpcProxyPerIpDailyCap) {
+      return c.json(
+        {
+          error: "RPC_DAILY_QUOTA_EXCEEDED",
+          message: "Per-IP daily RPC fallback quota reached; use a public or personal Stellar RPC endpoint.",
+        },
+        429,
+      );
+    }
+
     const isSend = method === "sendTransaction";
+    if (isSend) {
+      // R6-4: Fail-closed sendTransaction filter — only relay transactions targeting Inferenx
+      // factory, registered channel contracts, or allowlisted asset changeTrust operations.
+      const rpcParams = reqObj.params as { transaction?: unknown } | undefined;
+      const txXdr = typeof rpcParams?.transaction === "string" ? rpcParams.transaction : "";
+      if (!txXdr) {
+        return c.json(
+          { error: "INVALID_RPC_TX", message: "sendTransaction requires a base64 transaction XDR." },
+          400,
+        );
+      }
+      let decodedTx: ReturnType<typeof TransactionBuilder.fromXDR>;
+      try {
+        decodedTx = TransactionBuilder.fromXDR(txXdr, config.networkPassphrase);
+      } catch {
+        return c.json(
+          { error: "INVALID_RPC_TX", message: "Malformed transaction XDR for sendTransaction." },
+          400,
+        );
+      }
+      const innerTx = decodedTx instanceof FeeBumpTransaction ? decodedTx.innerTransaction : decodedTx;
+      const env = innerTx.toEnvelope();
+      const xdrOps =
+        env.type === "envelopeTypeTx"
+          ? env.v1.tx.operations
+          : env.type === "envelopeTypeTxV0"
+            ? env.v0.tx.operations
+            : [];
+      if (xdrOps.length === 0) {
+        return c.json(
+          { error: "RPC_TX_NOT_ALLOWED", message: "Transaction contains no operations." },
+          403,
+        );
+      }
+      const allowedAssets = new Set(config.assets.map((a) => a.contractId));
+      const allowedIssuers = new Set(config.assets.map((a) => a.issuer).filter(Boolean));
+      for (const xdrOp of xdrOps) {
+        const body = xdrOp.body;
+        if (body.type === "invokeHostFunction") {
+          const hostFn = body.invokeHostFunctionOp.hostFunction;
+          if (hostFn.type !== "hostFunctionTypeInvokeContract") {
+            return c.json(
+              { error: "RPC_TX_NOT_ALLOWED", message: "Only Inferenx contract calls may be relayed via /v1/rpc." },
+              403,
+            );
+          }
+          const targetContract = Address.fromScAddress(hostFn.invokeContract.contractAddress).toString();
+          const isFactory = targetContract === config.channelFactoryContract;
+          const isAllowedAsset = allowedAssets.has(targetContract);
+          const isRegisteredChannel = !isFactory && !isAllowedAsset && Boolean(await store.getChannel(targetContract));
+          if (!isFactory && !isAllowedAsset && !isRegisteredChannel) {
+            return c.json(
+              { error: "RPC_TX_NOT_ALLOWED", message: "Transaction targets a contract outside Inferenx scope." },
+              403,
+            );
+          }
+        } else if (body.type === "changeTrust") {
+          const line = body.changeTrustOp.line;
+          const issuerKey =
+            line.type === "assetTypeCreditAlphanum4" && line.alphaNum4.issuer.type === "publicKeyTypeEd25519"
+              ? StrKey.encodeEd25519PublicKey(line.alphaNum4.issuer.ed25519.toBytes())
+              : line.type === "assetTypeCreditAlphanum12" && line.alphaNum12.issuer.type === "publicKeyTypeEd25519"
+                ? StrKey.encodeEd25519PublicKey(line.alphaNum12.issuer.ed25519.toBytes())
+                : "";
+          if (!issuerKey || !allowedIssuers.has(issuerKey)) {
+            return c.json(
+              { error: "RPC_TX_NOT_ALLOWED", message: "changeTrust asset issuer is not on the Inferenx allowlist." },
+              403,
+            );
+          }
+        } else {
+          return c.json(
+            { error: "RPC_TX_NOT_ALLOWED", message: "Operation type is not permitted on the Inferenx RPC relay." },
+            403,
+          );
+        }
+      }
+    }
+
     const buckets = isSend ? rpcSendBuckets : rpcReadBuckets;
     const limit = isSend ? config.rpcProxySendRpm : config.rpcProxyReadRpm;
     const bucket = buckets.get(ip);
@@ -363,6 +454,16 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     rpcDailyUsage.count += 1;
+    if (!ipDay || ipDay.dayKey !== today) {
+      rpcPerIpDailyUsage.set(ip, { dayKey: today, count: 1 });
+    } else {
+      ipDay.count += 1;
+    }
+    if (rpcPerIpDailyUsage.size > 10_000) {
+      for (const [k, v] of rpcPerIpDailyUsage.entries()) {
+        if (v.dayKey !== today) rpcPerIpDailyUsage.delete(k);
+      }
+    }
 
     const forwardedPayload: Record<string, unknown> = {
       jsonrpc: "2.0",
@@ -616,7 +717,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       return c.json(
         {
           error: "SPONSOR_OPEN_FAILED",
-          message: msg,
+          message: "Fee-bumped Factory::open submission failed; verify account balance and retry.",
         },
         502,
       );
@@ -790,17 +891,20 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    if (parsed.data.openTxHash) {
-      const seg = config.network === "mainnet" ? "public" : "testnet";
-      await store.appendTx({
-        type: "open",
-        channelId,
-        assetCode: assetMeta.code,
-        amountUnits: onChain.depositedUnits.toString(),
-        txHash: parsed.data.openTxHash,
-        explorerUrl: `https://stellar.expert/explorer/${seg}/tx/${parsed.data.openTxHash}`,
-        timestamp: new Date().toISOString(),
-      });
+    if (parsed.data.openTxHash && chain.verifyOpenTxHash) {
+      const txVerified = await chain.verifyOpenTxHash(parsed.data.openTxHash, channelId);
+      if (txVerified) {
+        const seg = config.network === "mainnet" ? "public" : "testnet";
+        await store.appendTx({
+          type: "open",
+          channelId,
+          assetCode: assetMeta.code,
+          amountUnits: onChain.depositedUnits.toString(),
+          txHash: parsed.data.openTxHash,
+          explorerUrl: `https://stellar.expert/explorer/${seg}/tx/${parsed.data.openTxHash}`,
+          timestamp: new Date().toISOString(),
+        });
+      }
     }
 
     return c.json({ channel: regResult.record }, 201);
@@ -1654,10 +1758,11 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      console.error("[inferenx-gateway] Image generation failed:", msg);
       return c.json(
         {
           error: "IMAGE_GENERATION_FAILED",
-          message: msg.slice(0, 300),
+          message: "Upstream image generation failed; please retry or select another model.",
         },
         502,
       );

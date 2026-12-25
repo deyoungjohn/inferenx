@@ -12,6 +12,24 @@ export const AccountPublicKeySchema = z
   .string()
   .regex(/^G[A-Z2-7]{55}$/, "Must be a valid Stellar G... public key");
 
+const SafeImageUrlSchema = z
+  .string()
+  .min(1)
+  .max(2_000_000)
+  .refine(
+    (u) => u.startsWith("https://") || u.startsWith("data:image/"),
+    "image_url must be an https:// URL or data:image/ URI",
+  );
+
+const SafeVideoUrlSchema = z
+  .string()
+  .min(1)
+  .max(2_000_000)
+  .refine(
+    (u) => u.startsWith("https://") || u.startsWith("data:video/"),
+    "video_url must be an https:// URL or data:video/ URI",
+  );
+
 export const ChatContentPartSchema = z.union([
   z.object({
     type: z.literal("text"),
@@ -20,21 +38,21 @@ export const ChatContentPartSchema = z.union([
   z.object({
     type: z.literal("image_url"),
     image_url: z.object({
-      url: z.string().min(1),
+      url: SafeImageUrlSchema,
       detail: z.enum(["auto", "low", "high"]).optional(),
     }),
   }),
   z.object({
     type: z.literal("input_audio"),
     input_audio: z.object({
-      data: z.string().min(1),
-      format: z.string().min(1),
+      data: z.string().min(1).max(700_000),
+      format: z.string().min(1).max(16),
     }),
   }),
   z.object({
     type: z.literal("video_url"),
     video_url: z.object({
-      url: z.string().min(1),
+      url: SafeVideoUrlSchema,
     }),
   }),
 ]);
@@ -47,9 +65,45 @@ export const ChatMessageSchema = z.object({
   name: z.string().optional(),
 });
 
+const BoundedChatMessagesSchema = z
+  .array(ChatMessageSchema)
+  .min(1)
+  .superRefine((messages, ctx) => {
+    let imageCount = 0;
+    let audioCount = 0;
+    let videoCount = 0;
+    for (const msg of messages) {
+      if (Array.isArray(msg.content)) {
+        for (const part of msg.content) {
+          if (part.type === "image_url") imageCount += 1;
+          else if (part.type === "input_audio") audioCount += 1;
+          else if (part.type === "video_url") videoCount += 1;
+        }
+      }
+    }
+    if (imageCount > 4) {
+      ctx.addIssue({
+        code: "custom",
+        message: "At most 4 image_url parts are allowed per chat request.",
+      });
+    }
+    if (audioCount > 1) {
+      ctx.addIssue({
+        code: "custom",
+        message: "At most 1 input_audio part is allowed per chat request.",
+      });
+    }
+    if (videoCount > 1) {
+      ctx.addIssue({
+        code: "custom",
+        message: "At most 1 video_url part is allowed per chat request.",
+      });
+    }
+  });
+
 export const ChatCompletionRequestSchema = z.object({
   model: z.string().min(1),
-  messages: z.array(ChatMessageSchema).min(1),
+  messages: BoundedChatMessagesSchema,
   stream: z.boolean().optional().default(false),
   temperature: z.number().min(0).max(2).optional(),
   max_tokens: z.number().int().positive().max(128_000).optional(),
@@ -62,13 +116,17 @@ export const ChatCompletionRequestSchema = z.object({
 
 export type ChatCompletionRequest = z.infer<typeof ChatCompletionRequestSchema>;
 
+export const ALLOWED_IMAGE_ASPECT_RATIOS = ["1:1", "4:3", "3:4", "16:9", "9:16"] as const;
+export const ALLOWED_IMAGE_RESOLUTIONS = ["1K"] as const;
+export const ALLOWED_IMAGE_SIZES = ["512x512", "1024x1024"] as const;
+
 export const ImageGenerationRequestSchema = z.object({
   model: z.string().min(1),
   prompt: z.string().min(1).max(4000),
   n: z.number().int().min(1).max(4).optional().default(1),
-  aspect_ratio: z.string().min(1).max(16).optional(),
-  resolution: z.string().min(1).max(16).optional(),
-  size: z.string().min(1).max(32).optional(),
+  aspect_ratio: z.enum(ALLOWED_IMAGE_ASPECT_RATIOS).optional(),
+  resolution: z.enum(ALLOWED_IMAGE_RESOLUTIONS).optional(),
+  size: z.enum(ALLOWED_IMAGE_SIZES).optional(),
   response_format: z.enum(["b64_json", "url"]).optional().default("b64_json"),
 });
 

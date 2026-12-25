@@ -55,11 +55,11 @@ export function estimateMessagesPromptTokens(messages: ChatMessage[]): number {
         if (part.type === "text") {
           total += estimateTextTokens(part.text);
         } else if (part.type === "image_url") {
-          total += 1_000;
+          total += 1_600;
         } else if (part.type === "input_audio") {
-          total += 500;
+          total += 10_000;
         } else if (part.type === "video_url") {
-          total += 2_000;
+          total += 50_000;
         }
       }
     }

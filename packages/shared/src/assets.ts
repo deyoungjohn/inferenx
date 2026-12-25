@@ -90,7 +90,8 @@ export const MAINNET_STABLECOINS: readonly AssetMetadata[] = [
     allowlisted: true,
     hasClawback: false,
     hasAuthRequired: false,
-    enabled: true,
+    // R6-6: Disabled by default on Mainnet until EUR/USD FX conversion is implemented
+    enabled: false,
   },
   {
     code: "USDe",

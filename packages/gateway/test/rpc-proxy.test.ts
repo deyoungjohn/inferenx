@@ -1,8 +1,8 @@
-import { Keypair } from "@stellar/stellar-sdk";
+import { Account, Contract, Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { createGatewayApp } from "../src/app.js";
 import type { ChainChannelService } from "../src/chain-channel.js";
-import { loadGatewayConfig } from "../src/config.js";
+import { TESTNET_DEFAULTS, loadGatewayConfig } from "../src/config.js";
 import { InMemoryChannelStore } from "../src/store.js";
 import { MockUpstreamProvider } from "../src/upstream.js";
 
@@ -162,11 +162,21 @@ describe("Restricted Paid RPC Fallback Proxy (POST /v1/rpc)", () => {
       okFetch,
     );
 
-    const postRpc = (method: string) =>
+    const sampleKp = Keypair.random();
+    const factoryTx = new TransactionBuilder(new Account(sampleKp.publicKey(), "1"), {
+      fee: "100",
+      networkPassphrase: TESTNET_DEFAULTS.networkPassphrase,
+    })
+      .addOperation(new Contract(TESTNET_DEFAULTS.channelFactoryContract).call("open"))
+      .setTimeout(60)
+      .build();
+    const factoryTxXdr = factoryTx.toXDR();
+
+    const postRpc = (method: string, params?: Record<string, unknown>) =>
       app.request("http://localhost:8787/v1/rpc", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...(params ? { params } : {}) }),
       });
 
     // 2 reads allowed, 3rd rate-limited
@@ -178,8 +188,8 @@ describe("Restricted Paid RPC Fallback Proxy (POST /v1/rpc)", () => {
     expect(((await readLimited.json()) as { error: string }).error).toBe("RPC_RATE_LIMITED");
 
     // sendTransaction has its own stricter bucket (1 allowed, 2nd rate-limited)
-    expect((await postRpc("sendTransaction")).status).toBe(200);
-    const sendLimited = await postRpc("sendTransaction");
+    expect((await postRpc("sendTransaction", { transaction: factoryTxXdr })).status).toBe(200);
+    const sendLimited = await postRpc("sendTransaction", { transaction: factoryTxXdr });
     expect(sendLimited.status).toBe(429);
     expect(((await sendLimited.json()) as { error: string }).error).toBe("RPC_RATE_LIMITED");
 

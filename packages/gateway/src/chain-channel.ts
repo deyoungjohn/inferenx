@@ -146,9 +146,9 @@ export function validateSponsoredOpenTransaction(
 
   const envelope = parsed.toEnvelope();
   const xdrOps =
-    envelope.switch().name === "envelopeTypeTx"
+    envelope.arm() === "v1" && "v1" in envelope
       ? envelope.v1().tx().operations()
-      : envelope.switch().name === "envelopeTypeTxV0"
+      : envelope.arm() === "v0" && "v0" in envelope
         ? envelope.v0().tx().operations()
         : [];
   if (xdrOps.length !== 1) {

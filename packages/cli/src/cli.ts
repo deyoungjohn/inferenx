@@ -70,7 +70,7 @@ function readSecretFlagOrFile(
     );
     return direct;
   }
-  return process.env[envVar] ?? fallback;
+  return fallback || process.env[envVar] || "";
 }
 
 function getStringFlag(
@@ -138,14 +138,14 @@ export async function runCli(
 
   const gatewayUrl =
     getStringFlag(flags, "gateway") ??
-    process.env.INFERENX_GATEWAY_URL ??
     saved?.gatewayUrl ??
+    process.env.INFERENX_GATEWAY_URL ??
     "http://localhost:8787";
 
   const networkRaw =
     getStringFlag(flags, "network") ??
-    process.env.CHAIN_NETWORK ??
     saved?.network ??
+    process.env.CHAIN_NETWORK ??
     "testnet";
   const network: L1Network = networkRaw === "mainnet" ? "mainnet" : "testnet";
 

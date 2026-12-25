@@ -193,28 +193,40 @@ export async function submitContractOperation(
   signer: Keypair,
   operation: ReturnType<Contract["call"]>,
 ): Promise<{ txHash: string; explorerUrl: string; returnValue?: unknown }> {
-  const prepared = await withRpcFallback(net, "prepareTransaction", async (server) => {
-    const account = await server.getAccount(signer.publicKey());
-    const rawTx = new TransactionBuilder(account, {
-      fee: net.network === "mainnet" ? "100000" : "10000",
-      networkPassphrase: net.networkPassphrase,
-    })
-      .addOperation(operation)
-      .setTimeout(60)
-      .build();
-    return server.prepareTransaction(rawTx);
-  });
+  let sendRes: rpc.Api.SendTransactionResponse | undefined;
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    const prepared = await withRpcFallback(net, "prepareTransaction", async (server) => {
+      const account = await server.getAccount(signer.publicKey());
+      const rawTx = new TransactionBuilder(account, {
+        fee: net.network === "mainnet" ? "100000" : "10000",
+        networkPassphrase: net.networkPassphrase,
+      })
+        .addOperation(operation)
+        .setTimeout(60)
+        .build();
+      return server.prepareTransaction(rawTx);
+    });
 
-  prepared.sign(signer);
-  const sendRes = await withRpcFallback(net, "sendTransaction", async (server) => {
-    const res = await server.sendTransaction(prepared);
-    if (res.status === "TRY_AGAIN_LATER") {
-      throw new Error(`Contract sendTransaction failed (TRY_AGAIN_LATER): ${JSON.stringify(res)}`);
+    prepared.sign(signer);
+    sendRes = await withRpcFallback(net, "sendTransaction", async (server) => {
+      const res = await server.sendTransaction(prepared);
+      if (res.status === "TRY_AGAIN_LATER") {
+        throw new Error(`Contract sendTransaction failed (TRY_AGAIN_LATER): ${JSON.stringify(res)}`);
+      }
+      return res;
+    });
+    if (sendRes.status !== "ERROR" && sendRes.status !== "TRY_AGAIN_LATER") {
+      break;
     }
-    return res;
-  });
-  if (sendRes.status === "ERROR" || sendRes.status === "TRY_AGAIN_LATER") {
-    throw new Error(`Contract sendTransaction failed (${sendRes.status}): ${JSON.stringify(sendRes)}`);
+    const serialized = JSON.stringify(sendRes);
+    const isSeqLag = serialized.includes("tx_bad_seq") || sendRes.status === "TRY_AGAIN_LATER";
+    if (!isSeqLag || attempt === 4) {
+      throw new Error(`Contract sendTransaction failed (${sendRes.status}): ${serialized}`);
+    }
+    await new Promise((r) => setTimeout(r, 3_000));
+  }
+  if (!sendRes) {
+    throw new Error("Contract sendTransaction did not return a response");
   }
 
   for (let i = 0; i < 40; i += 1) {

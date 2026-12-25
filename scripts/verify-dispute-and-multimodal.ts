@@ -200,6 +200,7 @@ async function main() {
     console.log(`  Dispute Channel: ${disputeCh.channelId}`);
     console.log(`  Open Tx:         ${disputeCh.explorerUrl}`);
 
+    await new Promise((r) => setTimeout(r, 3_500));
     const cs = await client.closeStart({ channelId: disputeCh.channelId, funderKeypair });
     console.log(`  Close-Start Tx:  ${cs.explorerUrl}`);
     const rf = await waitAndRefund(client, disputeCh.channelId, funderKeypair);

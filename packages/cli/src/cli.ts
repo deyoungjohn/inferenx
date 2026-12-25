@@ -136,7 +136,9 @@ export async function runCli(
   }
 
   const sessionPath = getStringFlag(flags, "session") ?? defaultSessionPath();
-  const saved = loadSession(sessionPath);
+  const rawSaved = loadSession(sessionPath);
+  const explicitNet = getStringFlag(flags, "network");
+  const saved = explicitNet && rawSaved?.network && rawSaved.network !== explicitNet ? null : rawSaved;
 
   const gatewayUrl =
     getStringFlag(flags, "gateway") ??

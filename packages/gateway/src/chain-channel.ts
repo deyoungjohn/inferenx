@@ -144,19 +144,23 @@ export function validateSponsoredOpenTransaction(
     );
   }
 
-  const op = parsed.operations[0] as {
-    type?: string;
-    func?: {
-      switch?: () => { name?: string };
-      invokeContract?: () => {
-        contractAddress: () => Parameters<typeof Address.fromScAddress>[0];
-        functionName: () => Buffer | Uint8Array;
-        args: () => Parameters<typeof scValToNative>[0][];
-      };
-    };
-  };
+  const envelope = parsed.toEnvelope();
+  const xdrOps =
+    envelope.switch().name === "envelopeTypeTx"
+      ? envelope.v1().tx().operations()
+      : envelope.switch().name === "envelopeTypeTxV0"
+        ? envelope.v0().tx().operations()
+        : [];
+  if (xdrOps.length !== 1) {
+    throw new SponsoredOpenValidationError(
+      "INVALID_OPERATION_COUNT",
+      `Sponsored transaction must contain exactly 1 operation (found ${xdrOps.length}).`,
+      400,
+    );
+  }
 
-  if (op.type !== "invokeHostFunction" || !op.func || op.func.switch?.().name !== "hostFunctionTypeInvokeContract") {
+  const opBody = xdrOps[0]!.body();
+  if (opBody.arm() !== "invokeHostFunctionOp") {
     throw new SponsoredOpenValidationError(
       "UNSUPPORTED_OPERATION",
       "Only Soroban InvokeContract calls to Factory::open are eligible for fee-bump sponsorship.",
@@ -164,14 +168,16 @@ export function validateSponsoredOpenTransaction(
     );
   }
 
-  const invokeArgs = op.func.invokeContract?.();
-  if (!invokeArgs) {
+  const hostFn = opBody.invokeHostFunctionOp().hostFunction();
+  if (hostFn.arm() !== "invokeContract") {
     throw new SponsoredOpenValidationError(
       "UNSUPPORTED_OPERATION",
-      "Missing InvokeContract payload in InvokeHostFunction operation.",
+      "Only Soroban InvokeContract calls to Factory::open are eligible for fee-bump sponsorship.",
       400,
     );
   }
+
+  const invokeArgs = hostFn.invokeContract();
 
   const targetContractId = Address.fromScAddress(invokeArgs.contractAddress()).toString();
   if (targetContractId !== config.channelFactoryContract) {

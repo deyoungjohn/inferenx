@@ -511,9 +511,8 @@ export async function runCli(
           io.stdout(`refund() confirmed! Remaining deposit reclaimed.\n`);
           io.stdout(`  Refund Tx: ${refundRes.explorerUrl}\n`);
           return 0;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          io.stderr(`  [attempt ${attempt}/${maxAttempts}] waiting (${msg.slice(0, 80)})...\n`);
+        } catch {
+          io.stderr(`  [attempt ${attempt}/${maxAttempts}] waiting for refund_waiting_period...\n`);
         }
       }
       throw new Error("Timed out waiting for refund_waiting_period to elapse.");

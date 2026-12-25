@@ -3,9 +3,49 @@ import type { L1Network } from "@inferenx/shared";
 const MAINNET_HORIZON_URL = "https://horizon.stellar.org";
 const MAINNET_EURC_ISSUER = "GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2";
 const MAINNET_USDC_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
-const PROBE_EURC_AMOUNT = 100;
-const MIN_SANITY_USD_PER_EUR = 0.5;
-const MAX_SANITY_USD_PER_EUR = 2.0;
+const PROBE_AMOUNT = 100;
+
+interface DexAssetSpec {
+  minSanityUsd: number;
+  maxSanityUsd: number;
+  strictSendQuery: string;
+  orderBookQuery: string;
+}
+
+const MAINNET_DEX_ASSETS: Record<string, DexAssetSpec> = {
+  EURC: {
+    minSanityUsd: 0.5,
+    maxSanityUsd: 2.0,
+    strictSendQuery:
+      `source_asset_type=credit_alphanum4` +
+      `&source_asset_code=EURC` +
+      `&source_asset_issuer=${MAINNET_EURC_ISSUER}` +
+      `&source_amount=${PROBE_AMOUNT}` +
+      `&destination_assets=USDC:${MAINNET_USDC_ISSUER}`,
+    orderBookQuery:
+      `selling_asset_type=credit_alphanum4` +
+      `&selling_asset_code=EURC` +
+      `&selling_asset_issuer=${MAINNET_EURC_ISSUER}` +
+      `&buying_asset_type=credit_alphanum4` +
+      `&buying_asset_code=USDC` +
+      `&buying_asset_issuer=${MAINNET_USDC_ISSUER}` +
+      `&limit=1`,
+  },
+  XLM: {
+    minSanityUsd: 0.01,
+    maxSanityUsd: 20.0,
+    strictSendQuery:
+      `source_asset_type=native` +
+      `&source_amount=${PROBE_AMOUNT}` +
+      `&destination_assets=USDC:${MAINNET_USDC_ISSUER}`,
+    orderBookQuery:
+      `selling_asset_type=native` +
+      `&buying_asset_type=credit_alphanum4` +
+      `&buying_asset_code=USDC` +
+      `&buying_asset_issuer=${MAINNET_USDC_ISSUER}` +
+      `&limit=1`,
+  },
+};
 
 export interface FxQuote {
   assetCode: string;
@@ -35,8 +75,9 @@ export interface FxRateService {
  * into channel asset 7-decimal units using integer ceiling division so the
  * gateway never under-bills on fractional stroops.
  *
- * Example: if 1 EURC = $1.10 USD (`usdPerAsset = 1.10`), a $1.10 USD prompt
- * (`11_000_000n`) converts to `10_000_000n` (1.00 EURC).
+ * Examples:
+ * - 1 EURC = $1.10 USD (`usdPerAsset = 1.10`): $1.10 USD (`11_000_000n`) -> `10_000_000n` (1.00 EURC).
+ * - 1 XLM  = $0.25 USD (`usdPerAsset = 0.25`): $1.00 USD (`10_000_000n`) -> `40_000_000n` (4.00 XLM).
  */
 export function convertUsdUnitsToAssetUnits(usdUnits: bigint, usdPerAsset: number): bigint {
   if (usdUnits <= 0n) return 0n;
@@ -60,10 +101,11 @@ export interface StellarDexFxOptions {
 }
 
 /**
- * Lightweight, keyless Stellar-native FX oracle for non-USD Mainnet stablecoins.
- * Queries Stellar Mainnet Horizon DEX + AMM paths (`EURC -> USDC`) with a strict
- * sanity band and hard staleness ceiling (fails closed if Horizon is unreachable
- * past `maxStaleMs`, preventing silent 1:1 fallback arbitrage).
+ * Lightweight, keyless Stellar-native FX oracle for non-USD Mainnet assets
+ * (`EURC` and native `XLM`). Queries Stellar Mainnet Horizon DEX + AMM paths
+ * (`<ASSET> -> USDC`) with a strict sanity band and hard staleness ceiling
+ * (fails closed if Horizon is unreachable past `maxStaleMs`, preventing silent
+ * 1:1 fallback arbitrage).
  */
 export class StellarDexFxService implements FxRateService {
   private readonly horizonUrl: string;
@@ -71,7 +113,7 @@ export class StellarDexFxService implements FxRateService {
   private readonly maxStaleMs: number;
   private readonly fetchFn: typeof fetch;
   private readonly nowFn: () => number;
-  private eurcCache: FxQuote | null = null;
+  private readonly cache = new Map<string, FxQuote>();
 
   constructor(options: StellarDexFxOptions = {}) {
     this.horizonUrl = (options.horizonUrl ?? MAINNET_HORIZON_URL).replace(/\/+$/, "");
@@ -82,10 +124,12 @@ export class StellarDexFxService implements FxRateService {
   }
 
   async getUsdPerAsset(assetCode: string, network: L1Network): Promise<FxQuote> {
-    const code = assetCode.trim().toUpperCase();
+    const rawCode = assetCode.trim().toUpperCase();
+    const code = rawCode === "NATIVE" ? "XLM" : rawCode;
     const now = this.nowFn();
+    const spec = network === "mainnet" ? MAINNET_DEX_ASSETS[code] : undefined;
 
-    if (network !== "mainnet" || code !== "EURC") {
+    if (!spec) {
       return {
         assetCode: code || "USDC",
         usdPerAsset: 1,
@@ -94,26 +138,28 @@ export class StellarDexFxService implements FxRateService {
       };
     }
 
-    if (this.eurcCache && now - this.eurcCache.fetchedAtMs <= this.cacheTtlMs) {
-      return this.eurcCache;
+    const cached = this.cache.get(code);
+    if (cached && now - cached.fetchedAtMs <= this.cacheTtlMs) {
+      return cached;
     }
 
     try {
-      const rate = await this.fetchMainnetEurcUsdRate();
-      this.eurcCache = {
-        assetCode: "EURC",
+      const rate = await this.fetchMainnetDexUsdRate(code, spec);
+      const quote: FxQuote = {
+        assetCode: code,
         usdPerAsset: rate,
         source: "stellar-mainnet-dex",
         fetchedAtMs: now,
       };
-      return this.eurcCache;
+      this.cache.set(code, quote);
+      return quote;
     } catch (err) {
-      if (this.eurcCache && now - this.eurcCache.fetchedAtMs <= this.maxStaleMs) {
-        return this.eurcCache;
+      if (cached && now - cached.fetchedAtMs <= this.maxStaleMs) {
+        return cached;
       }
       throw new FxRateUnavailableError(
         "FX_RATE_STALE",
-        `EURC/USDC FX rate unavailable or stale from Stellar Mainnet DEX: ${
+        `${code}/USDC FX rate unavailable or stale from Stellar Mainnet DEX: ${
           err instanceof Error ? err.message : String(err)
         }`,
         503,
@@ -121,15 +167,8 @@ export class StellarDexFxService implements FxRateService {
     }
   }
 
-  private async fetchMainnetEurcUsdRate(): Promise<number> {
-    const strictSendUrl =
-      `${this.horizonUrl}/paths/strict-send` +
-      `?source_asset_type=credit_alphanum4` +
-      `&source_asset_code=EURC` +
-      `&source_asset_issuer=${MAINNET_EURC_ISSUER}` +
-      `&source_amount=${PROBE_EURC_AMOUNT}` +
-      `&destination_assets=USDC:${MAINNET_USDC_ISSUER}`;
-
+  private async fetchMainnetDexUsdRate(code: string, spec: DexAssetSpec): Promise<number> {
+    const strictSendUrl = `${this.horizonUrl}/paths/strict-send?${spec.strictSendQuery}`;
     const res = await this.fetchFn(strictSendUrl, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(5000),
@@ -146,38 +185,31 @@ export class StellarDexFxService implements FxRateService {
           bestDest = dest;
         }
       }
-      const rate = bestDest / PROBE_EURC_AMOUNT;
-      if (Number.isFinite(rate) && rate >= MIN_SANITY_USD_PER_EUR && rate <= MAX_SANITY_USD_PER_EUR) {
+      const rate = bestDest / PROBE_AMOUNT;
+      if (Number.isFinite(rate) && rate >= spec.minSanityUsd && rate <= spec.maxSanityUsd) {
         return rate;
       }
     }
 
     // Fallback to SDEX orderbook best bid if strict-send returned no liquidity path
-    const obUrl =
-      `${this.horizonUrl}/order_book` +
-      `?selling_asset_type=credit_alphanum4` +
-      `&selling_asset_code=EURC` +
-      `&selling_asset_issuer=${MAINNET_EURC_ISSUER}` +
-      `&buying_asset_type=credit_alphanum4` +
-      `&buying_asset_code=USDC` +
-      `&buying_asset_issuer=${MAINNET_USDC_ISSUER}` +
-      `&limit=1`;
-
+    const obUrl = `${this.horizonUrl}/order_book?${spec.orderBookQuery}`;
     const obRes = await this.fetchFn(obUrl, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(5000),
     });
     if (!obRes.ok) {
-      throw new Error(`Horizon FX query failed (HTTP ${obRes.status})`);
+      throw new Error(`Horizon ${code}/USDC FX query failed (HTTP ${obRes.status})`);
     }
     const ob = (await obRes.json()) as { bids?: Array<{ price?: string }> };
     const bidPrice = Number(ob.bids?.[0]?.price);
     if (
       !Number.isFinite(bidPrice) ||
-      bidPrice < MIN_SANITY_USD_PER_EUR ||
-      bidPrice > MAX_SANITY_USD_PER_EUR
+      bidPrice < spec.minSanityUsd ||
+      bidPrice > spec.maxSanityUsd
     ) {
-      throw new Error("Horizon EURC/USDC DEX quote outside sanity range [0.50, 2.00]");
+      throw new Error(
+        `Horizon ${code}/USDC DEX quote outside sanity range [${spec.minSanityUsd}, ${spec.maxSanityUsd}]`,
+      );
     }
     return bidPrice;
   }

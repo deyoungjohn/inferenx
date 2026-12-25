@@ -354,5 +354,28 @@ describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
     // Past maxStaleMs -> fails closed with FX_RATE_STALE (never falls back to 1:1)
     now += 60_000;
     await expect(fx.getUsdPerAsset("EURC", "mainnet")).rejects.toThrow(FxRateUnavailableError);
+
+    // Mainnet native XLM rail uses the same keyless Horizon DEX/AMM FX oracle
+    const xlm = MAINNET_STABLECOINS.find((a) => a.code === "XLM");
+    expect(xlm).toBeDefined();
+    expect(xlm?.contractId).toBe("CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA");
+    expect(xlm?.enabled).toBe(true);
+    expect(validateAssetForChannel(xlm!).valid).toBe(true);
+    // 1 XLM = $0.25 USD -> $1.00 USD prompt costs 4.00 XLM
+    expect(convertUsdUnitsToAssetUnits(10_000_000n, 0.25)).toBe(40_000_000n);
+
+    const xlmFx = new StellarDexFxService({
+      fetchFn: (async (url: string | URL | Request) => {
+        const href = String(url);
+        expect(href).toContain("source_asset_type=native");
+        return new Response(
+          JSON.stringify({ _embedded: { records: [{ destination_amount: "25.0000000" }] } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+    const xlmQuote = await xlmFx.getUsdPerAsset("XLM", "mainnet");
+    expect(xlmQuote.source).toBe("stellar-mainnet-dex");
+    expect(xlmQuote.usdPerAsset).toBeCloseTo(0.25, 6);
   });
 });

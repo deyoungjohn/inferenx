@@ -33,6 +33,10 @@ export interface GatewayConfig {
   autoSettleThresholdUnits: bigint;
   maxFeeBumpUnits: bigint;
   maxCloseSends: number;
+  sponsorOpenEnabled: boolean;
+  sponsorOpenRpm: number;
+  sponsorOpenDailyCap: number;
+  minSponsoredDepositUnits: bigint;
   upstreamProvider: "openrouter" | "workers_ai" | "ollama" | "mock";
   openRouterApiKey: string;
   redisUrl: string;
@@ -226,6 +230,21 @@ export function loadGatewayConfig(
     autoSettleThresholdUnits: BigInt(env.AUTO_SETTLE_THRESHOLD_UNITS ?? "20000000"),
     maxFeeBumpUnits: BigInt(env.MAX_FEE_BUMP_UNITS ?? "1000000"),
     maxCloseSends: Number(env.MAX_CLOSE_SENDS ?? "10"),
+    sponsorOpenEnabled:
+      env.SPONSOR_OPEN_ENABLED === "false"
+        ? false
+        : env.SPONSOR_OPEN_ENABLED === "true"
+          ? Boolean(gatewaySignerSecretKey)
+          : Boolean(gatewaySignerSecretKey),
+    sponsorOpenRpm: parsePositiveInt(env.SPONSOR_OPEN_RPM, 5, 1),
+    sponsorOpenDailyCap: parsePositiveInt(
+      env.SPONSOR_OPEN_DAILY_CAP,
+      network === "mainnet" ? 100 : 500,
+      1,
+    ),
+    minSponsoredDepositUnits: BigInt(
+      env.MIN_SPONSORED_DEPOSIT_UNITS ?? (network === "mainnet" ? "500000" : "100000"),
+    ),
     upstreamProvider,
     openRouterApiKey: env.OPENROUTER_API_KEY ?? "",
     redisUrl: env.REDIS_URL ?? "",

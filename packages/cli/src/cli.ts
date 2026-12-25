@@ -21,7 +21,8 @@ interface ParsedFlags {
 }
 
 export function parseArgv(argv: string[]): ParsedFlags {
-  const [command = "help", ...rest] = argv;
+  const normalized = argv[0] === "--" ? argv.slice(1) : argv;
+  const [command = "help", ...rest] = normalized;
   const positionals: string[] = [];
   const flags: Record<string, string | boolean> = {};
 
@@ -112,8 +113,7 @@ function printHelp(io: CliIo): void {
 }
 
 async function fundViaTestnetFaucet(publicKey: string): Promise<void> {
-  const faucetUrl = process.env.FAUCET_URL;
-  if (!faucetUrl) throw new Error("Set FAUCET_URL in .env to fund testnet accounts.");
+  const faucetUrl = process.env.FAUCET_URL?.trim() || "https://friendbot.stellar.org";
   const res = await fetch(`${faucetUrl.replace(/\/+$/, "")}/?addr=${encodeURIComponent(publicKey)}`);
   if (!res.ok) {
     throw new Error(`Testnet Faucet funding failed (${res.status}): ${await res.text()}`);
@@ -149,13 +149,32 @@ export async function runCli(
     "testnet";
   const network: L1Network = networkRaw === "mainnet" ? "mainnet" : "testnet";
 
+  const envNetworkRaw = process.env.CHAIN_NETWORK?.trim().toLowerCase();
+  const envPassphrase = process.env.CHAIN_NETWORK_PASSPHRASE ?? "";
+  const envRpc = process.env.CHAIN_RPC_URL ?? "";
+  const inferredEnvNetwork: L1Network | undefined =
+    envNetworkRaw === "mainnet" || envNetworkRaw === "testnet"
+      ? envNetworkRaw
+      : envPassphrase.includes("Public Global Stellar Network") || envRpc.toLowerCase().includes("mainnet")
+        ? "mainnet"
+        : envPassphrase.includes("Test SDF Network") || envRpc.toLowerCase().includes("testnet")
+          ? "testnet"
+          : undefined;
+  const envMatchesTargetNetwork = !inferredEnvNetwork || inferredEnvNetwork === network;
+  const rpcUrl =
+    getStringFlag(flags, "rpc-url") ??
+    (envMatchesTargetNetwork ? process.env.CHAIN_RPC_URL : undefined);
+  const networkPassphrase = envMatchesTargetNetwork
+    ? process.env.CHAIN_NETWORK_PASSPHRASE
+    : undefined;
+
   const client =
     io.client ??
     new InferenxClient({
       gatewayUrl,
       network,
-      rpcUrl: process.env.CHAIN_RPC_URL,
-      networkPassphrase: process.env.CHAIN_NETWORK_PASSPHRASE,
+      rpcUrl,
+      networkPassphrase,
     });
 
   if (command === "models") {
@@ -200,7 +219,13 @@ export async function runCli(
     const depositDecimal = getStringFlag(flags, "deposit", "1.0")!;
     const depositUnits = parseDecimalToUnits(depositDecimal);
     const useTestnetFaucet = Boolean(flags.faucet);
-    let funderSecret = readSecretFlagOrFile(flags, "funder-secret", "funder-secret-file", "INFERENX_FUNDER_SECRET", "", io.stderr);
+    const hasExplicitSecretFlag = Boolean(
+      getStringFlag(flags, "funder-secret") || getStringFlag(flags, "funder-secret-file"),
+    );
+    let funderSecret =
+      useTestnetFaucet && network === "testnet" && !hasExplicitSecretFlag
+        ? ""
+        : readSecretFlagOrFile(flags, "funder-secret", "funder-secret-file", "INFERENX_FUNDER_SECRET", "", io.stderr);
 
     let funderKeypair: Keypair;
     if (funderSecret) {

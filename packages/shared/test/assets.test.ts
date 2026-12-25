@@ -102,6 +102,7 @@ describe("SEP-41 asset registry and validation", () => {
       "USDT0",
       "EURC",
       "USDe",
+      "XLM",
     ]);
   });
 });

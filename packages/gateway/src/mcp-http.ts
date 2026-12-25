@@ -20,6 +20,12 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import type { ChainChannelService } from "./chain-channel.js";
 import type { GatewayConfig } from "./config.js";
+import {
+  FxRateUnavailableError,
+  StellarDexFxService,
+  convertUsdUnitsToAssetUnits,
+  type FxRateService,
+} from "./fx.js";
 import { type ModelCatalog, serializeModelPricing } from "./models.js";
 import { runNonStreamingCompletion } from "./sse-meter.js";
 import type { ChannelStore } from "./store.js";
@@ -32,6 +38,7 @@ export interface McpHttpDeps {
   upstream: UpstreamProvider;
   modelCatalog: ModelCatalog;
   receiptSigner: Keypair;
+  fxService?: FxRateService;
 }
 
 interface JsonRpcRequest {
@@ -254,6 +261,7 @@ function toolErr(message: string) {
  */
 export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
   const { config, store, chain, upstream, modelCatalog, receiptSigner } = deps;
+  const fxService: FxRateService = deps.fxService ?? new StellarDexFxService();
   const faucetBuckets = new Map<string, { count: number; resetAt: number }>();
 
   app.get("/mcp", (c) => {
@@ -637,12 +645,27 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             ...(systemPrompt ? [{ role: "system" as const, content: systemPrompt }] : []),
             { role: "user" as const, content: prompt },
           ];
+          let usdPerAsset = 1;
+          try {
+            const quote = await fxService.getUsdPerAsset(stored.assetCode, config.network);
+            usdPerAsset = quote.usdPerAsset;
+          } catch (err) {
+            const msg =
+              err instanceof FxRateUnavailableError
+                ? err.message
+                : "FX rate unavailable for channel asset";
+            return c.json(jsonRpcOk(id, toolErr(msg)), 200);
+          }
+
           const promptTokensEstimate = estimateMessagesPromptTokens(messages);
-          const turnCostUnits = calculateTokenCostUnits(
-            promptTokensEstimate,
-            maxTokens,
-            model.inputPriceUnitsPer1M,
-            model.outputPriceUnitsPer1M,
+          const turnCostUnits = convertUsdUnitsToAssetUnits(
+            calculateTokenCostUnits(
+              promptTokensEstimate,
+              maxTokens,
+              model.inputPriceUnitsPer1M,
+              model.outputPriceUnitsPer1M,
+            ),
+            usdPerAsset,
           );
 
           const reservation = await store.reserveBudget(channelId, turnCostUnits);
@@ -667,6 +690,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             request: { model: model.id, messages, maxTokens },
             promptTokensEstimate,
             reservedUnits: turnCostUnits,
+            usdPerAsset,
             store,
             upstream,
             receiptSigner,

@@ -6,6 +6,7 @@ import {
   type SignedMppReceipt,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
+import { convertUsdUnitsToAssetUnits } from "./fx.js";
 import type { InternalModelConfig } from "./models.js";
 import type { ChannelStore } from "./store.js";
 import type { UpstreamChatRequest, UpstreamProvider } from "./upstream.js";
@@ -82,6 +83,7 @@ export interface StreamMeterContext {
   mode: "stream-checkpoint" | "turn-based";
   promptTokensEstimate: number;
   reservedUnits?: bigint;
+  usdPerAsset?: number;
   store: ChannelStore;
   upstream: UpstreamProvider;
   commitNotifier: CommitNotifier;
@@ -222,11 +224,14 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
             // Mode A: enforce mid-stream checkpoints with atomic incremental reservation (R4-4)
             if (ctx.mode === "stream-checkpoint" && emittedTokens >= nextCheckpointAt) {
               const targetOutputTokens = emittedTokens + ctx.metering.checkpointIntervalTokens;
-              const projectedTurnCost = calculateTokenCostUnits(
-                ctx.promptTokensEstimate,
-                targetOutputTokens,
-                ctx.model.inputPriceUnitsPer1M,
-                ctx.model.outputPriceUnitsPer1M,
+              const projectedTurnCost = convertUsdUnitsToAssetUnits(
+                calculateTokenCostUnits(
+                  ctx.promptTokensEstimate,
+                  targetOutputTokens,
+                  ctx.model.inputPriceUnitsPer1M,
+                  ctx.model.outputPriceUnitsPer1M,
+                ),
+                ctx.usdPerAsset ?? 1,
               );
               const additionalReserveNeeded =
                 projectedTurnCost > totalReservedUnits
@@ -312,11 +317,14 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         }
 
         // Exact BigInt reconciliation
-        const exactCostUnits = calculateTokenCostUnits(
-          finalPromptTokens,
-          finalCompletionTokens,
-          ctx.model.inputPriceUnitsPer1M,
-          ctx.model.outputPriceUnitsPer1M,
+        const exactCostUnits = convertUsdUnitsToAssetUnits(
+          calculateTokenCostUnits(
+            finalPromptTokens,
+            finalCompletionTokens,
+            ctx.model.inputPriceUnitsPer1M,
+            ctx.model.outputPriceUnitsPer1M,
+          ),
+          ctx.usdPerAsset ?? 1,
         );
 
         const updatedChannel = await ctx.store.reconcileBudget(
@@ -353,11 +361,14 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
             : Math.max(finalCompletionTokens, emittedTokens);
           const partialCost =
             billedCompletion > 0
-              ? calculateTokenCostUnits(
-                  finalPromptTokens,
-                  billedCompletion,
-                  ctx.model.inputPriceUnitsPer1M,
-                  ctx.model.outputPriceUnitsPer1M,
+              ? convertUsdUnitsToAssetUnits(
+                  calculateTokenCostUnits(
+                    finalPromptTokens,
+                    billedCompletion,
+                    ctx.model.inputPriceUnitsPer1M,
+                    ctx.model.outputPriceUnitsPer1M,
+                  ),
+                  ctx.usdPerAsset ?? 1,
                 )
               : 0n;
           await ctx.store
@@ -385,11 +396,14 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
             : Math.max(finalCompletionTokens, emittedTokens);
           const partialCost =
             billedCompletion > 0
-              ? calculateTokenCostUnits(
-                  finalPromptTokens,
-                  billedCompletion,
-                  ctx.model.inputPriceUnitsPer1M,
-                  ctx.model.outputPriceUnitsPer1M,
+              ? convertUsdUnitsToAssetUnits(
+                  calculateTokenCostUnits(
+                    finalPromptTokens,
+                    billedCompletion,
+                    ctx.model.inputPriceUnitsPer1M,
+                    ctx.model.outputPriceUnitsPer1M,
+                  ),
+                  ctx.usdPerAsset ?? 1,
                 )
               : 0n;
           await ctx.store
@@ -422,6 +436,7 @@ export async function runNonStreamingCompletion(ctx: {
   request: UpstreamChatRequest;
   promptTokensEstimate: number;
   reservedUnits?: bigint;
+  usdPerAsset?: number;
   store: ChannelStore;
   upstream: UpstreamProvider;
   receiptSigner: Keypair;
@@ -449,11 +464,14 @@ export async function runNonStreamingCompletion(ctx: {
       }
     }
 
-    const exactCostUnits = calculateTokenCostUnits(
-      promptTokens,
-      completionTokens,
-      ctx.model.inputPriceUnitsPer1M,
-      ctx.model.outputPriceUnitsPer1M,
+    const exactCostUnits = convertUsdUnitsToAssetUnits(
+      calculateTokenCostUnits(
+        promptTokens,
+        completionTokens,
+        ctx.model.inputPriceUnitsPer1M,
+        ctx.model.outputPriceUnitsPer1M,
+      ),
+      ctx.usdPerAsset ?? 1,
     );
 
     const updated = await ctx.store.reconcileBudget(

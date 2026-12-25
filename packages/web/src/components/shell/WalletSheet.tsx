@@ -70,10 +70,15 @@ const FALLBACK_ASSETS_BY_NETWORK: Record<NetworkMode, AssetSelectOption[]> = {
       label: "EURC (Circle)",
       contractId: "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV",
     },
+    {
+      code: "USDe",
+      label: "USDe (Ethena)",
+      contractId: "CCNOV6XVI2O5BSTA3232GIRUQULDEBV7IWGKM6QKI6II5OIIQTU24JJN",
+    },
   ],
   testnet: [
     {
-      code: "NATIVE",
+      code: "XLM",
       label: "XLM (Testnet)",
       contractId: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
     },
@@ -167,8 +172,8 @@ export function WalletSheet({
         const mapped: AssetSelectOption[] =
           liveAssets.length > 0
             ? liveAssets.map((a: GatewayAsset) => ({
-                code: a.code,
-                label: a.code === "NATIVE" ? "XLM (Testnet)" : `${a.code} (${a.name.replace(/\s*\([^)]*\)/, "")})`,
+                code: a.code === "NATIVE" ? "XLM" : a.code,
+                label: a.code === "NATIVE" || a.code === "XLM" ? "XLM (Testnet)" : `${a.code} (${a.name.replace(/\s*\([^)]*\)/, "")})`,
                 contractId: a.contractId,
               }))
             : FALLBACK_ASSETS_BY_NETWORK[h.network];

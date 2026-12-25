@@ -52,7 +52,7 @@ export async function runSweepOnce(params: {
 
       if (onChain.closeEffectiveAtLedger !== null) {
         await store.updateOnChainSnapshot(ch.channelId, {
-          depositedUnits: onChain.depositedUnits.toString(),
+          depositedUnits: onChain.depositedUnits > BigInt(ch.depositedUnits || "0") ? onChain.depositedUnits.toString() : ch.depositedUnits,
           withdrawnUnits: effectiveWithdrawn.toString(),
           closeEffectiveAtLedger: onChain.closeEffectiveAtLedger,
           status: "CLOSING",

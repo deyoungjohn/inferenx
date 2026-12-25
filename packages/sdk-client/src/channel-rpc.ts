@@ -49,7 +49,8 @@ export async function ensureAssetTrustline(params: {
   assetCode?: string;
   assetIssuer?: string;
 }): Promise<{ created: boolean; txHash?: string; explorerUrl?: string }> {
-  const code = params.assetCode?.trim();
+  const rawCode = params.assetCode?.trim();
+  const code = rawCode?.toUpperCase() === "USDE" ? "USDE" : rawCode;
   const issuer = params.assetIssuer?.trim();
   if (!code || !issuer || code.toUpperCase() === "NATIVE" || code.toUpperCase() === "XLM") {
     return { created: false };

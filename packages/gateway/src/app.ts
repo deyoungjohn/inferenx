@@ -490,7 +490,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           from: ch.funder,
           to: ch.recipient,
           token: ch.token,
-          assetCode: ch.assetCode,
+          assetCode: ch.assetCode === "NATIVE" ? "XLM" : ch.assetCode,
           commitmentKey: ch.commitmentKey,
           depositedUnits: ch.depositedUnits,
           withdrawnUnits: ch.withdrawnUnits,
@@ -709,8 +709,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
     try {
       const onChain = await chain.getOnChainState(channelId);
+      const preservedDeposited =
+        onChain.depositedUnits > BigInt(stored.depositedUnits || "0")
+          ? onChain.depositedUnits.toString()
+          : stored.depositedUnits;
       const refreshed = await store.updateOnChainSnapshot(channelId, {
-        depositedUnits: onChain.depositedUnits.toString(),
+        depositedUnits: preservedDeposited,
         withdrawnUnits: onChain.withdrawnUnits.toString(),
         closeEffectiveAtLedger: onChain.closeEffectiveAtLedger,
       });
@@ -722,8 +726,9 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         from: onChain.from,
         to: onChain.to,
         token: onChain.token,
+        assetCode: stored.assetCode === "NATIVE" ? "XLM" : stored.assetCode,
         commitmentKey: stored.commitmentKey,
-        depositedUnits: onChain.depositedUnits.toString(),
+        depositedUnits: preservedDeposited,
         withdrawnUnits: onChain.withdrawnUnits.toString(),
         balanceUnits: onChain.balanceUnits.toString(),
         latestCommittedUnits: stored.latestCommittedUnits,

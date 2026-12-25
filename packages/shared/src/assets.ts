@@ -1,7 +1,15 @@
 import { UNITS_DECIMALS } from "./pricing.js";
 
 export type L1Network = "testnet" | "mainnet";
-export type AssetCode = "USDC" | "EURC" | "PYUSD" | "USDT0" | "USDe" | "NATIVE";
+export type AssetCode = "USDC" | "EURC" | "PYUSD" | "USDT0" | "USDe" | "XLM" | "NATIVE";
+
+export function normalizeAssetCode(code?: string | null): string {
+  const trimmed = code?.trim();
+  if (!trimmed) return "";
+  if (trimmed.toUpperCase() === "NATIVE" || trimmed.toUpperCase() === "XLM") return "XLM";
+  if (trimmed.toUpperCase() === "USDE") return "USDe";
+  return trimmed;
+}
 
 export interface AssetMetadata {
   code: AssetCode;
@@ -84,11 +92,23 @@ export const MAINNET_STABLECOINS: readonly AssetMetadata[] = [
     hasAuthRequired: false,
     enabled: true,
   },
+  {
+    code: "USDe",
+    name: "Ethena USDe",
+    network: "mainnet",
+    contractId: "CCNOV6XVI2O5BSTA3232GIRUQULDEBV7IWGKM6QKI6II5OIIQTU24JJN",
+    issuer: "GDJ5BNU5NN6NQ54D7OX6NQTUYNBZ42CAT33QGM5BIQ2QIYADAC5ICH47",
+    decimals: UNITS_DECIMALS,
+    allowlisted: true,
+    hasClawback: false,
+    hasAuthRequired: false,
+    enabled: true,
+  },
 ] as const;
 
 export const TESTNET_ASSETS: readonly AssetMetadata[] = [
   {
-    code: "NATIVE",
+    code: "XLM",
     name: "Stellar Lumens (Testnet XLM)",
     network: "testnet",
     contractId: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",

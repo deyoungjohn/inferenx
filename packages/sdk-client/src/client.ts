@@ -280,7 +280,7 @@ export class InferenxClient {
           body: JSON.stringify({
             channelId: params.channelId,
             commitmentKey: params.commitmentKey,
-            assetCode: params.assetCode ?? (this.net.network === "mainnet" ? "USDC" : "NATIVE"),
+            assetCode: params.assetCode ?? (this.net.network === "mainnet" ? "USDC" : "XLM"),
             ...(params.openTxHash ? { openTxHash: params.openTxHash } : {}),
           }),
         });

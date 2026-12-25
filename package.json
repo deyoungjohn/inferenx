@@ -32,6 +32,9 @@
     "demo:agent": "tsx scripts/agent-demo.ts",
     "e2e:live": "tsx scripts/live-e2e.ts",
     "cli": "tsx packages/cli/src/bin.ts",
+    "checkout": "tsx packages/cli/src/stellar-checkout.ts",
+    "agent": "tsx packages/cli/src/bin.ts agent",
+    "plugin:install": "bash scripts/install-stellar-plugin.sh",
     "verify:dispute": "tsx scripts/verify-dispute-and-multimodal.ts"
   },
   "devDependencies": {

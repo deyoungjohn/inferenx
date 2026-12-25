@@ -635,6 +635,14 @@ export class InferenxClient {
               receipt = parsed as unknown as SignedMppReceipt;
               receiptVerified = verifyReceipt(receipt, params.expectedGatewayPublicKey);
               params.onReceipt?.(receipt, receiptVerified);
+            } else if (currentEvent === "error") {
+              const errMsg =
+                typeof parsed.message === "string"
+                  ? parsed.message
+                  : typeof parsed.error === "string"
+                    ? parsed.error
+                    : JSON.stringify(parsed);
+              throw new Error(`Upstream stream error: ${errMsg}`);
             } else {
               const choices = parsed.choices as
                 | Array<{ delta?: { content?: string }; finish_reason?: string | null }>

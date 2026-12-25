@@ -1,0 +1,317 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  InMemoryChannelStore,
+  createGatewayApp,
+  loadGatewayConfig,
+  type ChainChannelService,
+  type UpstreamChunk,
+  type UpstreamProvider,
+} from "@inferenx/gateway";
+import { InferenxClient } from "@inferenx/sdk-client";
+import { Keypair } from "@stellar/stellar-sdk";
+import { describe, expect, it } from "vitest";
+import { extractPartialFinishMarkdown, parseAgentActionJson } from "../src/agent.js";
+import { parseCheckoutArgv, runCheckoutCommand } from "../src/checkout-cmd.js";
+import { runCli } from "../src/cli.js";
+import { saveSession } from "../src/session.js";
+
+const CHANNEL_ID = "CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL";
+const ASSET_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+
+function makeInProcessFetch(app: ReturnType<typeof createGatewayApp>): typeof fetch {
+  return async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
+    const urlStr =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const path = urlStr.replace(/^https?:\/\/[^/]+/, "") || "/";
+    return app.request(path, init);
+  };
+}
+
+class ScriptedAgentUpstream implements UpstreamProvider {
+  readonly name = "scripted-agent-mock";
+  private turn = 0;
+
+  async *streamChatCompletion(): AsyncGenerator<UpstreamChunk> {
+    this.turn += 1;
+    let payload: string;
+    if (this.turn === 1) {
+      payload = JSON.stringify({
+        thought: "Inspect the workspace directory first.",
+        tool: "list_files",
+        args: { dir: "." },
+      });
+    } else if (this.turn === 2) {
+      payload = JSON.stringify({
+        thought: "Read the smart contract file to check policy checks.",
+        tool: "read_file",
+        args: { path: "policy.rs", start_line: 1, end_line: 50 },
+      });
+    } else if (this.turn === 3) {
+      payload = JSON.stringify({
+        thought: "Generate a technical architecture visual on the same channel.",
+        tool: "generate_visual",
+        args: { prompt: "AgentWallet policy guardrails diagram", filename: "guardrails.png" },
+      });
+    } else {
+      payload = JSON.stringify({
+        thought: "All evidence collected; produce final audit report.",
+        tool: "finish",
+        args: {
+          title: "Autonomous Policy Audit Report",
+          report_markdown:
+            "## Findings\n- Verified `policy.rs:1` enforces `daily_budget` and `approved_merchants` inside `__check_auth`.\n- No privilege escalation vectors found.",
+        },
+      });
+    }
+
+    const words = payload.match(/\S+\s*/g) ?? [payload];
+    for (const w of words) {
+      yield { type: "delta", content: w, tokensDelta: 1 };
+    }
+    yield {
+      type: "done",
+      finishReason: "stop",
+      promptTokens: 42 * this.turn,
+      completionTokens: words.length,
+    };
+  }
+}
+
+describe("stellar-checkout CLI plugin & autonomous agent", () => {
+  it("parses curl-style checkout arguments (-X, repeatable -H, -d, --wallet, --dry-run)", () => {
+    const parsed = parseCheckoutArgv([
+      "https://api.inferenx.incepture.dev/v1/chat/completions",
+      "-X",
+      "POST",
+      "-H",
+      "Accept: text/event-stream",
+      "-H",
+      "X-Custom: ok",
+      "-d",
+      '{"model":"openai/gpt-4o-mini"}',
+      "--source",
+      "inferenx-agent",
+      "--wallet",
+      CHANNEL_ID,
+      "--max-amount",
+      "0.25",
+      "--dry-run",
+    ]);
+
+    expect(parsed.url).toBe("https://api.inferenx.incepture.dev/v1/chat/completions");
+    expect(parsed.method).toBe("POST");
+    expect(parsed.headers).toEqual({
+      Accept: "text/event-stream",
+      "X-Custom": "ok",
+    });
+    expect(parsed.body).toBe('{"model":"openai/gpt-4o-mini"}');
+    expect(parsed.flags.source).toBe("inferenx-agent");
+    expect(parsed.flags.wallet).toBe(CHANNEL_ID);
+    expect(parsed.flags["max-amount"]).toBe("0.25");
+    expect(parsed.flags["dry-run"]).toBe(true);
+  });
+
+  it("supports --dry-run inspection of x402 v2 endpoints via checkout command", async () => {
+    const payTo = Keypair.random().publicKey();
+    const x402Challenge = {
+      x402Version: 2,
+      resource: { url: "https://merchant.example/quote" },
+      accepts: [
+        {
+          scheme: "exact",
+          network: "stellar:testnet",
+          asset: ASSET_ID,
+          amount: "50000",
+          payTo,
+          maxTimeoutSeconds: 60,
+          extra: {},
+        },
+      ],
+    };
+
+    const mockFetch: typeof fetch = async () =>
+      new Response("Payment Required", {
+        status: 402,
+        headers: {
+          "payment-required": Buffer.from(JSON.stringify(x402Challenge)).toString("base64"),
+        },
+      });
+
+    let out = "";
+    const code = await runCheckoutCommand(
+      ["https://merchant.example/quote", "--dry-run"],
+      {
+        stdout: (s) => {
+          out += s;
+        },
+        stderr: () => {},
+        fetchImpl: mockFetch,
+      },
+    );
+
+    expect(code).toBe(0);
+    const json = JSON.parse(out) as Record<string, unknown>;
+    expect(json.dryRun).toBe(true);
+    expect(json.protocol).toBe("x402-v2");
+    expect(json.recipient).toBe(payTo);
+    expect(json.amountUnits).toBe("50000");
+  });
+
+  it("parses fenced and raw JSON tool actions cleanly", () => {
+    const a1 = parseAgentActionJson('```json\n{"thought":"check","tool":"list_files","args":{"dir":"."}}\n```');
+    expect(a1?.tool).toBe("list_files");
+    expect(a1?.args).toEqual({ dir: "." });
+
+    const a2 = parseAgentActionJson('Sure: {"tool":"finish","args":{"title":"Done","report_markdown":"ok"}}');
+    expect(a2?.tool).toBe("finish");
+
+    const a3 = parseAgentActionJson(
+      'Checking files.<tool_call>read_file<arg_key>path</arg_key><arg_value>src/lib.rs</arg_value><arg_key>start_line</arg_key><arg_value>1</arg_value></tool_call>',
+    );
+    expect(a3?.tool).toBe("read_file");
+    expect(a3?.args).toEqual({ path: "src/lib.rs", start_line: 1 });
+
+    const partial = extractPartialFinishMarkdown(
+      '{"tool":"finish","args":{"title":"Partial Audit","report_markdown":"## Summary\\n- Found 0 bugs.',
+    );
+    expect(partial?.title).toBe("Partial Audit");
+    expect(partial?.markdown).toBe("## Summary\n- Found 0 bugs.");
+  });
+
+  it("runs a real multi-step tool-using agent (files + metered image + verified receipts) over one MPP channel", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "inferenx-agent-test-"));
+    const workspaceDir = join(tmpDir, "workspace");
+    const reportPath = join(tmpDir, "audit-report.md");
+    const sessionPath = join(tmpDir, "session.json");
+
+    try {
+      const gatewayKp = Keypair.random();
+      const funderKp = Keypair.random();
+      const commitmentKp = Keypair.random();
+
+      // Create real workspace files for the agent to inspect
+      const { mkdirSync } = await import("node:fs");
+      mkdirSync(workspaceDir, { recursive: true });
+      writeFileSync(
+        join(workspaceDir, "policy.rs"),
+        "pub fn check_auth(daily_budget: i128, approved_merchants: &[&str]) -> bool { daily_budget > 0 && !approved_merchants.is_empty() }\n",
+      );
+
+      const config = loadGatewayConfig({
+        NODE_ENV: "development",
+        CHAIN_NETWORK: "testnet",
+        GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
+        GATEWAY_SIGNER_SECRET_KEY: gatewayKp.secret(),
+        UPSTREAM_PROVIDER: "mock",
+      });
+
+      const chain: ChainChannelService = {
+        async getOnChainState() {
+          return {
+            from: CHANNEL_ID, // Smart Account contract address as channel funder!
+            to: gatewayKp.publicKey(),
+            token: ASSET_ID,
+            depositedUnits: 10_000_000n,
+            withdrawnUnits: 0n,
+            balanceUnits: 10_000_000n,
+            refundWaitingPeriodLedgers: 10,
+            closeEffectiveAtLedger: null,
+          };
+        },
+        async verifyCommitment() {
+          return { valid: true, closeEffectiveAtLedger: null };
+        },
+        async settleChannel() {
+          return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/a" };
+        },
+        async closeChannel() {
+          return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/b" };
+        },
+      };
+
+      const app = createGatewayApp({
+        config,
+        store: new InMemoryChannelStore(),
+        chain,
+        upstream: new ScriptedAgentUpstream(),
+        receiptSigner: gatewayKp,
+        metering: { checkpointIntervalTokens: 8, checkpointDeadlineMs: 1500, graceTokens: 4 },
+      });
+
+      const client = new InferenxClient({
+        gatewayUrl: "http://inferenx.local",
+        network: "testnet",
+        fetchImpl: makeInProcessFetch(app),
+        commitmentSigner: async () => "dd".repeat(64),
+      });
+
+      await client.registerChannel({
+        channelId: CHANNEL_ID,
+        commitmentKey: commitmentKp.publicKey(),
+        assetCode: "XLM",
+      });
+
+      saveSession(
+        {
+          gatewayUrl: "http://inferenx.local",
+          network: "testnet",
+          channelId: CHANNEL_ID,
+          assetCode: "XLM",
+          funderSecret: funderKp.secret(),
+          commitmentSecret: commitmentKp.secret(),
+          updatedAt: new Date().toISOString(),
+        },
+        sessionPath,
+      );
+
+      let out = "";
+      let err = "";
+      const code = await runCli(
+        [
+          "agent",
+          "run",
+          "Audit policy.rs and create a visual summary",
+          "--workspace",
+          workspaceDir,
+          "--out",
+          reportPath,
+          "--session",
+          sessionPath,
+          "--allow-image",
+          "--max-steps",
+          "5",
+          "--model",
+          "anthropic/claude-sonnet-4",
+        ],
+        {
+          stdout: (s) => {
+            out += s;
+          },
+          stderr: (s) => {
+            err += s;
+          },
+          client,
+        },
+      );
+
+      expect(code).toBe(0);
+      expect(out).toContain("Autonomous agent completed in 5 metered calls!");
+      expect(err).toContain("tool=list_files");
+      expect(err).toContain("tool=read_file");
+      expect(err).toContain("tool=generate_visual");
+      expect(err).toContain("tool=finish");
+      expect(existsSync(reportPath)).toBe(true);
+      expect(existsSync(join(tmpDir, "guardrails.png"))).toBe(true);
+
+      const report = readFileSync(reportPath, "utf8");
+      expect(report).toContain("# Autonomous Policy Audit Report");
+      expect(report).toContain("Cryptographic Payment & Metering Audit Ledger");
+      expect(report).toContain("inferenx/pixel-canvas:free");
+      expect(report).toContain("(verified)");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

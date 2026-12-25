@@ -1,0 +1,927 @@
+import {
+  MppCheckpointEventSchema,
+  signChannelAuthHeaders,
+  verifyReceipt,
+  type L1Network,
+  type MppCheckpointEvent,
+  type SignedMppReceipt,
+} from "@inferenx/shared";
+import {
+  Contract,
+  Keypair,
+  Operation,
+  TransactionBuilder,
+  authorizeEntry,
+  nativeToScVal,
+  rpc,
+} from "@stellar/stellar-sdk";
+import {
+  submitContractOperation,
+  type RpcNetworkConfig,
+} from "./channel-rpc.js";
+import { InferenxClient } from "./client.js";
+import {
+  buildSignedX402TransferFromSmartWallet,
+  openChannelFromSmartWallet,
+  transferFromSmartWallet,
+} from "./smart-wallet.js";
+
+export interface X402PaymentRequirement {
+  scheme: string;
+  network: string;
+  asset: string;
+  amount: string;
+  payTo: string;
+  maxTimeoutSeconds?: number;
+  extra?: Record<string, unknown>;
+}
+
+export interface X402ResourceInfo {
+  url?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export type DetectedPaymentChallenge =
+  | {
+      protocol: "mpp-channel";
+      network: L1Network;
+      recipient: string;
+      asset: string;
+      currency: string;
+      amountUnits: bigint;
+      requiredCumulativeUnits?: bigint;
+      factory?: string;
+      channelId?: string;
+      description?: string;
+      rawHeader: string;
+    }
+  | {
+      protocol: "mpp-charge";
+      network: L1Network;
+      recipient: string;
+      asset: string;
+      currency: string;
+      amountUnits: bigint;
+      description?: string;
+      rawHeader: string;
+    }
+  | {
+      protocol: "x402-v2" | "x402-v1";
+      network: L1Network;
+      caip2Network: string;
+      scheme: string;
+      recipient: string;
+      asset: string;
+      amountUnits: bigint;
+      maxTimeoutSeconds: number;
+      feePayer?: string;
+      requirement: X402PaymentRequirement;
+      resource?: X402ResourceInfo;
+    };
+
+export interface CheckoutOptions {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  /** Classic EOA funder/payer keypair (also used as outer tx submitter when walletContractId is set). */
+  funderKeypair?: Keypair;
+  /** Optional Soroban AgentWallet smart account contract ID (C...). */
+  walletContractId?: string;
+  /** Agent (or owner) Ed25519 keypair used to sign AgentWallet::__check_auth entries. */
+  agentKeypair?: Keypair;
+  /** Optional existing MPP channel ID + commitment keypair to reuse without opening a new channel. */
+  channelId?: string;
+  commitmentKeypair?: Keypair;
+  /** Initial deposit when opening a new MPP channel on the fly (defaults to max(challenge, 1_000_000n)). */
+  channelDepositUnits?: bigint;
+  /** Use gateway fee-bump sponsorship (`POST /v1/channels/sponsor-open`) when opening an EOA MPP channel. */
+  sponsored?: boolean;
+  /** Cooperatively close newly opened MPP channel immediately after the checkout completes. */
+  autoClose?: boolean;
+  /** Maximum spend allowed for this checkout command (hard client safety cap). */
+  maxAmountUnits?: bigint;
+  /** Inspect the 402 payment challenge without paying or signing. */
+  dryRun?: boolean;
+  network?: L1Network;
+  rpcUrl?: string;
+  networkPassphrase?: string;
+  fetchImpl?: typeof fetch;
+  onStatus?: (message: string) => void;
+  onToken?: (token: string) => void;
+  onCheckpoint?: (cp: MppCheckpointEvent) => void;
+  /** Optional custom x402 tx builder (used in unit tests). */
+  x402TxBuilder?: (challenge: Extract<DetectedPaymentChallenge, { protocol: "x402-v2" | "x402-v1" }>) => Promise<string>;
+  /** Optional custom MPP charge payer (used in unit tests). */
+  mppChargePayer?: (challenge: Extract<DetectedPaymentChallenge, { protocol: "mpp-charge" }>) => Promise<{ txHash: string; explorerUrl?: string }>;
+}
+
+export interface CheckoutResult {
+  paid: boolean;
+  dryRun?: boolean;
+  protocol?: DetectedPaymentChallenge["protocol"];
+  challenge?: DetectedPaymentChallenge;
+  status: number;
+  contentType: string;
+  body: string;
+  txHash?: string;
+  explorerUrl?: string;
+  channelId?: string;
+  commitmentSecret?: string;
+  openedNewChannel?: boolean;
+  closedChannelTxHash?: string;
+  checkpoints?: MppCheckpointEvent[];
+  receipt?: SignedMppReceipt | null;
+  receiptVerified?: boolean;
+  paymentResponse?: Record<string, unknown> | null;
+}
+
+export function normalizeStellarNetwork(raw?: string | null): L1Network {
+  const s = (raw ?? "").trim().toLowerCase();
+  if (s === "mainnet" || s === "pubnet" || s === "public" || s === "stellar:pubnet" || s === "stellar:mainnet") {
+    return "mainnet";
+  }
+  return "testnet";
+}
+
+export function defaultRpcConfig(
+  network: L1Network,
+  rpcUrl?: string,
+  networkPassphrase?: string,
+  fallbackRpcUrl?: string,
+): RpcNetworkConfig {
+  return {
+    network,
+    rpcUrl:
+      rpcUrl?.trim() ||
+      (network === "mainnet"
+        ? "https://mainnet.sorobanrpc.com"
+        : "https://soroban-testnet.stellar.org"),
+    fallbackRpcUrl,
+    networkPassphrase:
+      networkPassphrase?.trim() ||
+      (network === "mainnet"
+        ? "Public Global Stellar Network ; September 2015"
+        : "Test SDF Network ; September 2015"),
+  };
+}
+
+/**
+ * Parses an IETF `WWW-Authenticate: Payment ...` header into key-value attributes.
+ */
+export function parseWwwAuthenticatePayment(header: string): Record<string, string> | null {
+  const match = header.match(/(?:^|,\s*)Payment\s+(.+)$/i);
+  if (!match?.[1]) return null;
+  const attrs: Record<string, string> = {};
+  const attrRe = /([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|([^,\s]+))/g;
+  let m: RegExpExecArray | null;
+  while ((m = attrRe.exec(match[1])) !== null) {
+    attrs[m[1]!] = m[2] ?? m[3] ?? "";
+  }
+  return Object.keys(attrs).length > 0 ? attrs : null;
+}
+
+function isStellarX402Network(network: string): boolean {
+  const lower = network.trim().toLowerCase();
+  return (
+    lower === "stellar" ||
+    lower === "stellar-testnet" ||
+    lower === "stellar-mainnet" ||
+    lower === "stellar-pubnet" ||
+    lower.startsWith("stellar:")
+  );
+}
+
+function parseX402Requirement(
+  req: Record<string, unknown>,
+  protocol: "x402-v2" | "x402-v1",
+  resource?: X402ResourceInfo,
+): Extract<DetectedPaymentChallenge, { protocol: "x402-v2" | "x402-v1" }> | null {
+  const networkRaw = String(req.network ?? "");
+  if (!isStellarX402Network(networkRaw)) return null;
+  const amountRaw = String(req.amount ?? req.maxAmountRequired ?? "0");
+  const payTo = String(req.payTo ?? "");
+  const asset = String(req.asset ?? "");
+  if (!payTo || !asset || !/^\d+$/.test(amountRaw)) return null;
+  const extra = (req.extra && typeof req.extra === "object" ? req.extra : {}) as Record<string, unknown>;
+  const feePayer = typeof extra.feePayer === "string" && extra.feePayer ? extra.feePayer : undefined;
+  const maxTimeoutSeconds = Number(req.maxTimeoutSeconds ?? 60);
+  const net = normalizeStellarNetwork(networkRaw);
+
+  return {
+    protocol,
+    network: net,
+    caip2Network: networkRaw.includes(":") ? networkRaw : net === "mainnet" ? "stellar:pubnet" : "stellar:testnet",
+    scheme: String(req.scheme ?? "exact"),
+    recipient: payTo,
+    asset,
+    amountUnits: BigInt(amountRaw),
+    maxTimeoutSeconds: Number.isFinite(maxTimeoutSeconds) && maxTimeoutSeconds > 0 ? maxTimeoutSeconds : 60,
+    feePayer,
+    requirement: {
+      scheme: String(req.scheme ?? "exact"),
+      network: networkRaw,
+      asset,
+      amount: amountRaw,
+      payTo,
+      maxTimeoutSeconds: Number.isFinite(maxTimeoutSeconds) ? maxTimeoutSeconds : 60,
+      extra,
+    },
+    resource,
+  };
+}
+
+/**
+ * Inspects an HTTP 402 response and detects whether the server speaks:
+ *  - x402 v2 (`PAYMENT-REQUIRED` base64 header)
+ *  - x402 v1 (`accepts[]` JSON body)
+ *  - MPP Channel (`WWW-Authenticate: Payment method="stellar", intent="channel"`)
+ *  - MPP Charge (`WWW-Authenticate: Payment method="stellar", intent="charge"`)
+ */
+export function detectPaymentChallenge(
+  headers: Headers,
+  bodyText: string,
+): DetectedPaymentChallenge | null {
+  // 1. x402 v2: PAYMENT-REQUIRED base64-encoded JSON header
+  const x402Header = headers.get("payment-required");
+  if (x402Header) {
+    try {
+      const decoded = JSON.parse(Buffer.from(x402Header.trim(), "base64").toString("utf8")) as {
+        x402Version?: number;
+        resource?: X402ResourceInfo;
+        accepts?: Array<Record<string, unknown>>;
+      };
+      for (const req of decoded.accepts ?? []) {
+        const parsed = parseX402Requirement(req, "x402-v2", decoded.resource);
+        if (parsed) return parsed;
+      }
+    } catch {
+      // Fall through to other detectors
+    }
+  }
+
+  // 2. MPP: WWW-Authenticate: Payment method="stellar", intent="channel" | "charge"
+  const wwwAuth = headers.get("www-authenticate");
+  if (wwwAuth) {
+    const attrs = parseWwwAuthenticatePayment(wwwAuth);
+    if (attrs && (attrs.method?.toLowerCase() === "stellar" || attrs.method?.toLowerCase() === "chain")) {
+      let bodyJson: Record<string, unknown> = {};
+      try {
+        bodyJson = JSON.parse(bodyText) as Record<string, unknown>;
+      } catch {
+        // Non-JSON 402 body
+      }
+      const intent = (attrs.intent ?? "channel").toLowerCase();
+      const network = normalizeStellarNetwork(attrs.network);
+      const amountUnits = /^\d+$/.test(attrs.amount ?? "") ? BigInt(attrs.amount!) : 0n;
+      const requiredCumulativeStr =
+        typeof bodyJson.requiredCumulativeUnits === "string"
+          ? bodyJson.requiredCumulativeUnits
+          : attrs.cumulativeAmount;
+      const requiredCumulativeUnits =
+        requiredCumulativeStr && /^\d+$/.test(requiredCumulativeStr)
+          ? BigInt(requiredCumulativeStr)
+          : undefined;
+
+      if (intent === "charge") {
+        return {
+          protocol: "mpp-charge",
+          network,
+          recipient: attrs.recipient ?? "",
+          asset: attrs.asset ?? "",
+          currency: attrs.currency ?? "USDC",
+          amountUnits,
+          description: attrs.description,
+          rawHeader: wwwAuth,
+        };
+      }
+
+      return {
+        protocol: "mpp-channel",
+        network,
+        recipient: attrs.recipient ?? "",
+        asset: attrs.asset ?? "",
+        currency: attrs.currency ?? "USDC",
+        amountUnits,
+        requiredCumulativeUnits,
+        factory: attrs.factory,
+        channelId: attrs.channel ?? (typeof bodyJson.channelId === "string" ? bodyJson.channelId : undefined),
+        description: attrs.description,
+        rawHeader: wwwAuth,
+      };
+    }
+  }
+
+  // 3. x402 v1 (or headerless x402 v2 in JSON body): { accepts: [...] }
+  try {
+    const parsedBody = JSON.parse(bodyText) as {
+      x402Version?: number;
+      resource?: X402ResourceInfo;
+      accepts?: Array<Record<string, unknown>>;
+    };
+    if (Array.isArray(parsedBody.accepts)) {
+      const proto = parsedBody.x402Version === 2 ? "x402-v2" : "x402-v1";
+      for (const req of parsedBody.accepts) {
+        const parsed = parseX402Requirement(req, proto, parsedBody.resource);
+        if (parsed) return parsed;
+      }
+    }
+  } catch {
+    // Not JSON
+  }
+
+  return null;
+}
+
+/**
+ * Builds a signed Soroban SEP-41 token::transfer transaction XDR for Stellar x402 (`exact` scheme).
+ * Supports both classic Stellar accounts (`G...`) and `AgentWallet` smart accounts (`C...`).
+ */
+export async function buildSignedStellarX402Tx(params: {
+  net: RpcNetworkConfig;
+  challenge: Extract<DetectedPaymentChallenge, { protocol: "x402-v2" | "x402-v1" }>;
+  funderKeypair?: Keypair;
+  walletContractId?: string;
+  agentKeypair?: Keypair;
+}): Promise<string> {
+  const expirationLedgers = Math.max(12, Math.ceil(params.challenge.maxTimeoutSeconds / 5) + 4);
+
+  if (params.walletContractId) {
+    if (!params.agentKeypair) {
+      throw new Error("x402 smart-wallet payment requires --agent-secret (or agentKeypair).");
+    }
+    const sourcePublicKey = params.challenge.feePayer ?? params.funderKeypair?.publicKey();
+    if (!sourcePublicKey) {
+      throw new Error(
+        "x402 smart-wallet payment requires either a server feePayer or a submitter --funder-secret.",
+      );
+    }
+    const built = await buildSignedX402TransferFromSmartWallet({
+      net: params.net,
+      walletContractId: params.walletContractId,
+      agentKeypair: params.agentKeypair,
+      sourcePublicKey,
+      signOuterWith: params.challenge.feePayer ? undefined : params.funderKeypair,
+      tokenContractId: params.challenge.asset,
+      recipientAddress: params.challenge.recipient,
+      amountUnits: params.challenge.amountUnits,
+      expirationLedgers,
+    });
+    return built.txXdr;
+  }
+
+  if (!params.funderKeypair) {
+    throw new Error("x402 payment requires --funder-secret / --source (or --wallet + --agent-secret).");
+  }
+
+  const server = new rpc.Server(params.net.rpcUrl);
+  const token = new Contract(params.challenge.asset);
+  const op = token.call(
+    "transfer",
+    nativeToScVal(params.funderKeypair.publicKey(), { type: "address" }),
+    nativeToScVal(params.challenge.recipient, { type: "address" }),
+    nativeToScVal(params.challenge.amountUnits, { type: "i128" }),
+  );
+
+  const sourcePubKey = params.challenge.feePayer ?? params.funderKeypair.publicKey();
+  const account = await server.getAccount(sourcePubKey);
+  const baseFee = params.net.network === "mainnet" ? "100000" : "10000";
+  const rawTx = new TransactionBuilder(account, {
+    fee: baseFee,
+    networkPassphrase: params.net.networkPassphrase,
+  })
+    .addOperation(op)
+    .setTimeout(params.challenge.maxTimeoutSeconds)
+    .build();
+
+  const sim = await server.simulateTransaction(rawTx);
+  if (rpc.Api.isSimulationError(sim)) {
+    throw new Error(`x402 Soroban simulation failed: ${sim.error}`);
+  }
+
+  if (params.challenge.feePayer) {
+    // Gasless x402 facilitator mode: sign only the funder's SorobanAuthorizationEntry
+    const validUntil = sim.latestLedger + expirationLedgers;
+    const rawAuth = sim.result?.auth ?? [];
+    const signedAuth = await Promise.all(
+      rawAuth.map((entry) =>
+        authorizeEntry(entry, params.funderKeypair!, validUntil, params.net.networkPassphrase),
+      ),
+    );
+    const body = (op as unknown as { body: { invokeHostFunctionOp: { hostFunction: Parameters<typeof Operation.invokeHostFunction>[0]["func"] } } }).body;
+    const txWithAuth = new TransactionBuilder(account, {
+      fee: baseFee,
+      networkPassphrase: params.net.networkPassphrase,
+    })
+      .addOperation(
+        Operation.invokeHostFunction({
+          func: body.invokeHostFunctionOp.hostFunction,
+          auth: signedAuth,
+        }),
+      )
+      .setTimeout(params.challenge.maxTimeoutSeconds)
+      .build();
+    const sim2 = await server.simulateTransaction(txWithAuth);
+    if (rpc.Api.isSimulationError(sim2)) {
+      throw new Error(`x402 signed auth simulation failed: ${sim2.error}`);
+    }
+    return rpc.assembleTransaction(txWithAuth, sim2).build().toXDR();
+  }
+
+  const assembled = rpc.assembleTransaction(rawTx, sim).build();
+  assembled.sign(params.funderKeypair);
+  return assembled.toXDR();
+}
+
+/**
+ * Universal Stellar HTTP 402 checkout client supporting:
+ *  - MPP Channels (`intent="channel"`, including Mode A mid-stream SSE checkpointing)
+ *  - MPP Charge (`intent="charge"`, one-shot SEP-41 transfer)
+ *  - x402 v2 (`PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE`) & x402 v1 (`X-PAYMENT`)
+ *  - Both classic Stellar EOAs (`G...`) and policy-enforced `AgentWallet` Smart Accounts (`C...`)
+ */
+export async function executeStellarCheckout(options: CheckoutOptions): Promise<CheckoutResult> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const method = (options.method ?? (options.body ? "POST" : "GET")).toUpperCase();
+  const baseHeaders: Record<string, string> = { ...(options.headers ?? {}) };
+  if (options.body && !Object.keys(baseHeaders).some((k) => k.toLowerCase() === "content-type")) {
+    baseHeaders["content-type"] = "application/json";
+  }
+
+  // If reusing an existing MPP channel on an Inferenx endpoint, attach channel + PoP headers upfront
+  const initialHeaders: Record<string, string> = { ...baseHeaders };
+  if (options.channelId && options.commitmentKeypair) {
+    const pathname = new URL(options.url).pathname;
+    initialHeaders["x-inferenx-channel-id"] = options.channelId;
+    initialHeaders["x-mpp-mode"] = "stream-checkpoint";
+    Object.assign(
+      initialHeaders,
+      signChannelAuthHeaders({
+        method,
+        path: pathname,
+        channelId: options.channelId,
+        commitmentKeypair: options.commitmentKeypair,
+        body: options.body ?? "",
+      }),
+    );
+  }
+
+  const firstRes = await fetchImpl(options.url, {
+    method,
+    headers: initialHeaders,
+    body: method === "GET" || method === "HEAD" ? undefined : options.body,
+  });
+
+  if (firstRes.status !== 402) {
+    const contentType = firstRes.headers.get("content-type") ?? "";
+    const text = await firstRes.text();
+    return {
+      paid: false,
+      status: firstRes.status,
+      contentType,
+      body: text,
+    };
+  }
+
+  const firstBody = await firstRes.text();
+  const challenge = detectPaymentChallenge(firstRes.headers, firstBody);
+  if (!challenge) {
+    throw new Error(
+      `Endpoint returned HTTP 402 Payment Required, but no supported Stellar MPP or x402 challenge was detected.\nBody: ${firstBody.slice(0, 400)}`,
+    );
+  }
+
+  if (options.dryRun) {
+    return {
+      paid: false,
+      dryRun: true,
+      protocol: challenge.protocol,
+      challenge,
+      status: 402,
+      contentType: firstRes.headers.get("content-type") ?? "",
+      body: firstBody,
+    };
+  }
+
+  const maxAmountUnits = options.maxAmountUnits ?? 10_000_000n; // default $1.00 / 1.0 unit safety cap
+  const net = defaultRpcConfig(
+    options.network ?? challenge.network,
+    options.rpcUrl,
+    options.networkPassphrase,
+  );
+
+  // =========================================================================
+  // RAIL 1: x402 (v2 PAYMENT-SIGNATURE & v1 X-PAYMENT)
+  // =========================================================================
+  if (challenge.protocol === "x402-v2" || challenge.protocol === "x402-v1") {
+    if (challenge.amountUnits > maxAmountUnits) {
+      throw new Error(
+        `x402 price (${challenge.amountUnits.toString()} units) exceeds --max-amount cap (${maxAmountUnits.toString()} units).`,
+      );
+    }
+
+    options.onStatus?.(
+      `[${challenge.protocol}] Paying ${challenge.amountUnits.toString()} units to ${challenge.recipient} on ${challenge.caip2Network}${options.walletContractId ? ` via Smart Account ${options.walletContractId}` : ""}...`,
+    );
+
+    const txXdr = options.x402TxBuilder
+      ? await options.x402TxBuilder(challenge)
+      : await buildSignedStellarX402Tx({
+          net,
+          challenge,
+          funderKeypair: options.funderKeypair,
+          walletContractId: options.walletContractId,
+          agentKeypair: options.agentKeypair,
+        });
+
+    const paymentPayload =
+      challenge.protocol === "x402-v2"
+        ? {
+            x402Version: 2,
+            resource: challenge.resource ?? { url: options.url },
+            accepted: challenge.requirement,
+            payload: {
+              transaction: txXdr,
+              networkPassphrase: net.networkPassphrase,
+            },
+          }
+        : {
+            x402Version: 1,
+            scheme: challenge.scheme,
+            network: challenge.requirement.network,
+            payload: {
+              transaction: txXdr,
+              networkPassphrase: net.networkPassphrase,
+            },
+          };
+
+    const encodedHeader = Buffer.from(JSON.stringify(paymentPayload), "utf8").toString("base64");
+    const retryHeaders: Record<string, string> = {
+      ...baseHeaders,
+      ...(challenge.protocol === "x402-v2"
+        ? { "PAYMENT-SIGNATURE": encodedHeader }
+        : { "X-PAYMENT": encodedHeader }),
+    };
+
+    const paidRes = await fetchImpl(options.url, {
+      method,
+      headers: retryHeaders,
+      body: method === "GET" || method === "HEAD" ? undefined : options.body,
+    });
+    const paidBody = await paidRes.text();
+    const rawPayResp =
+      paidRes.headers.get("payment-response") ?? paidRes.headers.get("x-payment-response");
+    let paymentResponse: Record<string, unknown> | null = null;
+    if (rawPayResp) {
+      try {
+        paymentResponse = JSON.parse(Buffer.from(rawPayResp, "base64").toString("utf8")) as Record<string, unknown>;
+      } catch {
+        paymentResponse = { raw: rawPayResp };
+      }
+    }
+
+    return {
+      paid: paidRes.ok,
+      protocol: challenge.protocol,
+      challenge,
+      status: paidRes.status,
+      contentType: paidRes.headers.get("content-type") ?? "",
+      body: paidBody,
+      txHash: typeof paymentResponse?.transaction === "string" ? paymentResponse.transaction : undefined,
+      paymentResponse,
+    };
+  }
+
+  // =========================================================================
+  // RAIL 2: MPP Charge (one-shot SEP-41 transfer)
+  // =========================================================================
+  if (challenge.protocol === "mpp-charge") {
+    if (challenge.amountUnits > maxAmountUnits) {
+      throw new Error(
+        `MPP charge price (${challenge.amountUnits.toString()} units) exceeds --max-amount cap (${maxAmountUnits.toString()} units).`,
+      );
+    }
+    options.onStatus?.(
+      `[mpp-charge] Paying ${challenge.amountUnits.toString()} units (${challenge.currency}) to ${challenge.recipient}${options.walletContractId ? ` via Smart Account ${options.walletContractId}` : ""}...`,
+    );
+
+    let payTx: { txHash: string; explorerUrl?: string };
+    if (options.mppChargePayer) {
+      payTx = await options.mppChargePayer(challenge);
+    } else if (options.walletContractId) {
+      if (!options.agentKeypair || !options.funderKeypair) {
+        throw new Error(
+          "MPP charge via Smart Account requires --agent-secret and a gas submitter (--funder-secret / --source).",
+        );
+      }
+      payTx = await transferFromSmartWallet({
+        net,
+        walletContractId: options.walletContractId,
+        signerKeypair: options.agentKeypair,
+        submitterKeypair: options.funderKeypair,
+        tokenContractId: challenge.asset,
+        recipientAddress: challenge.recipient,
+        amountUnits: challenge.amountUnits,
+      });
+    } else {
+      if (!options.funderKeypair) {
+        throw new Error("MPP charge payment requires --funder-secret / --source.");
+      }
+      const token = new Contract(challenge.asset);
+      const res = await submitContractOperation(
+        net,
+        options.funderKeypair,
+        token.call(
+          "transfer",
+          nativeToScVal(options.funderKeypair.publicKey(), { type: "address" }),
+          nativeToScVal(challenge.recipient, { type: "address" }),
+          nativeToScVal(challenge.amountUnits, { type: "i128" }),
+        ),
+      );
+      payTx = { txHash: res.txHash, explorerUrl: res.explorerUrl };
+    }
+
+    const authCredential = `Payment method="stellar", intent="charge", network="${challenge.network}", txHash="${payTx.txHash}", amount="${challenge.amountUnits.toString()}", asset="${challenge.asset}", recipient="${challenge.recipient}"`;
+    const paidRes = await fetchImpl(options.url, {
+      method,
+      headers: {
+        ...baseHeaders,
+        Authorization: authCredential,
+      },
+      body: method === "GET" || method === "HEAD" ? undefined : options.body,
+    });
+    const paidBody = await paidRes.text();
+    return {
+      paid: paidRes.ok,
+      protocol: "mpp-charge",
+      challenge,
+      status: paidRes.status,
+      contentType: paidRes.headers.get("content-type") ?? "",
+      body: paidBody,
+      txHash: payTx.txHash,
+      explorerUrl: payTx.explorerUrl,
+    };
+  }
+
+  // =========================================================================
+  // RAIL 3: MPP Payment Channel (intent="channel", including Mode A SSE!)
+  // =========================================================================
+  if (challenge.protocol !== "mpp-channel") {
+    throw new Error(`Unsupported payment protocol: ${String((challenge as { protocol?: unknown }).protocol)}`);
+  }
+  const gatewayOrigin = new URL(options.url).origin;
+  const pathname = new URL(options.url).pathname;
+  const sdkClient = new InferenxClient({
+    gatewayUrl: gatewayOrigin,
+    network: net.network,
+    rpcUrl: net.rpcUrl,
+    networkPassphrase: net.networkPassphrase,
+    fetchImpl,
+  });
+
+  let activeChannelId = options.channelId ?? challenge.channelId ?? "";
+  let activeCommitmentKeypair = options.commitmentKeypair;
+  let openedNewChannel = false;
+  let openTxHash: string | undefined;
+  let openExplorerUrl: string | undefined;
+
+  if (!activeChannelId || !activeCommitmentKeypair) {
+    const factoryId = challenge.factory;
+    if (!factoryId || !challenge.asset || !challenge.recipient) {
+      throw new Error("MPP channel 402 challenge missing factory, asset, or recipient attributes.");
+    }
+    const depositUnits =
+      options.channelDepositUnits ??
+      (challenge.amountUnits > 1_000_000n ? challenge.amountUnits * 2n : 1_000_000n);
+    if (depositUnits > maxAmountUnits) {
+      throw new Error(
+        `Channel deposit (${depositUnits.toString()} units) exceeds --max-amount cap (${maxAmountUnits.toString()} units).`,
+      );
+    }
+
+    const newCommitKp = Keypair.random();
+    const waitLedgers = net.network === "mainnet" ? 17_280 : 10;
+
+    if (options.walletContractId) {
+      if (!options.agentKeypair || !options.funderKeypair) {
+        throw new Error(
+          "Opening an MPP channel from a Smart Account requires --agent-secret and a gas submitter (--funder-secret / --source).",
+        );
+      }
+      const currencyLabel =
+        net.network === "testnet" && challenge.asset === "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+          ? "XLM"
+          : challenge.currency;
+      options.onStatus?.(
+        `[mpp-channel] Opening ${depositUnits.toString()}-unit ${currencyLabel} channel from Smart Account ${options.walletContractId} -> merchant ${challenge.recipient}...`,
+      );
+      const opened = await openChannelFromSmartWallet({
+        net,
+        walletContractId: options.walletContractId,
+        agentKeypair: options.agentKeypair,
+        submitterKeypair: options.funderKeypair,
+        factoryContractId: factoryId,
+        assetContractId: challenge.asset,
+        commitmentKeypair: newCommitKp,
+        recipientPublicKey: challenge.recipient,
+        initialDepositUnits: depositUnits,
+        refundWaitingPeriodLedgers: waitLedgers,
+      });
+      await sdkClient.registerChannel({
+        channelId: opened.channelId,
+        commitmentKey: newCommitKp.publicKey(),
+        assetCode: challenge.currency,
+        openTxHash: opened.txHash,
+      });
+      activeChannelId = opened.channelId;
+      activeCommitmentKeypair = newCommitKp;
+      openedNewChannel = true;
+      openTxHash = opened.txHash;
+      openExplorerUrl = opened.explorerUrl;
+    } else {
+      if (!options.funderKeypair) {
+        throw new Error(
+          "Opening an MPP channel requires --funder-secret / --source (or --wallet + --agent-secret).",
+        );
+      }
+      options.onStatus?.(
+        `[mpp-channel] Opening ${depositUnits.toString()}-unit ${challenge.currency} channel${options.sponsored ? " (zero-XLM fee-bumped)" : ""}...`,
+      );
+      const opened = await sdkClient.openChannel({
+        factoryContractId: factoryId,
+        assetContractId: challenge.asset,
+        assetCode: challenge.currency,
+        funderKeypair: options.funderKeypair,
+        commitmentKeypair: newCommitKp,
+        recipientPublicKey: challenge.recipient,
+        initialDepositUnits: depositUnits,
+        refundWaitingPeriodLedgers: waitLedgers,
+        sponsored: options.sponsored,
+      });
+      activeChannelId = opened.channelId;
+      activeCommitmentKeypair = newCommitKp;
+      openedNewChannel = true;
+      openTxHash = opened.txHash;
+      openExplorerUrl = opened.explorerUrl;
+    }
+  }
+
+  const buildAuthRetryHeaders = (): Record<string, string> => ({
+    ...baseHeaders,
+    "x-inferenx-channel-id": activeChannelId,
+    "x-mpp-mode": "stream-checkpoint",
+    ...signChannelAuthHeaders({
+      method,
+      path: pathname,
+      channelId: activeChannelId,
+      commitmentKeypair: activeCommitmentKeypair!,
+      body: options.body ?? "",
+    }),
+  });
+
+  // If we opened a fresh channel (or server didn't yet see channelId), probe once with channel headers to get exact requiredCumulativeUnits
+  let requiredCumulative = challenge.requiredCumulativeUnits;
+  let retryRes = await fetchImpl(options.url, {
+    method,
+    headers: buildAuthRetryHeaders(),
+    body: method === "GET" || method === "HEAD" ? undefined : options.body,
+  });
+
+  if (retryRes.status === 402) {
+    const secondBody = await retryRes.text();
+    try {
+      const parsed = JSON.parse(secondBody) as { requiredCumulativeUnits?: string };
+      if (parsed.requiredCumulativeUnits) {
+        requiredCumulative = BigInt(parsed.requiredCumulativeUnits);
+      }
+    } catch {
+      // Fallback to header amount
+    }
+    const commitAmount = requiredCumulative ?? challenge.amountUnits;
+    if (commitAmount <= 0n) {
+      throw new Error(`Received 402 without a valid requiredCumulativeUnits: ${secondBody}`);
+    }
+    if (commitAmount > maxAmountUnits) {
+      throw new Error(
+        `MPP commitment (${commitAmount.toString()} units) exceeds --max-amount cap (${maxAmountUnits.toString()} units).`,
+      );
+    }
+
+    options.onStatus?.(
+      `[mpp-channel] Signing off-chain Ed25519 commitment (${commitAmount.toString()} units) on ${activeChannelId}...`,
+    );
+    await sdkClient.submitCommitment(activeChannelId, commitAmount, activeCommitmentKeypair);
+
+    retryRes = await fetchImpl(options.url, {
+      method,
+      headers: buildAuthRetryHeaders(),
+      body: method === "GET" || method === "HEAD" ? undefined : options.body,
+    });
+  }
+
+  const contentType = retryRes.headers.get("content-type") ?? "";
+  const checkpoints: MppCheckpointEvent[] = [];
+  let receipt: SignedMppReceipt | null = null;
+  let receiptVerified = false;
+  let bodyOut = "";
+
+  if (retryRes.ok && contentType.includes("text/event-stream") && retryRes.body) {
+    const reader = retryRes.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let currentEvent = "message";
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (line === "") {
+            currentEvent = "message";
+            continue;
+          }
+          if (line.startsWith("event:")) {
+            currentEvent = line.slice(6).trim();
+            continue;
+          }
+          if (line.startsWith("data:")) {
+            const dataStr = line.slice(5).trim();
+            if (dataStr === "[DONE]") continue;
+            const parsed = JSON.parse(dataStr) as Record<string, unknown>;
+            if (currentEvent === "mpp_checkpoint") {
+              const cp = MppCheckpointEventSchema.parse(parsed);
+              if (cp.channelId !== activeChannelId) {
+                throw new Error(`Mismatched checkpoint channelId (${cp.channelId} !== ${activeChannelId})`);
+              }
+              const nextUnits = BigInt(cp.requiredCumulativeUnits);
+              if (nextUnits > maxAmountUnits) {
+                throw new Error(
+                  `Mid-stream checkpoint (${nextUnits.toString()} units) exceeds --max-amount cap (${maxAmountUnits.toString()} units).`,
+                );
+              }
+              checkpoints.push(cp);
+              options.onCheckpoint?.(cp);
+              await sdkClient.submitCommitment(activeChannelId, nextUnits, activeCommitmentKeypair);
+            } else if (currentEvent === "mpp_receipt") {
+              receipt = parsed as unknown as SignedMppReceipt;
+              receiptVerified = verifyReceipt(receipt);
+            } else {
+              const choices = parsed.choices as
+                | Array<{ delta?: { content?: string } }>
+                | undefined;
+              const tok = choices?.[0]?.delta?.content;
+              if (tok) {
+                bodyOut += tok;
+                options.onToken?.(tok);
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    bodyOut = await retryRes.text();
+    const receiptHeader = retryRes.headers.get("x-inferenx-receipt");
+    if (receiptHeader) {
+      try {
+        receipt = JSON.parse(receiptHeader) as SignedMppReceipt;
+        receiptVerified = verifyReceipt(receipt);
+      } catch {
+        // Ignore malformed receipt header
+      }
+    }
+  }
+
+  let closedChannelTxHash: string | undefined;
+  if (options.autoClose && activeChannelId && activeCommitmentKeypair) {
+    options.onStatus?.(`[mpp-channel] Cooperatively closing channel ${activeChannelId}...`);
+    const closed = await sdkClient.closeChannel(activeChannelId, activeCommitmentKeypair);
+    closedChannelTxHash = typeof closed.txHash === "string" ? closed.txHash : undefined;
+  }
+
+  return {
+    paid: retryRes.ok,
+    protocol: "mpp-channel",
+    challenge,
+    status: retryRes.status,
+    contentType,
+    body: bodyOut,
+    txHash: openTxHash,
+    explorerUrl: openExplorerUrl,
+    channelId: activeChannelId,
+    commitmentSecret: activeCommitmentKeypair.secret(),
+    openedNewChannel,
+    closedChannelTxHash,
+    checkpoints,
+    receipt,
+    receiptVerified,
+  };
+}

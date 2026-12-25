@@ -9,6 +9,7 @@ coverage/
 bundles/
 .cloud-mode-freeze
 .DS_Store
-contracts/one-way-channel/
+contracts/one-way-channel
+contracts/agent-wallet/target/
 .data/
 backups/

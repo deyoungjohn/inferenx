@@ -75,7 +75,7 @@ export class StellarDexFxService implements FxRateService {
 
   constructor(options: StellarDexFxOptions = {}) {
     this.horizonUrl = (options.horizonUrl ?? MAINNET_HORIZON_URL).replace(/\/+$/, "");
-    this.cacheTtlMs = options.cacheTtlMs ?? 5 * 60 * 1000;
+    this.cacheTtlMs = options.cacheTtlMs ?? 60 * 1000;
     this.maxStaleMs = options.maxStaleMs ?? 15 * 60 * 1000;
     this.fetchFn = options.fetchFn ?? fetch;
     this.nowFn = options.nowFn ?? (() => Date.now());

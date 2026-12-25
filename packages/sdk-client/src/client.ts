@@ -136,12 +136,19 @@ export class InferenxClient {
     const network: L1Network = options.network ?? "testnet";
     this.net = {
       network,
-      rpcUrl: options.rpcUrl ?? "",
+      rpcUrl:
+        options.rpcUrl?.trim() ||
+        (network === "mainnet"
+          ? "https://mainnet.sorobanrpc.com"
+          : "https://soroban-testnet.stellar.org"),
       fallbackRpcUrl:
-        options.fallbackRpcUrl ?? (this.gatewayUrl ? `${this.gatewayUrl}/v1/rpc` : undefined),
+        options.fallbackRpcUrl?.trim() ||
+        (this.gatewayUrl ? `${this.gatewayUrl}/v1/rpc` : undefined),
       networkPassphrase:
-        options.networkPassphrase ??
-        (network === "testnet" ? "Test SDF Network ; September 2015" : ""),
+        options.networkPassphrase?.trim() ||
+        (network === "mainnet"
+          ? "Public Global Stellar Network ; September 2015"
+          : "Test SDF Network ; September 2015"),
       onRpcFallback: options.onRpcFallback,
       onTrustlineCreated: options.onTrustlineCreated,
     };

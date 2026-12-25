@@ -98,9 +98,9 @@ export function ExplorerPage() {
 
   const totalTokens =
     (stats?.totalPromptTokens ?? 0) + (stats?.totalCompletionTokens ?? 0);
-  const assetEntries = Object.entries(stats?.totalSettledUnitsByAsset ?? {}).filter(
-    ([, units]) => BigInt(units || "0") > 0n,
-  );
+  const assetEntries = Object.entries(stats?.totalSettledUnitsByAsset ?? {})
+    .map(([code, units]) => [code === "NATIVE" ? "XLM" : code, units] as const)
+    .filter(([, units]) => BigInt(units || "0") > 0n);
   const factoryId = network === "mainnet" ? VERIFIED_MAINNET_FACTORY : VERIFIED_TESTNET_FACTORY;
   const explorerPrefix =
     network === "mainnet"
@@ -310,7 +310,7 @@ export function ExplorerPage() {
                         {ACTION_LABELS[tx.type] ?? tx.type}
                       </span>
                     </td>
-                    <td className="py-3 pr-4 text-fg-secondary">{tx.assetCode}</td>
+                    <td className="py-3 pr-4 text-fg-secondary">{tx.assetCode === "NATIVE" ? "XLM" : tx.assetCode}</td>
                     <td className="py-3 pr-4 tabular-nums text-fg-secondary">
                       {shortenAddress(tx.channelId, 6, 5)}
                     </td>

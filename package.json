@@ -31,7 +31,8 @@
     "demo:e2e": "pnpm run build && pnpm --filter @inferenx/sdk-client run demo:e2e",
     "demo:agent": "tsx scripts/agent-demo.ts",
     "e2e:live": "tsx scripts/live-e2e.ts",
-    "cli": "tsx packages/cli/src/bin.ts"
+    "cli": "tsx packages/cli/src/bin.ts",
+    "verify:dispute": "tsx scripts/verify-dispute-and-multimodal.ts"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

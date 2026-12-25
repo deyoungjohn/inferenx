@@ -478,7 +478,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             channelId,
             network: config.network,
             token: onChain.token,
-            assetCode: config.assets[0]?.code ?? "NATIVE",
+            assetCode: config.assets[0]?.code ?? "XLM",
             funder: onChain.from,
             recipient: onChain.to,
             commitmentKey: onChain.commitmentKey ?? commitKp.publicKey(),

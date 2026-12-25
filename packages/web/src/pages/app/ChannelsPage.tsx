@@ -35,7 +35,7 @@ function formatExitWindow(ledgers: number): string {
 }
 
 export function ChannelsPage() {
-  const { gatewayUrl, session, health, activeNetwork, openWalletSheet } = useAppShell();
+  const { gatewayUrl, session, health, activeNetwork, openWalletSheet, bumpChannelRevision } = useAppShell();
   const [searchParams, setSearchParams] = useSearchParams();
   const [walletChannels, setWalletChannels] = useState<ChannelStatusResponse[]>([]);
   const [loadingList, setLoadingList] = useState(false);
@@ -160,12 +160,18 @@ export function ChannelsPage() {
       );
       setLastTxUrl(explorerUrl);
       await inspect(status.channelId);
+      bumpChannelRevision();
       if (session?.funderPublicKey) {
         const refreshed = await fetchWalletChannels(session.funderPublicKey, gatewayUrl);
         setWalletChannels(refreshed);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      if (rawMsg.includes("SETTLE_THRESHOLD_NOT_MET")) {
+        setError("Unsettled balance is below the on-chain settlement threshold. Stream more tokens or close the channel to settle.");
+      } else {
+        setError(rawMsg);
+      }
     } finally {
       setActionBusy(null);
     }
@@ -198,6 +204,7 @@ export function ChannelsPage() {
       );
       setLastTxUrl(result.explorerUrl);
       await inspect(status.channelId);
+      bumpChannelRevision();
       if (session.funderPublicKey) {
         const refreshed = await fetchWalletChannels(session.funderPublicKey, gatewayUrl);
         setWalletChannels(refreshed);
@@ -424,7 +431,16 @@ export function ChannelsPage() {
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                disabled={actionBusy !== null || status.status !== "OPEN"}
+                disabled={
+                  actionBusy !== null ||
+                  status.status !== "OPEN" ||
+                  BigInt(status.latestCommittedUnits || "0") <= BigInt(status.withdrawnUnits || "0")
+                }
+                title={
+                  BigInt(status.latestCommittedUnits || "0") <= BigInt(status.withdrawnUnits || "0")
+                    ? "No unsettled balance available to settle yet"
+                    : undefined
+                }
                 onClick={() => void handleAction("settle")}
                 className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
               >
@@ -442,7 +458,7 @@ export function ChannelsPage() {
 
             {/* Collapsible Emergency Exit (auto-open when a dispute is active) */}
             <details
-              open={status.status === "CLOSING" || status.closeEffectiveAtLedger !== null}
+              open={status.status === "CLOSING" && status.closeEffectiveAtLedger !== null}
               className="mt-5 border-t border-line-subtle pt-4 text-[12px] text-fg-secondary"
             >
               <summary className="cursor-pointer font-medium text-fg-secondary hover:text-fg">
@@ -455,7 +471,7 @@ export function ChannelsPage() {
                     from your wallet and claim your remaining balance after the{" "}
                     {formatExitWindow(status.refundWaitingPeriodLedgers)} exit window.
                   </p>
-                  {status.closeEffectiveAtLedger !== null && (
+                  {status.status === "CLOSING" && status.closeEffectiveAtLedger !== null && (
                     <p className="mt-1.5 text-[11.5px] text-warning">
                       Dispute active — refund unlocks at ledger{" "}
                       {status.closeEffectiveAtLedger.toLocaleString()}.

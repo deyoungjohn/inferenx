@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { InferenxClient } from "@inferenx/sdk-client";
 import {
+  MAINNET_STABLECOINS,
+  TESTNET_ASSETS,
   formatBaseUnitsToDecimal,
   parseDecimalToUnits,
   type L1Network,
@@ -93,7 +95,7 @@ function printHelp(io: CliIo): void {
       "Commands:",
       "  models       [--limit 20]                            List gateway chat models & unit pricing",
       "  image-models                                         List multimodal image models & per-image pricing",
-      "  open         [--deposit 1.0] [--asset NATIVE] [--faucet] [--wait-ledgers N] [--no-register]",
+      "  open         [--deposit 1.0] [--asset XLM] [--faucet] [--wait-ledgers N] [--no-register]",
       "                                                       Open (& register) a Stellar channel",
       "  chat         \"<prompt>\" [--model ...] [--image-url <url>]  Stream Mode A metered completion",
       "  image        \"<prompt>\" [--model ...] [--out img.png]      Generate image metered over MPP channel",
@@ -251,17 +253,27 @@ export async function runCli(
       health.channelFactoryContract ??
       process.env.CHANNEL_FACTORY_CONTRACT ??
       "";
+    const rawAssetCode = getStringFlag(flags, "asset", network === "mainnet" ? "USDC" : "XLM")!;
+    const assetCode =
+      rawAssetCode.toUpperCase() === "NATIVE" || rawAssetCode.toUpperCase() === "XLM"
+        ? "XLM"
+        : rawAssetCode.toUpperCase() === "USDE"
+          ? "USDe"
+          : rawAssetCode;
+    const knownAssets = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
+    const matchedAsset = knownAssets.find((a) => a.code.toUpperCase() === assetCode.toUpperCase());
     const assetContractId =
       getStringFlag(flags, "asset-contract") ??
+      matchedAsset?.contractId ??
       health.defaultAssetContract ??
       process.env.DEFAULT_ASSET_CONTRACT ??
       "";
+    const assetIssuer = matchedAsset?.issuer || undefined;
     const recipientPublicKey =
       getStringFlag(flags, "recipient") ??
       health.gatewayRecipientPublicKey ??
       process.env.GATEWAY_RECIPIENT_PUBLIC_KEY ??
       "";
-    const assetCode = getStringFlag(flags, "asset", network === "mainnet" ? "USDC" : "NATIVE")!;
     const waitLedgers = getStringFlag(flags, "wait-ledgers")
       ? Number(getStringFlag(flags, "wait-ledgers"))
       : undefined;
@@ -277,6 +289,7 @@ export async function runCli(
       factoryContractId,
       assetContractId,
       assetCode,
+      assetIssuer,
       funderKeypair,
       recipientPublicKey,
       initialDepositUnits: depositUnits,

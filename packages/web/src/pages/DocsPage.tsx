@@ -66,15 +66,18 @@ export function DocsPage() {
 pnpm --filter @inferenx/gateway run dev
 
 # Open a channel on Testnet & register with gateway
-pnpm --filter @inferenx/cli run start -- open --deposit 10000000 --faucet
+pnpm run cli open --gateway https://testnet-api.inferenx.incepture.dev --network testnet --faucet --deposit 1.0 --asset XLM
 
-# Stream metered inference with live mid-stream mpp_checkpoint signing
-pnpm --filter @inferenx/cli run start -- chat --model "openai/gpt-4o-mini" "Explain Stellar Soroban channels"
+# Stream metered inference (Testnet allows free OpenRouter models; Mainnet unlocks all paid models)
+pnpm run cli chat "Explain Stellar Soroban channels" --model "google/gemma-4-26b-a4b-it:free"
+
+# Generate metered images & multimodal vision inputs (available via REST API & CLI)
+pnpm run cli image "Minimalist Stellar constellation logo" --out /tmp/testnet-image.png
 
 # Top up, settle incrementally, or execute trustless unilateral dispute exit
-pnpm --filter @inferenx/cli run start -- topup --amount 5000000
-pnpm --filter @inferenx/cli run start -- settle
-pnpm --filter @inferenx/cli run start -- dispute --wait`}
+pnpm run cli topup --amount 0.5
+pnpm run cli settle
+pnpm run cli dispute --wait`}
           </pre>
         </section>
 
@@ -131,12 +134,15 @@ pnpm --filter @inferenx/cli run start -- dispute --wait`}
             Autonomous agents can self-configure from{" "}
             <code >GET /llms.txt</code> and{" "}
             <code >GET /.well-known/agent.json</code>, or mount{" "}
-            <code >@inferenx/mcp-server</code> over stdio with 5 native tools:{" "}
-            <code >inferenx_discover</code>,{" "}
+            <code >@inferenx/mcp-server</code> over stdio (or hosted Streamable HTTP at{" "}
+            <code >/mcp</code>) with 6 Mainnet tools (7 on Testnet):{" "}
+            <code >inferenx_gateway_info</code>,{" "}
             <code >inferenx_list_models</code>,{" "}
             <code >inferenx_channel_status</code>,{" "}
-            <code >inferenx_chat</code>, and{" "}
-            <code >inferenx_close_channel</code>.
+            <code >inferenx_chat</code>,{" "}
+            <code >inferenx_settle_channel</code>,{" "}
+            <code >inferenx_close_channel</code>, plus{" "}
+            <code >inferenx_open_testnet_channel</code> on Testnet.
           </p>
           <div className="flex items-center gap-2 overflow-x-auto rounded-control border border-line-subtle bg-surface px-4 py-3 text-[12px] text-fg-secondary">
             <Terminal className="h-4 w-4 text-link" />

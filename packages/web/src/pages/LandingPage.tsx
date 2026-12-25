@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import inferenxLogoSvg from "../assets/inferenx.svg";
 import mcpPng from "../assets/logos/stack/mcp.png";
@@ -27,7 +27,7 @@ import {
   StackedSettlementCard,
 } from "../components/landing/LandingVisuals";
 import { TrustShowcase } from "../components/landing/TrustShowcase";
-import { VERIFIED_TESTNET_FACTORY } from "../lib/gateway";
+import { VERIFIED_TESTNET_FACTORY, getGatewayUrl } from "../lib/gateway";
 
 const INFRA_STACK = [
   { name: "Stellar", icon: chainSvg },
@@ -40,6 +40,26 @@ const INFRA_STACK = [
 export function LandingPage() {
   const [inspectorTab, setInspectorTab] = useState<"checkpoints" | "settlements">("checkpoints");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [liveModelCount, setLiveModelCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${getGatewayUrl("mainnet")}/v1/models`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { data?: unknown[] } | null) => {
+        if (active && Array.isArray(json?.data) && json.data.length > 0) {
+          setLiveModelCount(json.data.length);
+        }
+      })
+      .catch(() => {
+        // keep fallback
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const modelCountLabel = liveModelCount ? `${liveModelCount.toLocaleString()}` : "290+";
 
   return (
     <div className="min-h-dvh bg-bg text-fg selection:bg-[var(--blue-3)] selection:text-link">
@@ -115,6 +135,13 @@ export function LandingPage() {
                 className="rounded-control px-3 py-2 transition-colors hover:bg-surface-2 hover:text-fg"
               >
                 Docs
+              </Link>
+              <Link
+                to="/explorer"
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-control px-3 py-2 transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                Explorer
               </Link>
               <Link
                 to="/app/playground"
@@ -202,7 +229,7 @@ export function LandingPage() {
               </Link>
               <p className="mt-5 text-[16.5px] leading-[1.6] text-fg-secondary">
                 Built for autonomous AI agents without credit cards or API keys. Open one
-                Stellar Soroban payment channel, stream 480+ models over zero-gas mid-stream
+                Stellar Soroban payment channel, stream {modelCountLabel} models over zero-gas mid-stream
                 Ed25519 checkpoints, and settle exact token costs with unilateral on-chain exit.
               </p>
             </div>
@@ -282,7 +309,7 @@ export function LandingPage() {
                   <ModelMarquee50 />
                   <div className="mt-5">
                     <h4 className="text-[22px] font-semibold leading-[1.2] tracking-[-0.01em] text-fg sm:text-[24px]">
-                      480+ live models
+                      {modelCountLabel} live models
                       <br />
                       one channel away
                     </h4>
@@ -386,7 +413,7 @@ export function LandingPage() {
                   {[
                     "Exact per-token metering down to fractions of a cent",
                     "Zero per-token gas via off-chain ed25519 checkpoints",
-                    "Multi-stablecoin SEP-41 (USDC, PYUSD, EURC, USDT0)",
+                    "Multi-stablecoin SEP-41 (USDC, PYUSD, EURC, USDT0, USDe)",
                     "Mid-stream checkpoint guard halts before overspending",
                     "Non-custodial Soroban channel with unilateral exit",
                   ].map((item) => (
@@ -677,7 +704,7 @@ export function LandingPage() {
         <section className="my-10 border-y border-line-subtle bg-well/50 py-20">
           <div className="mx-auto max-w-[1240px] space-y-5 px-4 text-center sm:px-6">
             <p className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
-              480+ live{" "}
+              {modelCountLabel} live{" "}
               <span className="inline-flex rounded-xl bg-[#182b24] px-3 py-0.5 align-middle text-[22px] text-success sm:text-[28px]">
                 OpenRouter
               </span>{" "}

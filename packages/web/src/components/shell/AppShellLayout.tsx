@@ -27,6 +27,8 @@ interface AppShellContextValue {
   activeNetwork: NetworkMode;
   switchNetwork: (next: NetworkMode) => void;
   refreshHealth: (overrideNetwork?: NetworkMode) => Promise<void>;
+  channelRevision: number;
+  bumpChannelRevision: () => void;
 }
 
 const AppShellContext = createContext<AppShellContextValue | null>(null);
@@ -48,6 +50,9 @@ export function AppShellLayout() {
   const [gatewayUrl, setGatewayUrlState] = useState(() => getGatewayUrl(getActiveNetwork()));
   const [prepaidBalanceUnits, setPrepaidBalanceUnits] = useState<string | null>(null);
   const [prepaidAssetCode, setPrepaidAssetCode] = useState<string | null>(null);
+  const [prepaidChannelStatus, setPrepaidChannelStatus] = useState<string | null>(null);
+  const [channelRevision, setChannelRevision] = useState(0);
+  const bumpChannelRevision = () => setChannelRevision((n) => n + 1);
 
   async function refreshHealth(overrideNetwork?: NetworkMode) {
     const net = overrideNetwork ?? activeNetwork;
@@ -68,6 +73,7 @@ export function AppShellLayout() {
     setSessionState(loadBrowserSession(next));
     setPrepaidBalanceUnits(null);
     setPrepaidAssetCode(null);
+    setPrepaidChannelStatus(null);
     setHealth(null);
     const nextUrl = getGatewayUrl(next);
     setGatewayUrlState(nextUrl);
@@ -83,22 +89,26 @@ export function AppShellLayout() {
     if (!session?.channelId) {
       setPrepaidBalanceUnits(null);
       setPrepaidAssetCode(null);
+      setPrepaidChannelStatus(null);
       return;
     }
     fetchChannelStatus(session.channelId, gatewayUrl)
       .then((ch) => {
-        setPrepaidBalanceUnits(ch.balanceUnits);
-        setPrepaidAssetCode(ch.assetCode ?? null);
+        setPrepaidBalanceUnits(ch.status === "CLOSED" ? "0" : ch.balanceUnits);
+        setPrepaidAssetCode(ch.assetCode === "NATIVE" ? "XLM" : (ch.assetCode ?? null));
+        setPrepaidChannelStatus(ch.status ?? null);
       })
       .catch(() => {
         setPrepaidBalanceUnits(null);
         setPrepaidAssetCode(null);
+        setPrepaidChannelStatus(null);
       });
-  }, [session?.channelId, gatewayUrl]);
+  }, [session?.channelId, gatewayUrl, channelRevision]);
 
   function setSession(next: BrowserSession | null) {
     setSessionState(next);
     saveBrowserSession(next, activeNetwork);
+    setChannelRevision((n) => n + 1);
   }
 
   const network = health?.network ?? activeNetwork;
@@ -121,6 +131,8 @@ export function AppShellLayout() {
         activeNetwork,
         switchNetwork,
         refreshHealth,
+        channelRevision,
+        bumpChannelRevision,
       }}
     >
       <div className="min-h-dvh overflow-x-clip bg-shell text-fg md:flex">
@@ -129,6 +141,7 @@ export function AppShellLayout() {
           network={activeNetwork}
           prepaidBalanceUnits={prepaidBalanceUnits}
           prepaidAssetCode={prepaidAssetCode}
+          prepaidChannelStatus={prepaidChannelStatus}
           onSwitchNetwork={switchNetwork}
           onOpenWalletSheet={() => setWalletOpen(true)}
         />
@@ -138,6 +151,7 @@ export function AppShellLayout() {
             network={activeNetwork}
             prepaidBalanceUnits={prepaidBalanceUnits}
             prepaidAssetCode={prepaidAssetCode}
+            prepaidChannelStatus={prepaidChannelStatus}
             onSwitchNetwork={switchNetwork}
             onOpenWalletSheet={() => setWalletOpen(true)}
           />

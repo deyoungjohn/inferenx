@@ -22,6 +22,7 @@ interface SidebarProps {
   network: NetworkMode;
   prepaidBalanceUnits?: string | null;
   prepaidAssetCode?: string | null;
+  prepaidChannelStatus?: string | null;
   onSwitchNetwork: (next: NetworkMode) => void;
   onOpenWalletSheet: () => void;
 }
@@ -127,17 +128,21 @@ function PrepaidBalanceCard({
   network,
   prepaidBalanceUnits,
   prepaidAssetCode,
+  prepaidChannelStatus,
   onOpenWalletSheet,
 }: {
   session: BrowserSession | null;
   network: NetworkMode;
   prepaidBalanceUnits?: string | null;
   prepaidAssetCode?: string | null;
+  prepaidChannelStatus?: string | null;
   onOpenWalletSheet: () => void;
 }) {
+  const isClosed = prepaidChannelStatus === "CLOSED";
+  const isClosing = prepaidChannelStatus === "CLOSING";
   const hasFunds =
-    Boolean(prepaidBalanceUnits && BigInt(prepaidBalanceUnits) > 0n);
-  const formatted = formatAssetAmount(prepaidBalanceUnits, prepaidAssetCode, network);
+    !isClosed && Boolean(prepaidBalanceUnits && BigInt(prepaidBalanceUnits) > 0n);
+  const formatted = formatAssetAmount(isClosed ? "0" : prepaidBalanceUnits, prepaidAssetCode, network);
 
   return (
     <button
@@ -155,10 +160,10 @@ function PrepaidBalanceCard({
         <span
           className={cn(
             "text-caption text-[11px]",
-            hasFunds ? "text-success" : "text-muted",
+            isClosing ? "text-warning" : hasFunds ? "text-success" : "text-muted",
           )}
         >
-          {hasFunds ? "Active" : session?.channelId ? "Channel set" : "No funds"}
+          {isClosed ? "Closed" : isClosing ? "Closing" : hasFunds ? "Active" : session?.channelId ? "Channel set" : "No funds"}
         </span>
       </div>
     </button>
@@ -215,6 +220,7 @@ export function Sidebar({
   network,
   prepaidBalanceUnits,
   prepaidAssetCode,
+  prepaidChannelStatus,
   onSwitchNetwork,
   onOpenWalletSheet,
 }: SidebarProps) {
@@ -319,6 +325,7 @@ export function Sidebar({
               network={network}
               prepaidBalanceUnits={prepaidBalanceUnits}
               prepaidAssetCode={prepaidAssetCode}
+              prepaidChannelStatus={prepaidChannelStatus}
               onOpenWalletSheet={onOpenWalletSheet}
             />
           )}
@@ -344,6 +351,7 @@ export function MobileNav({
   network,
   prepaidBalanceUnits,
   prepaidAssetCode,
+  prepaidChannelStatus,
   onSwitchNetwork,
   onOpenWalletSheet,
 }: SidebarProps) {

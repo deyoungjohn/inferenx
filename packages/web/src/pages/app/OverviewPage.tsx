@@ -9,7 +9,6 @@ import {
   type GatewayStatsResponse,
   fetchGatewayStats,
   formatAssetAmount,
-  formatUsdFromUnits,
   normalizeExplorerUrl,
   shortenAddress,
 } from "../../lib/gateway";
@@ -17,7 +16,7 @@ import {
 const TX_PAGE_SIZE = 10;
 
 export function OverviewPage() {
-  const { health, gatewayUrl, session, activeNetwork, openWalletSheet } = useAppShell();
+  const { health, gatewayUrl, session, activeNetwork, openWalletSheet, channelRevision } = useAppShell();
   const [stats, setStats] = useState<GatewayStatsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,15 +51,14 @@ export function OverviewPage() {
   useEffect(() => {
     setTxPage(1);
     void loadStats();
-  }, [gatewayUrl, scopeFunder, scopeChannelId]);
+  }, [gatewayUrl, scopeFunder, scopeChannelId, channelRevision]);
 
   const totalTokens =
     stats?.totalTokensMetered ??
     (stats?.totalPromptTokens ?? 0) + (stats?.totalCompletionTokens ?? 0);
-  const totalSettledUnits = Object.values(stats?.totalSettledUnitsByAsset ?? {}).reduce(
-    (sum, v) => sum + BigInt(v || "0"),
-    0n,
-  );
+  const settledAssetEntries = Object.entries(stats?.totalSettledUnitsByAsset ?? {})
+    .map(([code, units]) => [code === "NATIVE" ? "XLM" : code, units] as const)
+    .filter(([, units]) => BigInt(units || "0") > 0n);
   const ACTION_LABELS: Record<string, string> = {
     open: "Open",
     top_up: "Top up",
@@ -124,7 +122,13 @@ export function OverviewPage() {
         <div>
           <p className="text-[12px] text-muted">Settled volume</p>
           <p className="mt-1 text-[22px] font-semibold tabular-nums text-fg">
-            {hasConnectedIdentity && stats ? formatUsdFromUnits(totalSettledUnits) : "$0.00"}
+            {hasConnectedIdentity && stats
+              ? settledAssetEntries.length > 0
+                ? settledAssetEntries
+                    .map(([code, units]) => formatAssetAmount(units, code, activeNetwork))
+                    .join(" · ")
+                : formatAssetAmount("0", activeNetwork === "mainnet" ? "USDC" : "XLM", activeNetwork)
+              : formatAssetAmount("0", activeNetwork === "mainnet" ? "USDC" : "XLM", activeNetwork)}
           </p>
         </div>
       </div>

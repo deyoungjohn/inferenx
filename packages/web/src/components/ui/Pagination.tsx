@@ -183,7 +183,7 @@ export function Pagination({
           <li
             aria-hidden="true"
             className={cn(
-              "pointer-events-none absolute top-0 bottom-0 z-0 rounded-full bg-surface-3",
+              "pointer-events-none absolute top-0 bottom-0 z-0 rounded-full bg-white shadow-sm",
               "transition-[transform,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
             )}
             style={{

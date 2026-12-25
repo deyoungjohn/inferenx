@@ -7,8 +7,10 @@ import {
   formatBaseUnitsToDecimal,
   parseDecimalToUnits,
   type L1Network,
+  type MppCheckpointEvent,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
+import { createPalette } from "./colors.js";
 import { defaultSessionPath, loadSession, saveSession } from "./session.js";
 import {
   defaultWalletSessionPath,
@@ -92,43 +94,48 @@ function getStr(flags: Record<string, string | boolean>, key: string, fallback?:
 }
 
 export function printCheckoutHelp(io: CheckoutCliIo): void {
+  const c = createPalette();
   io.stdout(
     [
-      "stellar checkout — Universal Stellar CLI Plugin for x402 & MPP Endpoints",
+      c.banner("stellar checkout — Universal Stellar CLI Plugin for x402 & MPP Endpoints"),
       "",
-      "Usage:",
+      c.step("Usage:"),
       "  stellar checkout <url> [options]",
       "  inferenx checkout <url> [options]",
       "",
-      "Pays HTTP 402 endpoints automatically over:",
-      "  • MPP Channels  (WWW-Authenticate: Payment intent=\"channel\", including Mode A SSE streaming)",
-      "  • MPP Charge    (WWW-Authenticate: Payment intent=\"charge\", one-shot SEP-41 transfer)",
-      "  • x402 v2 & v1  (PAYMENT-REQUIRED / PAYMENT-SIGNATURE & X-PAYMENT Stellar exact scheme)",
+      c.step("Supported Payment Rails:"),
+      `  ${c.ok("•")} ${c.value("MPP Channels")}  ${c.label('(WWW-Authenticate: Payment intent="channel", Mode A SSE streaming)')}`,
+      `  ${c.ok("•")} ${c.value("MPP Charge")}    ${c.label('(WWW-Authenticate: Payment intent="charge", one-shot SEP-41 transfer)')}`,
+      `  ${c.ok("•")} ${c.value("x402 v2 & v1")}  ${c.label("(PAYMENT-REQUIRED / PAYMENT-SIGNATURE & X-PAYMENT Stellar exact)")}`,
       "",
-      "Options:",
+      c.step("Options:"),
       "  -X, --method <VERB>          HTTP method (default: GET, or POST when -d is set)",
-      "  -H, --header \"Key: Val\"      Custom HTTP header (repeatable)",
+      '  -H, --header "Key: Val"      Custom HTTP header (repeatable)',
       "  -d, --data '<payload>'       Request body (JSON or raw text)",
       "  --source <stellar-identity>  Sign using a local `stellar keys` identity (e.g. inferenx-agent)",
+      "  --asset <CODE>               Settlement asset (default: USDC on mainnet, XLM on testnet)",
       "  --wallet <C...>              Pay from a policy-enforced AgentWallet smart account",
-      "  --agent-secret-file <path>   Agent signing key file for --wallet (or saved ~/.inferenx/wallet.json)",
+      "  --use-wallet                 Use saved AgentWallet from ~/.inferenx/wallet.json",
+      "  --agent-secret-file <path>   Agent signing key file for --wallet",
       "  --max-amount <decimal>       Hard safety cap per checkout (default: 1.0)",
-      "  --deposit <decimal>          Initial deposit if opening a new MPP channel",
-      "  --sponsored                  Zero-XLM fee-bumped MPP channel open (gateway pays XLM gas)",
+      "  --deposit <decimal>          Initial deposit if opening a new MPP channel (default: 0.05 USDC mainnet / 1.0 XLM testnet)",
+      "  --sponsored                  Force Gateway Fee-Bump sponsorship (auto-enabled on Mainnet for 0-XLM USDC agents)",
+      "  --no-sponsored / --self-gas  Disable automatic Mainnet fee-bump sponsorship and pay XLM gas directly",
       "  --auto-close                 Cooperatively close MPP channel immediately after checkout",
-      "  --dry-run                    Inspect the 402 x402/MPP challenge without paying",
+      "  --dry-run                    Inspect the 402 x402/MPP challenge without paying (JSON)",
+      "  --raw                        Print raw response body only to stdout (for scripting/piping)",
       "  --faucet                     Auto-fund a fresh Testnet account via Friendbot",
       "  --network <testnet|mainnet>  Target Stellar network (auto-detected from 402 challenge if omitted)",
       "  --session <path>             Persist/reuse open MPP channel (default: ~/.inferenx/session.json)",
       "",
-      "Plugin subcommands:",
+      c.step("Plugin subcommands:"),
       "  stellar checkout wallet ...  Manage policy-enforced AgentWallet smart accounts",
       "  stellar checkout agent  ...  Run the autonomous tool-using Inferenx agent",
       "",
-      "Examples:",
+      c.step("Examples:"),
       "  stellar checkout https://api.inferenx.incepture.dev/v1/chat/completions \\",
-      "    -X POST -d '{\"model\":\"openai/gpt-4o-mini\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}' \\",
-      "    --source inferenx-agent --sponsored --auto-close",
+      '    -X POST -d \'{"model":"openai/gpt-4o-mini","stream":true,"messages":[{"role":"user","content":"Hi"}]}\' \\',
+      "    --source inferenx-agent --auto-close",
       "  stellar checkout https://merchant.example/x402/resource --wallet C... --max-amount 0.10",
       "",
     ].join("\n"),
@@ -147,6 +154,10 @@ export async function runCheckoutCommand(
     printCheckoutHelp(io);
     return parsed.flags.help ? 0 : 1;
   }
+
+  const c = createPalette();
+  const rawMode = Boolean(parsed.flags.raw);
+  const dryRun = Boolean(parsed.flags["dry-run"]);
 
   const sessionPath = getStr(parsed.flags, "session") ?? defaultSessionPath();
   const savedSession = loadSession(sessionPath);
@@ -176,11 +187,17 @@ export async function runCheckoutCommand(
   } else if (funderFile) {
     funderKeypair = Keypair.fromSecret(readFileSync(funderFile, "utf8").trim());
   } else if (funderDirect) {
-    io.stderr("[security warning] Prefer --source or --funder-secret-file over --funder-secret.\n");
+    io.stderr(
+      `${c.warn("[security warning]")} ${c.label("Prefer --source or --funder-secret-file over --funder-secret.")}\n`,
+    );
     funderKeypair = Keypair.fromSecret(funderDirect);
   } else if (parsed.flags.faucet && (network ?? "testnet") === "testnet") {
     funderKeypair = Keypair.random();
-    io.stderr(`[checkout] Funding fresh Testnet account ${funderKeypair.publicKey()} via Friendbot...\n`);
+    if (!rawMode && !dryRun) {
+      io.stderr(
+        `${c.label("Funding fresh Testnet account")} ${c.id(funderKeypair.publicKey())} ${c.label("via Friendbot...")}\n`,
+      );
+    }
     await fundViaFriendbot(funderKeypair.publicKey());
   } else if (savedWallet?.ownerSecret && walletContractId) {
     funderKeypair = Keypair.fromSecret(savedWallet.ownerSecret);
@@ -223,8 +240,28 @@ export async function runCheckoutCommand(
   const channelDepositUnits = getStr(parsed.flags, "deposit")
     ? parseDecimalToUnits(getStr(parsed.flags, "deposit")!)
     : undefined;
+  const assetCodeFlag = getStr(parsed.flags, "asset");
+  const noSponsored = Boolean(parsed.flags["no-sponsored"] || parsed.flags["self-gas"]);
 
+  const bufferedCheckpoints: MppCheckpointEvent[] = [];
   let streamedAnyToken = false;
+  let responseHeaderPrinted = false;
+  let stepCounter = 0;
+
+  if (!rawMode && !dryRun) {
+    const netLabel = (network ?? (parsed.url.includes("testnet") ? "testnet" : "mainnet")).toUpperCase();
+    io.stderr(`\n${c.banner(`=== Stellar Checkout (${netLabel}) ===`)}\n`);
+    io.stderr(`${c.label("Endpoint: ")} ${c.url(parsed.url)}\n`);
+    if (walletContractId) {
+      io.stderr(`${c.label("Wallet:   ")} ${c.ok(walletContractId)} ${c.label("(AgentWallet Smart Account)")}\n`);
+    } else if (funderKeypair) {
+      io.stderr(`${c.label("Payer:    ")} ${c.id(funderKeypair.publicKey())}\n`);
+    }
+    if (assetCodeFlag) {
+      io.stderr(`${c.label("Asset:    ")} ${c.value(assetCodeFlag.toUpperCase())}\n`);
+    }
+  }
+
   const checkoutOpts: CheckoutOptions = {
     url: parsed.url,
     method: parsed.method,
@@ -236,22 +273,40 @@ export async function runCheckoutCommand(
     channelId,
     commitmentKeypair: commitmentSecret ? Keypair.fromSecret(commitmentSecret) : undefined,
     channelDepositUnits,
+    assetCode: assetCodeFlag,
     sponsored: Boolean(parsed.flags.sponsored),
+    noSponsored,
     autoClose: Boolean(parsed.flags["auto-close"]),
     maxAmountUnits,
-    dryRun: Boolean(parsed.flags["dry-run"]),
+    dryRun,
     network,
     rpcUrl: getStr(parsed.flags, "rpc-url"),
     fetchImpl: io.fetchImpl,
-    onStatus: (msg) => io.stderr(`${msg}\n`),
+    onStatus: (msg) => {
+      if (rawMode || dryRun) return;
+      // Close model response block before post-stream status (e.g. cooperative close)
+      if (responseHeaderPrinted) {
+        io.stdout(`\n${c.responseHdr("----------------------")}\n`);
+        responseHeaderPrinted = false;
+      }
+      stepCounter += 1;
+      io.stderr(`\n${c.step(`${stepCounter}. ${msg}`)}\n`);
+    },
     onToken: (tok) => {
       streamedAnyToken = true;
-      io.stdout(tok);
+      if (rawMode) {
+        io.stdout(tok);
+        return;
+      }
+      if (!responseHeaderPrinted) {
+        io.stdout(`\n${c.responseHdr("--- Model Response ---")}\n`);
+        responseHeaderPrinted = true;
+      }
+      io.stdout(c.responseBody(tok));
     },
     onCheckpoint: (cp) => {
-      io.stderr(
-        `\n[checkout:mpp_checkpoint] tokens=${cp.tokensEmitted} -> cumulative=${cp.requiredCumulativeUnits} units\n`,
-      );
+      // Buffer mid-stream checkpoints so model prose streams cleanly uninterrupted
+      bufferedCheckpoints.push(cp);
     },
   };
 
@@ -280,10 +335,19 @@ export async function runCheckoutCommand(
     return 0;
   }
 
-  if (streamedAnyToken) {
+  if (responseHeaderPrinted) {
+    io.stdout(`\n${c.responseHdr("----------------------")}\n`);
+    responseHeaderPrinted = false;
+  } else if (streamedAnyToken) {
     io.stdout("\n");
   } else if (result.body) {
-    io.stdout(result.body.endsWith("\n") ? result.body : `${result.body}\n`);
+    if (rawMode) {
+      io.stdout(result.body.endsWith("\n") ? result.body : `${result.body}\n`);
+    } else {
+      io.stdout(`\n${c.responseHdr("--- Response ---")}\n`);
+      io.stdout(`${c.responseBody(result.body.trim())}\n`);
+      io.stdout(`${c.responseHdr("----------------")}\n`);
+    }
   }
 
   // Persist opened MPP channel for reuse when --auto-close is not set
@@ -298,10 +362,11 @@ export async function runCheckoutCommand(
     saveSession(
       {
         gatewayUrl: targetOrigin,
-        network: result.challenge?.network ?? network ?? "testnet",
+        network: result.network ?? result.challenge?.network ?? network ?? "testnet",
         channelId: result.channelId,
         assetCode:
-          result.challenge && "currency" in result.challenge ? result.challenge.currency : "USDC",
+          result.assetCode ??
+          (result.challenge && "currency" in result.challenge ? result.challenge.currency : "USDC"),
         funderSecret: funderKeypair?.secret(),
         commitmentSecret: result.commitmentSecret,
         updatedAt: new Date().toISOString(),
@@ -310,19 +375,54 @@ export async function runCheckoutCommand(
     );
   }
 
-  if (result.paid) {
-    const parts: string[] = [`protocol=${result.protocol}`, `status=${result.status}`];
-    if (result.channelId) parts.push(`channel=${result.channelId}`);
-    if (result.txHash) parts.push(`tx=${result.txHash}`);
-    if (result.closedChannelTxHash) parts.push(`closeTx=${result.closedChannelTxHash}`);
-    if (result.receipt) {
-      parts.push(
-        `tokens=${result.receipt.promptTokens}+${result.receipt.completionTokens}`,
-        `cost=${result.receipt.costUnits} units (${formatBaseUnitsToDecimal(BigInt(result.receipt.costUnits))})`,
-        `receiptVerified=${result.receiptVerified}`,
+  if (!rawMode && result.paid) {
+    const assetLabel =
+      result.assetCode ??
+      (result.challenge && "currency" in result.challenge
+        ? result.challenge.currency
+        : result.network === "mainnet"
+          ? "USDC"
+          : "XLM");
+
+    io.stderr(`   ${c.label("Protocol:   ")} ${c.magenta(result.protocol ?? "mpp")} ${c.label(`(HTTP ${result.status})`)}\n`);
+    if (result.channelId) {
+      io.stderr(`   ${c.label("Channel ID: ")} ${c.ok(result.channelId)}\n`);
+    }
+    if (result.contractUrl) {
+      io.stderr(`   ${c.label("Contract:   ")} ${c.url(result.contractUrl)}\n`);
+    }
+    if (result.explorerUrl) {
+      io.stderr(`   ${c.label("Open Tx:    ")} ${c.url(result.explorerUrl)}\n`);
+    } else if (result.txHash) {
+      io.stderr(`   ${c.label("Payment Tx: ")} ${c.id(result.txHash)}\n`);
+    }
+    if (result.sponsored) {
+      io.stderr(
+        `   ${c.label("Fee-Bump:   ")} ${c.ok(`Gateway paid ${result.feeChargedUnits ?? "auto"} stroops (0 XLM spent by agent)`)}\n`,
       );
     }
-    io.stderr(`[stellar-checkout] ${parts.join(" · ")}\n`);
+    if (result.protocol === "mpp-channel") {
+      const cpText =
+        bufferedCheckpoints.length === 0
+          ? "0 (covered by initial commitment)"
+          : bufferedCheckpoints
+              .map((cp) => `emitted=${cp.tokensEmitted} -> cumulative=${cp.requiredCumulativeUnits} units`)
+              .join(" | ");
+      io.stderr(`   ${c.label("Checkpoints:")} ${c.magenta(cpText)}\n`);
+    }
+    if (result.receipt) {
+      const costStr = `cost=${result.receipt.costUnits} units (${formatBaseUnitsToDecimal(BigInt(result.receipt.costUnits))} ${assetLabel}), tokens=${result.receipt.promptTokens}+${result.receipt.completionTokens}, verified=${result.receiptVerified}`;
+      io.stderr(
+        `   ${c.label("Receipt:    ")} ${result.receiptVerified ? c.ok(costStr) : c.warn(costStr)}\n`,
+      );
+    }
+    if (result.closeExplorerUrl || result.closedChannelTxHash) {
+      io.stderr(
+        `   ${c.label("Close Tx:   ")} ${c.url(result.closeExplorerUrl ?? result.closedChannelTxHash!)}\n`,
+      );
+    }
+    const netTag = (result.network ?? result.challenge?.network ?? network ?? "mainnet").toUpperCase();
+    io.stderr(`\n${c.okBold(`=== Stellar Checkout (${netTag}) Complete ===`)}\n`);
   }
 
   return result.status >= 200 && result.status < 300 ? 0 : 1;

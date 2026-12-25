@@ -1,4 +1,5 @@
 export * from "./cli.js";
+export * from "./colors.js";
 export * from "./session.js";
 export * from "./stellar-keys.js";
 export * from "./wallet.js";

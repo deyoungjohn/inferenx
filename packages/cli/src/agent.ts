@@ -18,6 +18,7 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
+import { createPalette } from "./colors.js";
 import { defaultSessionPath, loadSession } from "./session.js";
 import {
   defaultWalletSessionPath,
@@ -406,6 +407,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
     return 1;
   }
 
+  const c = createPalette();
   const goal = positionals.join(" ").trim();
   if (!goal) {
     throw new Error('Provide a task goal: inferenx agent run "Audit contracts/agent-wallet for auth bugs"');
@@ -461,13 +463,23 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
   const matchedAsset = knownAssets.find((a) => a.code.toUpperCase() === assetCode.toUpperCase());
   const assetContractId = matchedAsset?.contractId ?? health.defaultAssetContract ?? "";
 
+  io.stderr(`\n${c.banner(`=== Inferenx Autonomous Agent (${network.toUpperCase()}) ===`)}\n`);
+  io.stderr(`${c.label("Gateway:  ")} ${c.url(gatewayUrl)}\n`);
+  io.stderr(`${c.label("Workspace:")} ${c.id(workspaceRoot)}\n`);
+  io.stderr(`${c.label("Planner:  ")} ${c.value(plannerModel)}\n`);
+  io.stderr(`${c.label("Synthesis:")} ${c.value(synthesisModel)}\n`);
+  io.stderr(`${c.label("Asset:    ")} ${c.value(assetCode)} ${c.label(`(max spend ${formatBaseUnitsToDecimal(maxSpendUnits)} · max ${maxSteps} steps)`)}\n`);
+  io.stderr(`${c.label("Report:   ")} ${c.id(outPath)}\n`);
+
   // 1. Setup payment channel (Smart Account C..., existing channel, or EOA)
   if (!channelId || !commitmentSecret) {
     if (walletContractId) {
-      io.stderr(`[agent] Inspecting on-chain AgentWallet ${walletContractId} (${network})...\n`);
+      io.stderr(`\n${c.step("1. Inspecting AgentWallet Smart Account & on-chain policy...")}\n`);
       walletBefore = await getAgentWalletState(net, walletContractId);
+      io.stderr(`   ${c.label("Smart Wallet:")} ${c.ok(walletContractId)}\n`);
+      io.stderr(`   ${c.label("Contract:    ")} ${c.url(getL1ExpertContractUrl(network, walletContractId))}\n`);
       io.stderr(
-        `[agent] Smart Account policy: daily_budget=${formatBaseUnitsToDecimal(walletBefore.dailyBudgetUnits)}, spent=${formatBaseUnitsToDecimal(walletBefore.spentInWindowUnits)}, remaining=${formatBaseUnitsToDecimal(walletBefore.remainingBudgetUnits)}, approved_merchants=${walletBefore.approvedMerchants.length}\n`,
+        `   ${c.label("Policy:      ")} ${c.value(`daily_budget=${formatBaseUnitsToDecimal(walletBefore.dailyBudgetUnits)} ${assetCode}`)} ${c.label(`· spent=${formatBaseUnitsToDecimal(walletBefore.spentInWindowUnits)} · remaining=${formatBaseUnitsToDecimal(walletBefore.remainingBudgetUnits)} · approved_merchants=${walletBefore.approvedMerchants.length}`)}\n`,
       );
       if (walletBefore.isPaused) {
         throw new Error(`AgentWallet ${walletContractId} is PAUSED by owner.`);
@@ -502,7 +514,9 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
         submitterKp = Keypair.fromSecret(process.env.INFERENX_FUNDER_SECRET);
       } else if (flags.faucet && network === "testnet") {
         submitterKp = Keypair.random();
-        io.stderr(`[agent] Funding ephemeral Testnet gas submitter ${submitterKp.publicKey()}...\n`);
+        io.stderr(
+          `   ${c.label("Funding ephemeral Testnet gas submitter")} ${c.id(submitterKp.publicKey())}${c.label("...")}\n`,
+        );
         await fundViaFriendbot(submitterKp.publicKey());
       }
       if (!submitterKp) {
@@ -511,7 +525,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
 
       // Optional live on-chain guardrail probe proof
       if (flags["verify-limits"] && walletBefore.approvedTokens[0]) {
-        io.stderr(`[agent] Running live on-chain __check_auth guardrail probes...\n`);
+        io.stderr(`   ${c.magenta("Probing live on-chain __check_auth guardrails (zero gas)...")}\n`);
         const tokenC = new Contract(walletBefore.approvedTokens[0]);
         const rogue = !walletBefore.approvedMerchants.includes(submitterKp.publicKey())
           ? submitterKp.publicKey()
@@ -555,9 +569,12 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
           `Unapproved merchant transfer -> ${pMerchant.allowed ? "UNEXPECTEDLY ALLOWED" : `BLOCKED (${pMerchant.errorName ?? "rejected"})`}`,
           `Over-limit transfer (${formatBaseUnitsToDecimal(overAmt)}) -> ${pBudget.allowed ? "UNEXPECTEDLY ALLOWED" : `BLOCKED (${pBudget.errorName ?? "rejected"})`}`,
         );
-        for (const n of guardrailNotes) {
-          io.stderr(`[agent:guardrail] ${n}\n`);
-        }
+        io.stderr(
+          `   ${pMerchant.allowed ? c.err("FAIL") : c.okBold("PASS [BLOCKED]")} ${c.label("Unapproved merchant transfer ->")} ${c.magenta(pMerchant.errorName ?? "rejected")}\n`,
+        );
+        io.stderr(
+          `   ${pBudget.allowed ? c.err("FAIL") : c.okBold("PASS [BLOCKED]")} ${c.label(`Over-limit transfer (${formatBaseUnitsToDecimal(overAmt)}) ->`)} ${c.magenta(pBudget.errorName ?? "rejected")}\n`,
+        );
       }
 
       const depositDec = getStr(flags, "deposit", network === "mainnet" ? "0.10" : "1.0")!;
@@ -566,7 +583,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       const waitLedgers = network === "mainnet" ? 17_280 : 10;
 
       io.stderr(
-        `[agent] Opening ${depositDec} ${assetCode} MPP channel funded by Smart Account ${walletContractId}...\n`,
+        `\n${c.step(`2. Opening ${depositDec} ${assetCode} MPP channel funded by Smart Account...`)}\n`,
       );
       const opened = await openChannelFromSmartWallet({
         net,
@@ -590,11 +607,14 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       commitmentSecret = commitKp.secret();
       openTxUrl = opened.explorerUrl;
       openedByAgent = true;
-      io.stderr(`[agent] Channel open (from Smart Account): ${channelId} · ${openTxUrl}\n`);
+      io.stderr(`   ${c.label("Channel ID:")} ${c.ok(channelId)}\n`);
+      io.stderr(`   ${c.label("Contract:  ")} ${c.url(opened.contractUrl)}\n`);
+      io.stderr(`   ${c.label("Open Tx:   ")} ${c.url(openTxUrl)}\n`);
     } else if (savedSession?.channelId && savedSession?.commitmentSecret && savedSession.network === network) {
       channelId = savedSession.channelId;
       commitmentSecret = savedSession.commitmentSecret;
-      io.stderr(`[agent] Reusing active channel ${channelId} from ${sessionPath}\n`);
+      io.stderr(`\n${c.step("1. Reusing active payment channel...")}\n`);
+      io.stderr(`   ${c.label("Channel ID:")} ${c.ok(channelId)} ${c.label(`(${sessionPath})`)}\n`);
     } else {
       let funderKp: Keypair | null = null;
       if (getStr(flags, "source")) {
@@ -603,7 +623,9 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
         funderKp = Keypair.fromSecret(process.env.INFERENX_FUNDER_SECRET);
       } else if (flags.faucet && network === "testnet") {
         funderKp = Keypair.random();
-        io.stderr(`[agent] Funding ephemeral Testnet account ${funderKp.publicKey()} via Friendbot...\n`);
+        io.stderr(
+          `${c.label("Funding ephemeral Testnet account")} ${c.id(funderKp.publicKey())} ${c.label("via Friendbot...")}\n`,
+        );
         await fundViaFriendbot(funderKp.publicKey());
       }
       if (!funderKp) {
@@ -612,6 +634,10 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
         );
       }
       const depositDec = getStr(flags, "deposit", network === "mainnet" ? "0.10" : "1.0")!;
+      const sponsored = Boolean(flags.sponsored) || (network === "mainnet" && !flags["no-sponsored"]);
+      io.stderr(
+        `\n${c.step(`1. Opening ${depositDec} ${assetCode} payment channel${sponsored ? " via Gateway Fee-Bump (0 XLM gas)" : ""}...`)}\n`,
+      );
       const opened = await client.openChannel({
         factoryContractId,
         assetContractId,
@@ -620,13 +646,20 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
         funderKeypair: funderKp,
         recipientPublicKey,
         initialDepositUnits: parseDecimalToUnits(depositDec),
-        sponsored: Boolean(flags.sponsored),
+        sponsored,
       });
       channelId = opened.channelId;
       commitmentSecret = opened.commitmentKeypair.secret();
       openTxUrl = opened.explorerUrl;
       openedByAgent = true;
-      io.stderr(`[agent] Channel open: ${channelId} · ${openTxUrl}\n`);
+      io.stderr(`   ${c.label("Channel ID:")} ${c.ok(channelId)}\n`);
+      io.stderr(`   ${c.label("Contract:  ")} ${c.url(opened.contractUrl)}\n`);
+      io.stderr(`   ${c.label("Open Tx:   ")} ${c.url(openTxUrl)}\n`);
+      if (opened.sponsored) {
+        io.stderr(
+          `   ${c.label("Fee-Bump:  ")} ${c.ok(`Gateway paid ${opened.feeChargedUnits ?? "auto"} stroops (0 XLM spent by agent)`)}\n`,
+        );
+      }
     }
   }
 
@@ -654,9 +687,8 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
   const generatedImages: string[] = [];
   let imageUsed = false;
 
-  io.stderr(
-    `[agent] Starting autonomous loop (planner=${plannerModel}, synthesis=${synthesisModel}, maxSteps=${maxSteps}, maxSpend=${formatBaseUnitsToDecimal(maxSpendUnits)})\n`,
-  );
+  const loopStepNum = walletContractId ? 3 : 2;
+  io.stderr(`\n${c.step(`${loopStepNum}. Running autonomous multi-step tool loop...`)}\n`);
 
   const runTurnWithTimeout = async <T>(label: string, fn: () => Promise<T>, timeoutMs = 60_000): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -709,7 +741,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
         lastErr = err;
         if (attempt + 1 < modelsToTry.length) {
           io.stderr(
-            `[agent:${label}] transient upstream issue (${err instanceof Error ? err.message : String(err)}); retrying in 3s...\n`,
+            `   ${c.warn(`[retry ${label}]`)} ${c.label(`${err instanceof Error ? err.message : String(err)}; retrying in 3s…`)}\n`,
           );
           await new Promise((r) => setTimeout(r, 3_000));
         }
@@ -724,7 +756,9 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
     const stepModel = isFinalBudgetStep ? synthesisModel : plannerModel;
     const remainingCap = maxSpendUnits > totalSpentUnits ? maxSpendUnits - totalSpentUnits : 0n;
     if (remainingCap <= 0n) {
-      io.stderr(`[agent] Reached --max-spend ceiling (${formatBaseUnitsToDecimal(maxSpendUnits)}); stopping loop.\n`);
+      io.stderr(
+        `   ${c.warn("[budget cap]")} ${c.label(`Reached --max-spend ceiling (${formatBaseUnitsToDecimal(maxSpendUnits)}); stopping loop.`)}\n`,
+      );
       break;
     }
 
@@ -749,7 +783,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       modelUsed = turn.modelUsed;
     } catch (err) {
       io.stderr(
-        `[agent:step ${step}/${maxSteps}] warning: ${err instanceof Error ? err.message : String(err)}; moving to final synthesis.\n`,
+        `   ${c.warn(`[step ${step}/${maxSteps} warn]`)} ${c.label(`${err instanceof Error ? err.message : String(err)}; moving to final synthesis.`)}\n`,
       );
       break;
     }
@@ -771,8 +805,12 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       note,
     });
 
+    const stepBadge = c.step(`[step ${step}/${maxSteps}]`);
+    const noteColored = action ? c.magenta(note) : c.label(note);
+    const tokStr = `${res.receipt?.promptTokens ?? 0}+${res.receipt?.completionTokens ?? 0} tok`;
+    const receiptTag = res.receiptVerified ? c.ok("verified=true") : c.warn("verified=false");
     io.stderr(
-      `[agent:step ${step}/${maxSteps}] model=${modelUsed} · ${note} · tokens=${res.receipt?.promptTokens ?? 0}+${res.receipt?.completionTokens ?? 0} · cost=${stepCost.toString()} units · receipt=${res.receiptVerified ? "verified" : "unverified"}\n`,
+      `   ${stepBadge} ${c.id(modelUsed)} ${c.label("·")} ${noteColored} ${c.label("·")} ${c.label(tokStr)} ${c.label("·")} ${c.value(`${stepCost.toString()} units`)} ${c.label("·")} ${receiptTag}\n`,
     );
 
     messages.push({ role: "assistant", content: res.content });
@@ -910,7 +948,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
             note: `image=${rawName}`,
           });
           io.stderr(
-            `[agent:image] model=${imgModel} · saved=${imgOutPath} · cost=${imgCost.toString()} units · receipt=${imgRes.receiptVerified ? "verified" : "unverified"}\n`,
+            `   ${c.magenta("[image]")} ${c.id(imgModel)} ${c.label("·")} ${c.value(imgOutPath)} ${c.label("·")} ${c.value(`${imgCost.toString()} units`)} ${c.label("·")} ${imgRes.receiptVerified ? c.ok("verified=true") : c.warn("verified=false")}\n`,
           );
           toolOutput = `Generated image saved to ${imgOutPath} (model=${imgModel}, cost=${imgCost.toString()} units, receipt=${imgRes.receipt?.requestId ?? imgRes.id}).`;
           break;
@@ -933,7 +971,9 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
   if (!finalMarkdown) {
     const remainingCap = maxSpendUnits > totalSpentUnits ? maxSpendUnits - totalSpentUnits : 0n;
     if (remainingCap > 0n) {
-      io.stderr(`[agent:synthesis] All tool evidence collected; synthesizing final Markdown report with ${synthesisModel}...\n`);
+      io.stderr(
+        `   ${c.banner("[synthesis]")} ${c.label(`All tool evidence collected; synthesizing final Markdown report with ${synthesisModel}...`)}\n`,
+      );
       messages.push({
         role: "user",
         content:
@@ -961,7 +1001,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
           note: "final-synthesis",
         });
         io.stderr(
-          `[agent:synthesis] model=${synthTurn.modelUsed} · tokens=${synthRes.receipt?.promptTokens ?? 0}+${synthRes.receipt?.completionTokens ?? 0} · cost=${synthCost.toString()} units · receipt=${synthRes.receiptVerified ? "verified" : "unverified"}\n`,
+          `   ${c.banner("[synthesis]")} ${c.id(synthTurn.modelUsed)} ${c.label("·")} ${c.label(`${synthRes.receipt?.promptTokens ?? 0}+${synthRes.receipt?.completionTokens ?? 0} tok`)} ${c.label("·")} ${c.value(`${synthCost.toString()} units`)} ${c.label("·")} ${synthRes.receiptVerified ? c.ok("verified=true") : c.warn("verified=false")}\n`,
         );
         const parsedFinal = parseAgentActionJson(synthRes.content);
         if (parsedFinal?.tool === "finish" && typeof parsedFinal.args.report_markdown === "string") {
@@ -974,7 +1014,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
         }
       } catch (err) {
         io.stderr(
-          `[agent:synthesis] warning: ${err instanceof Error ? err.message : String(err)}\n`,
+          `   ${c.warn("[synthesis warn]")} ${c.label(err instanceof Error ? err.message : String(err))}\n`,
         );
       }
     }
@@ -982,15 +1022,20 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
   } finally {
     // Always cooperatively close channels opened by this agent run so unspent funds return to the Smart Account / EOA
     if (openedByAgent && !flags["keep-open"]) {
+      const closeStepNum = walletContractId ? 4 : 3;
       try {
-        io.stderr(`[agent] Cooperatively closing channel ${channelId} (refunding unused deposit)...\n`);
+        io.stderr(
+          `\n${c.step(`${closeStepNum}. Executing cooperative close() to settle & refund unspent deposit...`)}\n`,
+        );
         const closed = (await client.closeChannel(channelId, commitmentKeypair)) as {
           txHash?: string;
           explorerUrl?: string;
         };
         closeTxUrl = closed.explorerUrl ?? closed.txHash ?? "";
       } catch (err) {
-        io.stderr(`[agent] Cooperative close warning: ${err instanceof Error ? err.message : String(err)}\n`);
+        io.stderr(
+          `   ${c.warn("[close warning]")} ${c.label(err instanceof Error ? err.message : String(err))}\n`,
+        );
       }
     }
   }
@@ -1061,16 +1106,22 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, fullReport, "utf8");
 
-  io.stdout(`Autonomous agent completed in ${ledger.length} metered ${ledger.length === 1 ? "call" : "calls"}!\n`);
-  io.stdout(`  Report saved: ${outPath}\n`);
-  io.stdout(`  Channel:      ${channelId}\n`);
+  io.stdout(`\n${c.okBold(`Autonomous agent completed in ${ledger.length} metered ${ledger.length === 1 ? "call" : "calls"}!`)}\n`);
+  io.stdout(`   ${c.label("Report:      ")} ${c.value(outPath)}\n`);
+  io.stdout(`   ${c.label("Channel:     ")} ${c.ok(channelId)}\n`);
   if (walletContractId) {
-    io.stdout(`  Smart Wallet: ${walletContractId}\n`);
+    io.stdout(`   ${c.label("Smart Wallet:")} ${c.id(walletContractId)}\n`);
+    if (walletAfter) {
+      io.stdout(
+        `   ${c.label("Wallet Limit:")} ${c.value(`remaining ${formatBaseUnitsToDecimal(walletAfter.remainingBudgetUnits)} / ${formatBaseUnitsToDecimal(walletAfter.dailyBudgetUnits)} ${assetCode}`)} ${c.label(`(spent ${formatBaseUnitsToDecimal(walletAfter.spentInWindowUnits)})`)}\n`,
+      );
+    }
   }
   io.stdout(
-    `  Total billed: ${totalSpentUnits.toString()} units (${formatBaseUnitsToDecimal(totalSpentUnits)} ${assetCode}) · ${totalPromptTokens}+${totalCompletionTokens} tokens\n`,
+    `   ${c.label("Total Billed:")} ${c.ok(`${totalSpentUnits.toString()} units (${formatBaseUnitsToDecimal(totalSpentUnits)} ${assetCode}) · ${totalPromptTokens}+${totalCompletionTokens} tokens`)}\n`,
   );
-  if (openTxUrl) io.stdout(`  Open Tx:      ${openTxUrl}\n`);
-  if (closeTxUrl) io.stdout(`  Close Tx:     ${closeTxUrl}\n`);
+  if (openTxUrl) io.stdout(`   ${c.label("Open Tx:     ")} ${c.url(openTxUrl)}\n`);
+  if (closeTxUrl) io.stdout(`   ${c.label("Close Tx:    ")} ${c.url(closeTxUrl)}\n`);
+  io.stdout(`\n${c.okBold(`=== Autonomous Agent (${network.toUpperCase()}) Complete ===`)}\n`);
   return 0;
 }

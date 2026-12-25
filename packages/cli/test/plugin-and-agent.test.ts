@@ -113,6 +113,117 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
     expect(parsed.flags["dry-run"]).toBe(true);
   });
 
+  it("separates model response from checkpoints and telemetry during streaming checkout", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "inferenx-checkout-sep-"));
+    const sessionPath = join(tmpDir, "session.json");
+    try {
+      const gatewayKp = Keypair.random();
+      const funderKp = Keypair.random();
+      const commitmentKp = Keypair.random();
+      const config = loadGatewayConfig({
+        NODE_ENV: "development",
+        CHAIN_NETWORK: "testnet",
+        GATEWAY_RECIPIENT_PUBLIC_KEY: gatewayKp.publicKey(),
+        GATEWAY_SIGNER_SECRET_KEY: gatewayKp.secret(),
+        UPSTREAM_PROVIDER: "mock",
+      });
+      const chain: ChainChannelService = {
+        async getOnChainState() {
+          return {
+            from: funderKp.publicKey(),
+            to: gatewayKp.publicKey(),
+            token: ASSET_ID,
+            depositedUnits: 10_000_000n,
+            withdrawnUnits: 0n,
+            balanceUnits: 10_000_000n,
+            refundWaitingPeriodLedgers: 10,
+            closeEffectiveAtLedger: null,
+          };
+        },
+        async verifyCommitment() {
+          return { valid: true, closeEffectiveAtLedger: null };
+        },
+        async settleChannel() {
+          return { txHash: "a".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/a" };
+        },
+        async closeChannel() {
+          return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/b" };
+        },
+      };
+      const app = createGatewayApp({
+        config,
+        store: new InMemoryChannelStore(),
+        chain,
+        upstream: new ScriptedAgentUpstream(),
+        receiptSigner: gatewayKp,
+        metering: { checkpointIntervalTokens: 4, checkpointDeadlineMs: 1500, graceTokens: 2 },
+      });
+      const inProcFetch = makeInProcessFetch(app);
+      const client = new InferenxClient({
+        gatewayUrl: "http://inferenx.local",
+        network: "testnet",
+        fetchImpl: inProcFetch,
+        commitmentSigner: async () => "ee".repeat(64),
+      });
+      await client.registerChannel({
+        channelId: CHANNEL_ID,
+        commitmentKey: commitmentKp.publicKey(),
+        assetCode: "XLM",
+      });
+      saveSession(
+        {
+          gatewayUrl: "http://inferenx.local",
+          network: "testnet",
+          channelId: CHANNEL_ID,
+          assetCode: "XLM",
+          funderSecret: funderKp.secret(),
+          commitmentSecret: commitmentKp.secret(),
+          updatedAt: new Date().toISOString(),
+        },
+        sessionPath,
+      );
+
+      // Commit upfront so checkout streams cleanly in-process without needing RPC simulation
+      await client.submitCommitment(CHANNEL_ID, 5_000_000n, commitmentKp);
+
+      let out = "";
+      let err = "";
+      const code = await runCheckoutCommand(
+        [
+          "http://inferenx.local/v1/chat/completions",
+          "-X",
+          "POST",
+          "-d",
+          JSON.stringify({
+            model: "anthropic/claude-sonnet-4",
+            stream: true,
+            messages: [{ role: "user", content: "Hello" }],
+          }),
+          "--session",
+          sessionPath,
+        ],
+        {
+          stdout: (s) => {
+            out += s;
+          },
+          stderr: (s) => {
+            err += s;
+          },
+          fetchImpl: inProcFetch,
+        },
+      );
+
+      expect(code).toBe(0);
+      expect(out).toContain("--- Model Response ---");
+      expect(out).toContain("----------------------");
+      // Model response stdout must NOT contain raw checkpoint noise
+      expect(out).not.toContain("[checkout:mpp_checkpoint]");
+      expect(out).not.toContain("Checkpoints:");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("supports --dry-run inspection of x402 v2 endpoints via checkout command", async () => {
     const payTo = Keypair.random().publicKey();
     const x402Challenge = {

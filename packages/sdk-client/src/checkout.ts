@@ -1,5 +1,7 @@
 import {
+  MAINNET_STABLECOINS,
   MppCheckpointEventSchema,
+  TESTNET_ASSETS,
   signChannelAuthHeaders,
   verifyReceipt,
   type L1Network,
@@ -94,10 +96,14 @@ export interface CheckoutOptions {
   /** Optional existing MPP channel ID + commitment keypair to reuse without opening a new channel. */
   channelId?: string;
   commitmentKeypair?: Keypair;
-  /** Initial deposit when opening a new MPP channel on the fly (defaults to max(challenge, 1_000_000n)). */
+  /** Initial deposit when opening a new MPP channel on the fly (defaults to 0.05 USDC on mainnet, 1.0 XLM on testnet). */
   channelDepositUnits?: bigint;
-  /** Use gateway fee-bump sponsorship (`POST /v1/channels/sponsor-open`) when opening an EOA MPP channel. */
+  /** Preferred asset code for opening MPP channels (defaults to USDC on mainnet, XLM on testnet). */
+  assetCode?: string;
+  /** Use gateway fee-bump sponsorship (`POST /v1/channels/sponsor-open`) when opening an EOA MPP channel. Defaults to auto-enabled on Mainnet when gateway supports it. */
   sponsored?: boolean;
+  /** Explicitly opt out of automatic Mainnet fee-bump sponsorship (pay XLM gas directly). */
+  noSponsored?: boolean;
   /** Cooperatively close newly opened MPP channel immediately after the checkout completes. */
   autoClose?: boolean;
   /** Maximum spend allowed for this checkout command (hard client safety cap). */
@@ -122,15 +128,22 @@ export interface CheckoutResult {
   dryRun?: boolean;
   protocol?: DetectedPaymentChallenge["protocol"];
   challenge?: DetectedPaymentChallenge;
+  network?: L1Network;
+  assetCode?: string;
+  assetContractId?: string;
   status: number;
   contentType: string;
   body: string;
   txHash?: string;
   explorerUrl?: string;
+  contractUrl?: string;
+  sponsored?: boolean;
+  feeChargedUnits?: string;
   channelId?: string;
   commitmentSecret?: string;
   openedNewChannel?: boolean;
   closedChannelTxHash?: string;
+  closeExplorerUrl?: string;
   checkpoints?: MppCheckpointEvent[];
   receipt?: SignedMppReceipt | null;
   receiptVerified?: boolean;
@@ -467,6 +480,96 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     );
   }
 
+  const consumeMppSseStream = async (
+    streamRes: Response,
+    streamChannelId: string,
+    streamCommitmentKp: Keypair | undefined,
+    streamSdkClient: InferenxClient | undefined,
+    maxUnits: bigint,
+  ): Promise<{
+    bodyOut: string;
+    checkpoints: MppCheckpointEvent[];
+    receipt: SignedMppReceipt | null;
+    receiptVerified: boolean;
+  }> => {
+    const reader = streamRes.body!.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let currentEvent = "message";
+    let bodyOut = "";
+    const checkpoints: MppCheckpointEvent[] = [];
+    let receipt: SignedMppReceipt | null = null;
+    let receiptVerified = false;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (line === "") {
+            currentEvent = "message";
+            continue;
+          }
+          if (line.startsWith("event:")) {
+            currentEvent = line.slice(6).trim();
+            continue;
+          }
+          if (line.startsWith("data:")) {
+            const dataStr = line.slice(5).trim();
+            if (dataStr === "[DONE]") continue;
+            const parsed = JSON.parse(dataStr) as Record<string, unknown>;
+            if (currentEvent === "mpp_checkpoint") {
+              const cp = MppCheckpointEventSchema.parse(parsed);
+              if (streamChannelId && cp.channelId !== streamChannelId) {
+                throw new Error(`Mismatched checkpoint channelId (${cp.channelId} !== ${streamChannelId})`);
+              }
+              const nextUnits = BigInt(cp.requiredCumulativeUnits);
+              if (nextUnits > maxUnits) {
+                throw new Error(
+                  `Mid-stream checkpoint (${nextUnits.toString()} units) exceeds --max-amount cap (${maxUnits.toString()} units).`,
+                );
+              }
+              checkpoints.push(cp);
+              options.onCheckpoint?.(cp);
+              if (streamSdkClient && streamCommitmentKp && streamChannelId) {
+                await streamSdkClient.submitCommitment(streamChannelId, nextUnits, streamCommitmentKp);
+              }
+            } else if (currentEvent === "mpp_receipt") {
+              receipt = parsed as unknown as SignedMppReceipt;
+              receiptVerified = verifyReceipt(receipt);
+            } else if (currentEvent === "error") {
+              const errMsg =
+                typeof parsed.message === "string"
+                  ? parsed.message
+                  : typeof parsed.error === "string"
+                    ? parsed.error
+                    : JSON.stringify(parsed);
+              throw new Error(`Upstream stream error: ${errMsg}`);
+            } else {
+              const choices = parsed.choices as
+                | Array<{ delta?: { content?: string } }>
+                | undefined;
+              const tok = choices?.[0]?.delta?.content;
+              if (tok) {
+                bodyOut += tok;
+                options.onToken?.(tok);
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    return { bodyOut, checkpoints, receipt, receiptVerified };
+  };
+
   const firstRes = await fetchImpl(options.url, {
     method,
     headers: initialHeaders,
@@ -475,6 +578,55 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
 
   if (firstRes.status !== 402) {
     const contentType = firstRes.headers.get("content-type") ?? "";
+    const maxAmountUnits = options.maxAmountUnits ?? 10_000_000n;
+    if (firstRes.ok && contentType.includes("text/event-stream") && firstRes.body) {
+      const origin = new URL(options.url).origin;
+      const netCfg = defaultRpcConfig(
+        options.network ?? (options.url.includes("testnet") ? "testnet" : "mainnet"),
+        options.rpcUrl,
+        options.networkPassphrase,
+      );
+      const streamClient =
+        options.channelId && options.commitmentKeypair
+          ? new InferenxClient({
+              gatewayUrl: origin,
+              network: netCfg.network,
+              rpcUrl: netCfg.rpcUrl,
+              networkPassphrase: netCfg.networkPassphrase,
+              fetchImpl,
+            })
+          : undefined;
+      const streamed = await consumeMppSseStream(
+        firstRes,
+        options.channelId ?? "",
+        options.commitmentKeypair,
+        streamClient,
+        maxAmountUnits,
+      );
+      let closedChannelTxHash: string | undefined;
+      let closeExplorerUrl: string | undefined;
+      if (options.autoClose && options.channelId && options.commitmentKeypair && streamClient) {
+        options.onStatus?.(`Cooperatively closing channel ${options.channelId}...`);
+        const closed = await streamClient.closeChannel(options.channelId, options.commitmentKeypair);
+        closedChannelTxHash = typeof closed.txHash === "string" ? closed.txHash : undefined;
+        closeExplorerUrl = typeof closed.explorerUrl === "string" ? closed.explorerUrl : undefined;
+      }
+      return {
+        paid: Boolean(options.channelId),
+        protocol: options.channelId ? "mpp-channel" : undefined,
+        network: netCfg.network,
+        assetCode: options.assetCode ?? (netCfg.network === "mainnet" ? "USDC" : "XLM"),
+        status: firstRes.status,
+        contentType,
+        body: streamed.bodyOut,
+        channelId: options.channelId,
+        closedChannelTxHash,
+        closeExplorerUrl,
+        checkpoints: streamed.checkpoints,
+        receipt: streamed.receipt,
+        receiptVerified: streamed.receiptVerified,
+      };
+    }
     const text = await firstRes.text();
     return {
       paid: false,
@@ -685,23 +837,135 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
   let openedNewChannel = false;
   let openTxHash: string | undefined;
   let openExplorerUrl: string | undefined;
+  let openContractUrl: string | undefined;
+  let usedSponsored = false;
+  let feeChargedUnits: string | undefined;
+
+  // Resolve asset cleanly: Mainnet defaults strictly to USDC (not XLM); Testnet defaults to XLM.
+  const preferredAssetCode =
+    options.assetCode?.trim() || (net.network === "mainnet" ? "USDC" : "XLM");
+  const normalizedRequestedCode =
+    preferredAssetCode.toUpperCase() === "NATIVE" || preferredAssetCode.toUpperCase() === "XLM"
+      ? "XLM"
+      : preferredAssetCode.toUpperCase() === "USDE"
+        ? "USDe"
+        : preferredAssetCode.toUpperCase();
+  const knownAssets = net.network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
+  let resolvedAssetCode = normalizedRequestedCode;
+  let resolvedAssetContractId = challenge.asset;
+  let resolvedAssetIssuer: string | undefined;
+
+  const catalogMatch = knownAssets.find(
+    (a) => a.code.toUpperCase() === normalizedRequestedCode.toUpperCase(),
+  );
+  if (catalogMatch) {
+    resolvedAssetCode = catalogMatch.code;
+    resolvedAssetContractId = catalogMatch.contractId;
+    resolvedAssetIssuer = catalogMatch.issuer || undefined;
+  }
+
+  // Probe /health & /v1/assets so checkout honors live asset contracts (e.g. Mainnet XLM/EURC/USDe)
+  // and automatically bakes in Fee-Bumped zero-XLM sponsorship on Mainnet when available.
+  let gatewayHealth: {
+    channelFactoryContract?: string;
+    defaultAssetContract?: string;
+    gatewayRecipientPublicKey?: string;
+    minRefundWaitingPeriodLedgers?: number;
+    feeBumpSponsorAvailable?: boolean;
+    minSponsoredDepositUnits?: string;
+  } = {};
+  try {
+    gatewayHealth = (await sdkClient.getHealth()) as typeof gatewayHealth;
+  } catch {
+    // Fallback to 402 challenge header fields
+  }
+  try {
+    const assetsPayload = (await sdkClient.listAssets()) as {
+      data?: Array<{
+        code: string;
+        contractId: string;
+        issuer?: string;
+        enabled?: boolean;
+        allowlisted?: boolean;
+      }>;
+    };
+    const liveAsset = assetsPayload.data?.find(
+      (a) =>
+        a.code.toUpperCase() === normalizedRequestedCode.toUpperCase() &&
+        a.enabled !== false &&
+        a.allowlisted !== false,
+    );
+    if (liveAsset) {
+      resolvedAssetCode = liveAsset.code;
+      resolvedAssetContractId = liveAsset.contractId;
+      resolvedAssetIssuer = liveAsset.issuer || undefined;
+    } else if (options.assetCode) {
+      const supported = (assetsPayload.data ?? [])
+        .filter((a) => a.enabled !== false)
+        .map((a) => a.code)
+        .join(", ");
+      throw new Error(
+        `Asset "${options.assetCode}" is not enabled on ${gatewayOrigin}. Supported: ${supported || "USDC"}`,
+      );
+    }
+  } catch (err) {
+    if (options.assetCode && err instanceof Error && err.message.includes("is not enabled on")) {
+      throw err;
+    }
+  }
 
   if (!activeChannelId || !activeCommitmentKeypair) {
-    const factoryId = challenge.factory;
-    if (!factoryId || !challenge.asset || !challenge.recipient) {
+    const factoryId = challenge.factory ?? gatewayHealth.channelFactoryContract;
+    const recipient = challenge.recipient || gatewayHealth.gatewayRecipientPublicKey || "";
+    if (!factoryId || !resolvedAssetContractId || !recipient) {
       throw new Error("MPP channel 402 challenge missing factory, asset, or recipient attributes.");
     }
-    const depositUnits =
-      options.channelDepositUnits ??
-      (challenge.amountUnits > 1_000_000n ? challenge.amountUnits * 2n : 1_000_000n);
+
+    const minSponsoredUnits = gatewayHealth.minSponsoredDepositUnits
+      ? BigInt(gatewayHealth.minSponsoredDepositUnits)
+      : net.network === "mainnet"
+        ? 500_000n
+        : 100_000n;
+
+    // Auto-enable Gateway Fee-Bump sponsorship on Mainnet EOA opens when available & not opted out,
+    // so agents holding USDC with 0 spendable XLM can open channels with zero extra flags.
+    const wantSponsored =
+      !options.walletContractId &&
+      !options.noSponsored &&
+      (Boolean(options.sponsored) ||
+        (net.network === "mainnet" && Boolean(gatewayHealth.feeBumpSponsorAvailable)));
+
+    const defaultDepositUnits =
+      net.network === "mainnet"
+        ? challenge.amountUnits > minSponsoredUnits
+          ? challenge.amountUnits * 2n
+          : minSponsoredUnits // 0.05 USDC default on Mainnet (satisfies MIN_SPONSORED_DEPOSIT_UNITS)
+        : challenge.amountUnits > 1_000_000n
+          ? challenge.amountUnits * 2n
+          : 1_000_000n;
+
+    const depositUnits = options.channelDepositUnits ?? defaultDepositUnits;
     if (depositUnits > maxAmountUnits) {
       throw new Error(
         `Channel deposit (${depositUnits.toString()} units) exceeds --max-amount cap (${maxAmountUnits.toString()} units).`,
       );
     }
 
+    const effectiveSponsored = wantSponsored && depositUnits >= minSponsoredUnits;
+    if (options.sponsored && !gatewayHealth.feeBumpSponsorAvailable) {
+      throw new Error(
+        `--sponsored was requested, but ${gatewayOrigin}/health reports feeBumpSponsorAvailable=false.`,
+      );
+    }
+    if (options.sponsored && depositUnits < minSponsoredUnits) {
+      throw new Error(
+        `--sponsored deposit (${depositUnits.toString()} units) is below gateway minimum (${minSponsoredUnits.toString()} units).`,
+      );
+    }
+
     const newCommitKp = Keypair.random();
-    const waitLedgers = net.network === "mainnet" ? 17_280 : 10;
+    const waitLedgers =
+      gatewayHealth.minRefundWaitingPeriodLedgers ?? (net.network === "mainnet" ? 17_280 : 10);
 
     if (options.walletContractId) {
       if (!options.agentKeypair || !options.funderKeypair) {
@@ -709,12 +973,8 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
           "Opening an MPP channel from a Smart Account requires --agent-secret and a gas submitter (--funder-secret / --source).",
         );
       }
-      const currencyLabel =
-        net.network === "testnet" && challenge.asset === "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
-          ? "XLM"
-          : challenge.currency;
       options.onStatus?.(
-        `[mpp-channel] Opening ${depositUnits.toString()}-unit ${currencyLabel} channel from Smart Account ${options.walletContractId} -> merchant ${challenge.recipient}...`,
+        `Opening ${depositUnits.toString()}-unit ${resolvedAssetCode} channel from Smart Account ${options.walletContractId} -> merchant ${recipient}...`,
       );
       const opened = await openChannelFromSmartWallet({
         net,
@@ -722,16 +982,16 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
         agentKeypair: options.agentKeypair,
         submitterKeypair: options.funderKeypair,
         factoryContractId: factoryId,
-        assetContractId: challenge.asset,
+        assetContractId: resolvedAssetContractId,
         commitmentKeypair: newCommitKp,
-        recipientPublicKey: challenge.recipient,
+        recipientPublicKey: recipient,
         initialDepositUnits: depositUnits,
         refundWaitingPeriodLedgers: waitLedgers,
       });
       await sdkClient.registerChannel({
         channelId: opened.channelId,
         commitmentKey: newCommitKp.publicKey(),
-        assetCode: challenge.currency,
+        assetCode: resolvedAssetCode,
         openTxHash: opened.txHash,
       });
       activeChannelId = opened.channelId;
@@ -739,6 +999,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
       openedNewChannel = true;
       openTxHash = opened.txHash;
       openExplorerUrl = opened.explorerUrl;
+      openContractUrl = opened.contractUrl;
     } else {
       if (!options.funderKeypair) {
         throw new Error(
@@ -746,24 +1007,30 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
         );
       }
       options.onStatus?.(
-        `[mpp-channel] Opening ${depositUnits.toString()}-unit ${challenge.currency} channel${options.sponsored ? " (zero-XLM fee-bumped)" : ""}...`,
+        effectiveSponsored
+          ? `Opening ${depositUnits.toString()}-unit ${resolvedAssetCode} channel via Gateway Fee-Bump (0 XLM gas)...`
+          : `Opening ${depositUnits.toString()}-unit ${resolvedAssetCode} channel on-chain...`,
       );
       const opened = await sdkClient.openChannel({
         factoryContractId: factoryId,
-        assetContractId: challenge.asset,
-        assetCode: challenge.currency,
+        assetContractId: resolvedAssetContractId,
+        assetCode: resolvedAssetCode,
+        assetIssuer: resolvedAssetIssuer,
         funderKeypair: options.funderKeypair,
         commitmentKeypair: newCommitKp,
-        recipientPublicKey: challenge.recipient,
+        recipientPublicKey: recipient,
         initialDepositUnits: depositUnits,
         refundWaitingPeriodLedgers: waitLedgers,
-        sponsored: options.sponsored,
+        sponsored: effectiveSponsored,
       });
       activeChannelId = opened.channelId;
       activeCommitmentKeypair = newCommitKp;
       openedNewChannel = true;
       openTxHash = opened.txHash;
       openExplorerUrl = opened.explorerUrl;
+      openContractUrl = opened.contractUrl;
+      usedSponsored = Boolean(opened.sponsored);
+      feeChargedUnits = opened.feeChargedUnits;
     }
   }
 
@@ -809,7 +1076,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     }
 
     options.onStatus?.(
-      `[mpp-channel] Signing off-chain Ed25519 commitment (${commitAmount.toString()} units) on ${activeChannelId}...`,
+      `Signing off-chain Ed25519 commitment (${commitAmount.toString()} units) on ${activeChannelId}...`,
     );
     await sdkClient.submitCommitment(activeChannelId, commitAmount, activeCommitmentKeypair);
 
@@ -827,66 +1094,17 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
   let bodyOut = "";
 
   if (retryRes.ok && contentType.includes("text/event-stream") && retryRes.body) {
-    const reader = retryRes.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    let currentEvent = "message";
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split("\n");
-        buf = lines.pop() ?? "";
-
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (line === "") {
-            currentEvent = "message";
-            continue;
-          }
-          if (line.startsWith("event:")) {
-            currentEvent = line.slice(6).trim();
-            continue;
-          }
-          if (line.startsWith("data:")) {
-            const dataStr = line.slice(5).trim();
-            if (dataStr === "[DONE]") continue;
-            const parsed = JSON.parse(dataStr) as Record<string, unknown>;
-            if (currentEvent === "mpp_checkpoint") {
-              const cp = MppCheckpointEventSchema.parse(parsed);
-              if (cp.channelId !== activeChannelId) {
-                throw new Error(`Mismatched checkpoint channelId (${cp.channelId} !== ${activeChannelId})`);
-              }
-              const nextUnits = BigInt(cp.requiredCumulativeUnits);
-              if (nextUnits > maxAmountUnits) {
-                throw new Error(
-                  `Mid-stream checkpoint (${nextUnits.toString()} units) exceeds --max-amount cap (${maxAmountUnits.toString()} units).`,
-                );
-              }
-              checkpoints.push(cp);
-              options.onCheckpoint?.(cp);
-              await sdkClient.submitCommitment(activeChannelId, nextUnits, activeCommitmentKeypair);
-            } else if (currentEvent === "mpp_receipt") {
-              receipt = parsed as unknown as SignedMppReceipt;
-              receiptVerified = verifyReceipt(receipt);
-            } else {
-              const choices = parsed.choices as
-                | Array<{ delta?: { content?: string } }>
-                | undefined;
-              const tok = choices?.[0]?.delta?.content;
-              if (tok) {
-                bodyOut += tok;
-                options.onToken?.(tok);
-              }
-            }
-          }
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
+    const streamed = await consumeMppSseStream(
+      retryRes,
+      activeChannelId,
+      activeCommitmentKeypair,
+      sdkClient,
+      maxAmountUnits,
+    );
+    bodyOut = streamed.bodyOut;
+    checkpoints.push(...streamed.checkpoints);
+    receipt = streamed.receipt;
+    receiptVerified = streamed.receiptVerified;
   } else {
     bodyOut = await retryRes.text();
     const receiptHeader = retryRes.headers.get("x-inferenx-receipt");
@@ -901,25 +1119,34 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
   }
 
   let closedChannelTxHash: string | undefined;
+  let closeExplorerUrl: string | undefined;
   if (options.autoClose && activeChannelId && activeCommitmentKeypair) {
-    options.onStatus?.(`[mpp-channel] Cooperatively closing channel ${activeChannelId}...`);
+    options.onStatus?.(`Cooperatively closing channel ${activeChannelId}...`);
     const closed = await sdkClient.closeChannel(activeChannelId, activeCommitmentKeypair);
     closedChannelTxHash = typeof closed.txHash === "string" ? closed.txHash : undefined;
+    closeExplorerUrl = typeof closed.explorerUrl === "string" ? closed.explorerUrl : undefined;
   }
 
   return {
     paid: retryRes.ok,
     protocol: "mpp-channel",
     challenge,
+    network: net.network,
+    assetCode: resolvedAssetCode,
+    assetContractId: resolvedAssetContractId,
     status: retryRes.status,
     contentType,
     body: bodyOut,
     txHash: openTxHash,
     explorerUrl: openExplorerUrl,
+    contractUrl: openContractUrl,
+    sponsored: usedSponsored,
+    feeChargedUnits,
     channelId: activeChannelId,
     commitmentSecret: activeCommitmentKeypair.secret(),
     openedNewChannel,
     closedChannelTxHash,
+    closeExplorerUrl,
     checkpoints,
     receipt,
     receiptVerified,

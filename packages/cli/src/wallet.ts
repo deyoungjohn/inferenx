@@ -20,6 +20,7 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
+import { createPalette } from "./colors.js";
 import {
   defaultWalletSessionPath,
   fundViaFriendbot,
@@ -119,6 +120,7 @@ function printWalletHelp(io: WalletCmdIo): void {
 
 export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
   const { subcommand, positionals, flags, network, gatewayUrl, io } = ctx;
+  const c = createPalette();
   if (!subcommand || subcommand === "help" || flags.help) {
     printWalletHelp(io);
     return 0;
@@ -297,22 +299,26 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       walletSessionPath,
     );
 
-    io.stdout(`AgentWallet smart account deployed!\n`);
-    io.stdout(`  Wallet ID:    ${walletContractId}\n`);
-    io.stdout(`  Explorer:     ${contractUrl}\n`);
-    io.stdout(`  Owner Key:    ${ownerKp.publicKey()}\n`);
-    io.stdout(`  Agent Key:    ${agentKp.publicKey()}\n`);
-    io.stdout(`  Daily Budget: ${formatBaseUnitsToDecimal(dailyBudgetUnits)} (${dailyBudgetUnits.toString()} units / ${windowLedgers} ledgers)\n`);
+    io.stdout(`\n${c.banner(`=== AgentWallet Deployed (${network.toUpperCase()}) ===`)}\n`);
+    io.stdout(`   ${c.label("Wallet ID:   ")} ${c.ok(walletContractId)}\n`);
+    io.stdout(`   ${c.label("Explorer:    ")} ${c.url(contractUrl)}\n`);
+    io.stdout(`   ${c.label("Owner Key:   ")} ${c.id(ownerKp.publicKey())}\n`);
+    io.stdout(`   ${c.label("Agent Key:   ")} ${c.id(agentKp.publicKey())}\n`);
+    io.stdout(
+      `   ${c.label("Daily Budget:")} ${c.value(formatBaseUnitsToDecimal(dailyBudgetUnits))} ${c.label(`(${dailyBudgetUnits.toString()} units / ${windowLedgers} ledgers)`)}\n`,
+    );
     if (maxTxAmountUnits > 0n) {
-      io.stdout(`  Max Per-Tx:   ${formatBaseUnitsToDecimal(maxTxAmountUnits)} (${maxTxAmountUnits.toString()} units)\n`);
+      io.stdout(
+        `   ${c.label("Max Per-Tx:  ")} ${c.value(formatBaseUnitsToDecimal(maxTxAmountUnits))} ${c.label(`(${maxTxAmountUnits.toString()} units)`)}\n`,
+      );
     }
-    io.stdout(`  Merchants:    ${approvedMerchants.join(", ")}\n`);
-    io.stdout(`  Factories:    ${approvedFactories.join(", ") || "(none)"}\n`);
-    io.stdout(`  Tokens:       ${approvedTokens.join(", ")}\n`);
+    io.stdout(`   ${c.label("Merchants:   ")} ${c.id(approvedMerchants.join(", "))}\n`);
+    io.stdout(`   ${c.label("Factories:   ")} ${c.id(approvedFactories.join(", ") || "(none)")}\n`);
+    io.stdout(`   ${c.label("Tokens:      ")} ${c.id(approvedTokens.join(", "))}\n`);
     if (fundTxUrl) {
-      io.stdout(`  Funded Tx:    ${fundTxUrl}\n`);
+      io.stdout(`   ${c.label("Funded Tx:   ")} ${c.url(fundTxUrl)}\n`);
     }
-    io.stdout(`  Saved to:     ${walletSessionPath}\n`);
+    io.stdout(`   ${c.label("Saved to:    ")} ${c.id(walletSessionPath)}\n`);
     return 0;
   }
 
@@ -353,30 +359,39 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       return 0;
     }
 
-    io.stdout(`AgentWallet ${walletId} (${network})\n`);
-    io.stdout(`  Explorer:          ${getL1ExpertContractUrl(network, walletId)}\n`);
-    io.stdout(`  Status:            ${state.isPaused ? "PAUSED" : "ACTIVE"}\n`);
-    io.stdout(`  Owner:             ${state.ownerPublicKey}\n`);
-    io.stdout(`  Agent:             ${state.agentPublicKey}\n`);
+    io.stdout(`\n${c.banner(`=== AgentWallet Status (${network.toUpperCase()}) ===`)}\n`);
+    io.stdout(`   ${c.label("Wallet ID:         ")} ${c.ok(walletId)}\n`);
+    io.stdout(`   ${c.label("Explorer:          ")} ${c.url(getL1ExpertContractUrl(network, walletId))}\n`);
+    io.stdout(`   ${c.label("Status:            ")} ${state.isPaused ? c.err("PAUSED") : c.okBold("ACTIVE")}\n`);
+    io.stdout(`   ${c.label("Owner:             ")} ${c.id(state.ownerPublicKey)}\n`);
+    io.stdout(`   ${c.label("Agent:             ")} ${c.id(state.agentPublicKey)}\n`);
     io.stdout(
-      `  Daily Budget:      ${formatBaseUnitsToDecimal(state.dailyBudgetUnits)} (${state.dailyBudgetUnits.toString()} units)\n`,
+      `   ${c.label("Daily Budget:      ")} ${c.value(formatBaseUnitsToDecimal(state.dailyBudgetUnits))} ${c.label(`(${state.dailyBudgetUnits.toString()} units)`)}\n`,
     );
     io.stdout(
-      `  Spent This Window: ${formatBaseUnitsToDecimal(state.spentInWindowUnits)} (${state.spentInWindowUnits.toString()} units)\n`,
+      `   ${c.label("Spent This Window: ")} ${c.magenta(formatBaseUnitsToDecimal(state.spentInWindowUnits))} ${c.label(`(${state.spentInWindowUnits.toString()} units)`)}\n`,
     );
     io.stdout(
-      `  Remaining Budget:  ${formatBaseUnitsToDecimal(state.remainingBudgetUnits)} (${state.remainingBudgetUnits.toString()} units)\n`,
+      `   ${c.label("Remaining Budget:  ")} ${c.ok(formatBaseUnitsToDecimal(state.remainingBudgetUnits))} ${c.label(`(${state.remainingBudgetUnits.toString()} units)`)}\n`,
     );
     io.stdout(
-      `  Max Per-Tx:        ${state.maxTxAmountUnits > 0n ? formatBaseUnitsToDecimal(state.maxTxAmountUnits) : "unlimited (up to daily budget)"}\n`,
+      `   ${c.label("Max Per-Tx:        ")} ${c.value(state.maxTxAmountUnits > 0n ? formatBaseUnitsToDecimal(state.maxTxAmountUnits) : "unlimited (up to daily budget)")}\n`,
     );
-    io.stdout(`  Window:            ${state.windowLedgers} ledgers (started at ledger ${state.windowStartLedger})\n`);
-    io.stdout(`  Approved Merchants (${state.approvedMerchants.length}): ${state.approvedMerchants.join(", ") || "none"}\n`);
-    io.stdout(`  Approved Factories (${state.approvedFactories.length}): ${state.approvedFactories.join(", ") || "none"}\n`);
-    io.stdout(`  Token Balances:\n`);
+    io.stdout(
+      `   ${c.label("Window:            ")} ${c.id(`${state.windowLedgers} ledgers`)} ${c.label(`(started at ledger ${state.windowStartLedger})`)}\n`,
+    );
+    io.stdout(
+      `   ${c.label(`Approved Merchants (${state.approvedMerchants.length}):`)} ${c.id(state.approvedMerchants.join(", ") || "none")}\n`,
+    );
+    io.stdout(
+      `   ${c.label(`Approved Factories (${state.approvedFactories.length}):`)} ${c.id(state.approvedFactories.join(", ") || "none")}\n`,
+    );
+    io.stdout(`   ${c.label("Token Balances:")}\n`);
     for (const [tok, bal] of Object.entries(balances)) {
-      const formatted = /^\d+$/.test(bal) ? `${formatBaseUnitsToDecimal(BigInt(bal))} (${bal} units)` : bal;
-      io.stdout(`    - ${tok}: ${formatted}\n`);
+      const formatted = /^\d+$/.test(bal)
+        ? `${c.value(formatBaseUnitsToDecimal(BigInt(bal)))} ${c.label(`(${bal} units)`)}`
+        : c.warn(bal);
+      io.stdout(`     - ${c.id(tok)}: ${formatted}\n`);
     }
     return 0;
   }
@@ -451,7 +466,8 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
         ? state.ownerPublicKey
         : Keypair.random().publicKey();
 
-    io.stdout(`Probing on-chain Soroban __check_auth limits on ${walletId} (zero gas simulation)...\n`);
+    io.stdout(`\n${c.banner(`=== AgentWallet On-Chain __check_auth Limit Probes (${network.toUpperCase()}) ===`)}\n`);
+    io.stdout(`   ${c.label("Wallet:")} ${c.id(walletId)} ${c.label("(zero-gas Soroban simulation)")}\n\n`);
 
     // Probe 1: Unapproved merchant transfer
     const p1 = await probeSmartWalletPolicy({
@@ -516,13 +532,17 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
     ];
 
     let allBlocked = true;
-    for (const c of checks) {
-      const ok = !c.res.allowed && c.res.errorName === c.expected;
+    for (const cItem of checks) {
+      const ok = !cItem.res.allowed && cItem.res.errorName === cItem.expected;
       if (!ok) allBlocked = false;
-      const badge = ok ? "PASS [BLOCKED]" : "FAIL";
-      io.stdout(
-        `  ${badge.padEnd(15)} ${c.label} -> ${c.res.allowed ? "ALLOWED (unexpected!)" : `${c.res.errorName ?? "REJECTED"} (#${c.res.errorCode ?? "?"})`}\n`,
-      );
+      const badge = ok ? c.okBold("PASS [BLOCKED]") : c.err("FAIL          ");
+      const reason = cItem.res.allowed
+        ? c.err("ALLOWED (unexpected!)")
+        : c.magenta(`${cItem.res.errorName ?? "REJECTED"} (#${cItem.res.errorCode ?? "?"})`);
+      io.stdout(`   ${badge}  ${c.id(cItem.label)} ${c.label("->")} ${reason}\n`);
+    }
+    if (allBlocked) {
+      io.stdout(`\n${c.okBold("PASS: All on-chain AgentWallet guardrails verified.")}\n`);
     }
 
     return allBlocked ? 0 : 1;

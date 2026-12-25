@@ -146,10 +146,10 @@ export function validateSponsoredOpenTransaction(
 
   const envelope = parsed.toEnvelope();
   const xdrOps =
-    envelope.arm() === "v1" && "v1" in envelope
-      ? envelope.v1().tx().operations()
-      : envelope.arm() === "v0" && "v0" in envelope
-        ? envelope.v0().tx().operations()
+    envelope.type === "envelopeTypeTx"
+      ? envelope.v1.tx.operations
+      : envelope.type === "envelopeTypeTxV0"
+        ? envelope.v0.tx.operations
         : [];
   if (xdrOps.length !== 1) {
     throw new SponsoredOpenValidationError(
@@ -159,8 +159,8 @@ export function validateSponsoredOpenTransaction(
     );
   }
 
-  const opBody = xdrOps[0]!.body();
-  if (opBody.arm() !== "invokeHostFunctionOp") {
+  const opBody = xdrOps[0]!.body;
+  if (opBody.type !== "invokeHostFunction") {
     throw new SponsoredOpenValidationError(
       "UNSUPPORTED_OPERATION",
       "Only Soroban InvokeContract calls to Factory::open are eligible for fee-bump sponsorship.",
@@ -168,8 +168,8 @@ export function validateSponsoredOpenTransaction(
     );
   }
 
-  const hostFn = opBody.invokeHostFunctionOp().hostFunction();
-  if (hostFn.arm() !== "invokeContract") {
+  const hostFn = opBody.invokeHostFunctionOp.hostFunction;
+  if (hostFn.type !== "hostFunctionTypeInvokeContract") {
     throw new SponsoredOpenValidationError(
       "UNSUPPORTED_OPERATION",
       "Only Soroban InvokeContract calls to Factory::open are eligible for fee-bump sponsorship.",
@@ -177,9 +177,9 @@ export function validateSponsoredOpenTransaction(
     );
   }
 
-  const invokeArgs = hostFn.invokeContract();
+  const invokeArgs = hostFn.invokeContract;
 
-  const targetContractId = Address.fromScAddress(invokeArgs.contractAddress()).toString();
+  const targetContractId = Address.fromScAddress(invokeArgs.contractAddress).toString();
   if (targetContractId !== config.channelFactoryContract) {
     throw new SponsoredOpenValidationError(
       "UNTRUSTED_FACTORY_CONTRACT",
@@ -188,7 +188,13 @@ export function validateSponsoredOpenTransaction(
     );
   }
 
-  const methodName = Buffer.from(invokeArgs.functionName()).toString("utf8");
+  const rawFnName = invokeArgs.functionName as unknown;
+  const methodName =
+    typeof rawFnName === "string"
+      ? rawFnName
+      : rawFnName instanceof Uint8Array
+        ? Buffer.from(rawFnName).toString("utf8")
+        : String(rawFnName ?? "");
   if (methodName !== "open") {
     throw new SponsoredOpenValidationError(
       "UNSUPPORTED_FACTORY_METHOD",
@@ -197,7 +203,7 @@ export function validateSponsoredOpenTransaction(
     );
   }
 
-  const args = invokeArgs.args();
+  const args = invokeArgs.args;
   if (args.length !== 7) {
     throw new SponsoredOpenValidationError(
       "INVALID_FACTORY_ARGS",

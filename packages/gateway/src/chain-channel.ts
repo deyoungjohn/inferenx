@@ -272,9 +272,8 @@ export function validateSponsoredOpenTransaction(
   const txHashBytes = parsed.hash();
   const hasValidFunderSig = parsed.signatures.some((sig) => {
     try {
-      const rawSig = (sig as unknown as { signature?: Uint8Array | (() => Uint8Array) }).signature;
-      const sigBytes = typeof rawSig === "function" ? rawSig.call(sig) : rawSig;
-      return sigBytes instanceof Uint8Array && funderKp.verify(txHashBytes, Buffer.from(sigBytes));
+      const sigBytes = sig.signature.toBytes();
+      return funderKp.verify(txHashBytes, sigBytes);
     } catch {
       return false;
     }

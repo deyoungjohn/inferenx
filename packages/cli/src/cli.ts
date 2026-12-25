@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { InferenxClient } from "@inferenx/sdk-client";
 import {
   formatBaseUnitsToDecimal,
@@ -90,9 +90,12 @@ function printHelp(io: CliIo): void {
       "Usage: inferenx <command> [options]",
       "",
       "Commands:",
-      "  models   [--limit 20]                                List gateway models & unit pricing",
-      "  open     [--deposit 1.0] [--asset NATIVE] [--faucet] Open & register a Stellar channel",
-      "  chat     \"<prompt>\" [--model openai/gpt-4o-mini]     Stream Mode A metered completion",
+      "  models       [--limit 20]                            List gateway chat models & unit pricing",
+      "  image-models                                         List multimodal image models & per-image pricing",
+      "  open         [--deposit 1.0] [--asset NATIVE] [--faucet] [--wait-ledgers N] [--no-register]",
+      "                                                       Open (& register) a Stellar channel",
+      "  chat         \"<prompt>\" [--model ...] [--image-url <url>]  Stream Mode A metered completion",
+      "  image        \"<prompt>\" [--model ...] [--out img.png]      Generate image metered over MPP channel",
       "  status   [--channel C...]                            Inspect on-chain + off-chain state",
       "  topup    --amount <decimal> [--channel C...]         Top up open channel on-chain",
       "  settle   [--channel C...]                            Trigger incremental on-chain settle()",
@@ -174,6 +177,25 @@ export async function runCli(
     return 0;
   }
 
+  if (command === "image-models") {
+    const res = (await client.listImageModels()) as {
+      data?: Array<{
+        id: string;
+        priceUsdPerImage: string;
+        priceUnitsPerImage: string;
+        billingUnit: string;
+        free: boolean;
+      }>;
+    };
+    for (const m of res.data ?? []) {
+      const tag = m.free ? "[FREE-TESTNET]" : `[${m.billingUnit}]`;
+      io.stdout(
+        `${m.id.padEnd(40)} $${m.priceUsdPerImage}/img (${m.priceUnitsPerImage} units) ${tag}\n`,
+      );
+    }
+    return 0;
+  }
+
   if (command === "open") {
     const depositDecimal = getStringFlag(flags, "deposit", "1.0")!;
     const depositUnits = parseDecimalToUnits(depositDecimal);
@@ -225,6 +247,7 @@ export async function runCli(
       );
     }
 
+    const skipRegister = Boolean(flags["no-register"]);
     const opened = await client.openChannel({
       factoryContractId,
       assetContractId,
@@ -233,6 +256,7 @@ export async function runCli(
       recipientPublicKey,
       initialDepositUnits: depositUnits,
       refundWaitingPeriodLedgers: waitLedgers,
+      skipRegister,
     });
 
     saveSession(
@@ -249,7 +273,7 @@ export async function runCli(
       sessionPath,
     );
 
-    io.stdout(`Channel opened & registered!\n`);
+    io.stdout(skipRegister ? `Channel opened on-chain (gateway registration skipped)!\n` : `Channel opened & registered!\n`);
     io.stdout(`  Channel ID: ${opened.channelId}\n`);
     io.stdout(`  Contract:   ${opened.contractUrl}\n`);
     io.stdout(`  Open Tx:    ${opened.explorerUrl}\n`);
@@ -284,11 +308,24 @@ export async function runCli(
       ? Number(getStringFlag(flags, "max-tokens"))
       : undefined;
 
+    const imageUrl = getStringFlag(flags, "image-url");
+    const messages = imageUrl
+      ? [
+          {
+            role: "user" as const,
+            content: [
+              { type: "text" as const, text: prompt },
+              { type: "image_url" as const, image_url: { url: imageUrl } },
+            ],
+          },
+        ]
+      : [{ role: "user" as const, content: prompt }];
+
     const result = await client.chatCompletionsStream({
       channelId,
       commitmentKeypair: Keypair.fromSecret(commitmentSecret),
       model,
-      messages: [{ role: "user", content: prompt }],
+      messages,
       maxTokens,
       onToken: (tok) => io.stdout(tok),
       onCheckpoint: (cp) => {
@@ -303,6 +340,66 @@ export async function runCli(
       const dec = formatBaseUnitsToDecimal(BigInt(result.receipt.costUnits));
       io.stderr(
         `[mpp_receipt] model=${result.receipt.model} tokens=${result.receipt.promptTokens}+${result.receipt.completionTokens} cost=${result.receipt.costUnits} units (${dec}) verified=${result.receiptVerified}\n`,
+      );
+    }
+    return 0;
+  }
+
+  if (command === "image") {
+    const prompt = positionals.join(" ").trim();
+    if (!prompt) {
+      throw new Error('Provide a prompt: inferenx image "Minimalist Stellar constellation logo"');
+    }
+    const commitmentSecret = readSecretFlagOrFile(
+      flags,
+      "commitment-secret",
+      "commitment-secret-file",
+      "INFERENX_COMMITMENT_SECRET",
+      saved?.commitmentSecret ?? "",
+      io.stderr,
+    );
+    if (!commitmentSecret) {
+      throw new Error("Missing commitment secret. Run `inferenx open` or pass --commitment-secret.");
+    }
+
+    const defaultImgModel =
+      network === "mainnet" ? "recraft/recraft-v4.1-flash-v2" : "inferenx/pixel-canvas:free";
+    const model = getStringFlag(flags, "model") ?? defaultImgModel;
+    const n = Number(getStringFlag(flags, "n", "1"));
+    const aspectRatio = getStringFlag(flags, "aspect-ratio");
+    const resolution = getStringFlag(flags, "resolution");
+    const outPath = getStringFlag(flags, "out", "inferenx-output.png")!;
+
+    io.stderr(`Generating image with ${model} over MPP channel ${channelId}...
+`);
+    const result = await client.generateImage({
+      channelId,
+      commitmentKeypair: Keypair.fromSecret(commitmentSecret),
+      model,
+      prompt,
+      n,
+      aspectRatio,
+      resolution,
+    });
+
+    const first = result.data[0];
+    if (first?.b64_json) {
+      const buf = Buffer.from(first.b64_json, "base64");
+      writeFileSync(outPath, buf);
+      io.stdout(`Image saved to ${outPath} (${buf.length} bytes)
+`);
+    } else if (first?.url) {
+      io.stdout(`Image URL: ${first.url}
+`);
+    }
+    io.stdout(`  Model:    ${result.model} (${result.provider})
+`);
+    io.stdout(`  Cost:     ${result.usage.cost_units} units ($${result.usage.cost_usd})
+`);
+    if (result.receipt) {
+      io.stdout(
+        `  Receipt:  ${result.receipt.requestId} verified=${result.receiptVerified}
+`,
       );
     }
     return 0;

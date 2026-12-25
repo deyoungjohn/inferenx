@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   AccountPublicKeySchema,
   CHANNEL_AUTH_SIGNATURE_HEADER,
@@ -6,7 +6,11 @@ import {
   ChannelCommitRequestSchema,
   ChatCompletionRequestSchema,
   ContractIdSchema,
+  ImageGenerationRequestSchema,
+  calculateImageCostUnits,
   calculateTokenCostUnits,
+  formatBaseUnitsToDecimal,
+  signReceipt,
   validateAssetForChannel,
   verifyChannelAuthHeaders,
 } from "@inferenx/shared";
@@ -19,6 +23,14 @@ import { z } from "zod";
 import type { ChainChannelService } from "./chain-channel.js";
 import type { GatewayConfig } from "./config.js";
 import { buildAgentCard, buildMppDiscovery, handleA2aRpc, renderLlmsTxt } from "./discovery.js";
+import {
+  createOpenRouterImageGenerator,
+  effectiveImagePriceUnits,
+  listImageModelsForNetwork,
+  reconcileImageCostUnits,
+  resolveImageModel,
+  type ImageGeneratorFn,
+} from "./images.js";
 import { registerMcpHttpRoutes } from "./mcp-http.js";
 import { ModelCatalog, serializeModelPricing } from "./models.js";
 import { buildMppChallengeHeader } from "./mpp.js";
@@ -55,6 +67,7 @@ export interface GatewayDependencies {
   store: ChannelStore;
   chain: ChainChannelService;
   upstream?: UpstreamProvider;
+  imageGenerator?: ImageGeneratorFn;
   modelCatalog?: ModelCatalog;
   receiptSigner?: Keypair;
   metering?: Partial<MeteringOptions>;
@@ -95,6 +108,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       markupBps: config.priceMarkupBps,
     });
   const upstream: UpstreamProvider = deps.upstream ?? createUpstreamProvider(config);
+  const imageGenerator: ImageGeneratorFn =
+    deps.imageGenerator ??
+    createOpenRouterImageGenerator(
+      config.upstreamProvider === "mock" ? "" : config.openRouterApiKey,
+      process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
+    );
 
   const receiptSigner = deps.receiptSigner ?? deriveReceiptSigner(config);
   const metering: MeteringOptions = {
@@ -416,6 +435,16 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       network: config.network,
       asset: "USDC",
       data: models.map(serializeModelPricing),
+    });
+  });
+
+  app.get("/v1/images/models", (c) => {
+    const models = listImageModelsForNetwork(config.network, config.priceMarkupBps);
+    return c.json({
+      object: "list",
+      network: config.network,
+      asset: config.assets[0]?.code ?? "USDC",
+      data: models,
     });
   });
 
@@ -1292,6 +1321,235 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     c.header("X-Inferenx-Channel-Id", channelId);
     c.header("X-Inferenx-Receipt", JSON.stringify(result.receipt));
     return c.json(result.body, 200);
+  });
+
+  app.post("/v1/images/generations", async (c) => {
+    const rawBodyText = await c.req.text();
+    let rawBody: unknown = null;
+    try {
+      rawBody = JSON.parse(rawBodyText);
+    } catch {
+      rawBody = null;
+    }
+    const parsed = ImageGenerationRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        { error: "INVALID_REQUEST", details: parsed.error.flatten() },
+        400,
+      );
+    }
+
+    const body = parsed.data;
+    const model = resolveImageModel(body.model, config.network);
+    if (!model) {
+      const available = listImageModelsForNetwork(config.network, config.priceMarkupBps);
+      return c.json(
+        {
+          error: "IMAGE_MODEL_NOT_FOUND",
+          model: body.model,
+          availableModels: available.map((m) => m.id),
+        },
+        404,
+      );
+    }
+
+    if (config.network === "testnet" && Boolean(config.openRouterApiKey) && !model.free) {
+      return c.json(
+        {
+          error: "TESTNET_FREE_MODELS_ONLY",
+          model: model.id,
+          message:
+            "Only free image models (inferenx/pixel-canvas:free) are accepted on Testnet. Switch to Mainnet for paid OpenRouter image models.",
+        },
+        403,
+      );
+    }
+
+    const imageCount = body.n ?? 1;
+    const unitPrice = effectiveImagePriceUnits(model, config.priceMarkupBps);
+    const estimatedCostUnits = calculateImageCostUnits(imageCount, unitPrice);
+
+    const channelId =
+      c.req.header("x-inferenx-channel-id") ?? c.req.header("x-mpp-channel-id") ?? "";
+
+    if (!channelId) {
+      const challenge = buildMppChallengeHeader(config, {
+        intent: "channel",
+        amountUnits: estimatedCostUnits,
+        assetCode: config.assets[0]?.code ?? "USDC",
+        assetContract: config.defaultAssetContract,
+        description: `Pay-per-image generation for ${model.id}`,
+      });
+      c.header("WWW-Authenticate", challenge);
+      return c.json(
+        {
+          error: "PAYMENT_REQUIRED",
+          mode: "turn-based",
+          message: "Provide X-Inferenx-Channel-Id with a funded Stellar MPP one-way channel",
+          requiredDeltaUnits: estimatedCostUnits.toString(),
+          factoryContract: config.channelFactoryContract,
+          assetContract: config.defaultAssetContract,
+          recipient: config.gatewayRecipientPublicKey,
+          network: config.network,
+        },
+        402,
+      );
+    }
+
+    if (!ContractIdSchema.safeParse(channelId).success) {
+      return c.json({ error: "INVALID_CHANNEL_ID" }, 400);
+    }
+
+    const stored = await store.getChannel(channelId);
+    if (!stored || stored.network !== config.network) {
+      return c.json(
+        {
+          error: "CHANNEL_NOT_FOUND",
+          message: `Channel ${channelId} is not registered with this gateway. Call POST /v1/channels/register first.`,
+        },
+        404,
+      );
+    }
+
+    const auth = verifyChannelAuthHeaders({
+      method: "POST",
+      path: "/v1/images/generations",
+      channelId,
+      commitmentPublicKey: stored.commitmentKey,
+      body: rawBodyText,
+      timestamp: c.req.header(CHANNEL_AUTH_TIMESTAMP_HEADER),
+      signatureHex: c.req.header(CHANNEL_AUTH_SIGNATURE_HEADER),
+    });
+    if (!auth.valid) {
+      return c.json({ error: "UNAUTHORIZED", message: auth.reason }, 401);
+    }
+
+    if (stored.status !== "OPEN" || stored.closeEffectiveAtLedger !== null) {
+      return c.json(
+        {
+          error: "CHANNEL_CLOSING",
+          status: stored.status,
+          closeEffectiveAtLedger: stored.closeEffectiveAtLedger,
+        },
+        409,
+      );
+    }
+
+    const reservation = await store.reserveBudget(channelId, estimatedCostUnits);
+    if (!reservation.ok) {
+      if (reservation.reason === "CHANNEL_NOT_OPEN") {
+        return c.json(
+          {
+            error: "CHANNEL_CLOSING",
+            status: reservation.record?.status ?? stored.status,
+            closeEffectiveAtLedger:
+              reservation.record?.closeEffectiveAtLedger ?? stored.closeEffectiveAtLedger,
+          },
+          409,
+        );
+      }
+      const cur = reservation.record ?? stored;
+      const billedUnits = BigInt(cur.billedUnits ?? "0");
+      const reservedUnits = BigInt(cur.reservedUnits ?? "0");
+      const committedUnits = BigInt(cur.latestCommittedUnits);
+      const requiredCumulativeUnits = billedUnits + reservedUnits + estimatedCostUnits;
+      const shortfall =
+        requiredCumulativeUnits > committedUnits ? requiredCumulativeUnits - committedUnits : 0n;
+
+      const challenge = buildMppChallengeHeader(config, {
+        intent: "channel",
+        amountUnits: shortfall,
+        assetCode: cur.assetCode,
+        assetContract: cur.token,
+        description: `Authorize ${model.id} image generation on channel ${channelId}`,
+        channelId,
+        cumulativeAmountUnits: requiredCumulativeUnits,
+      });
+      c.header("WWW-Authenticate", challenge);
+      return c.json(
+        {
+          error: "PAYMENT_REQUIRED",
+          mode: "turn-based",
+          channelId,
+          currentCommittedUnits: committedUnits.toString(),
+          billedUnits: billedUnits.toString(),
+          requiredCumulativeUnits: requiredCumulativeUnits.toString(),
+          requiredDeltaUnits: shortfall.toString(),
+          depositedUnits: cur.depositedUnits,
+        },
+        402,
+      );
+    }
+
+    const requestId = `img_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    let reconciled = false;
+
+    try {
+      const generated = await imageGenerator(body, model);
+      const actualCostUnits = reconcileImageCostUnits(
+        estimatedCostUnits,
+        generated.actualCostUsd,
+        model.free ? 0n : config.priceMarkupBps,
+      );
+
+      const promptUnits = Math.max(1, Math.ceil(body.prompt.length / 4));
+      const updated = await store.reconcileBudget(
+        channelId,
+        estimatedCostUnits,
+        actualCostUnits,
+        promptUnits,
+        generated.data.length,
+      );
+      reconciled = true;
+
+      const receipt = signReceipt(
+        {
+          requestId,
+          channelId,
+          model: model.id,
+          promptTokens: promptUnits,
+          completionTokens: generated.data.length,
+          costUnits: actualCostUnits.toString(),
+          cumulativeCommittedUnits: updated?.latestCommittedUnits ?? stored.latestCommittedUnits,
+          timestamp: new Date().toISOString(),
+        },
+        receiptSigner,
+      );
+
+      c.header("X-Inferenx-Channel-Id", channelId);
+      c.header("X-Inferenx-Receipt", JSON.stringify(receipt));
+      return c.json(
+        {
+          id: requestId,
+          object: "image.generation",
+          created: Math.floor(Date.now() / 1000),
+          model: model.id,
+          provider: generated.providerName ?? model.provider,
+          data: generated.data,
+          usage: {
+            images: generated.data.length,
+            cost_units: actualCostUnits.toString(),
+            cost_usd: formatBaseUnitsToDecimal(actualCostUnits),
+            modality: "image",
+          },
+          inferenx_receipt: receipt,
+        },
+        200,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return c.json(
+        {
+          error: "IMAGE_GENERATION_FAILED",
+          message: msg.slice(0, 300),
+        },
+        502,
+      );
+    } finally {
+      if (!reconciled && estimatedCostUnits > 0n) {
+        await store.reconcileBudget(channelId, estimatedCostUnits, 0n, 0, 0).catch(() => {});
+      }
+    }
   });
 
   app.get("/v1/stats", async (c) => {

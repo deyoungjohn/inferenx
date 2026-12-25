@@ -1,8 +1,9 @@
+import type { ChatContentPart } from "@inferenx/shared";
 import type { GatewayConfig } from "./config.js";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content: string;
+  content: string | ChatContentPart[];
 }
 
 export interface UpstreamChatRequest {
@@ -46,7 +47,22 @@ export function estimateTextTokens(text: string): number {
 export function estimateMessagesPromptTokens(messages: ChatMessage[]): number {
   let total = 0;
   for (const m of messages) {
-    total += 4 + estimateTextTokens(m.content);
+    total += 4;
+    if (typeof m.content === "string") {
+      total += estimateTextTokens(m.content);
+    } else {
+      for (const part of m.content) {
+        if (part.type === "text") {
+          total += estimateTextTokens(part.text);
+        } else if (part.type === "image_url") {
+          total += 1_000;
+        } else if (part.type === "input_audio") {
+          total += 500;
+        } else if (part.type === "video_url") {
+          total += 2_000;
+        }
+      }
+    }
   }
   return Math.max(1, total);
 }

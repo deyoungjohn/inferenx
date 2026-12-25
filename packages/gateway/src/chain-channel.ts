@@ -102,7 +102,7 @@ function extractContractInstance(entry: unknown): ParsedContractInstance {
 }
 
 /**
- * Contract RPC implementation targeting chain-experimental/one-way-channel on Channel Protocol.
+ * Soroban RPC implementation targeting stellar-experimental/one-way-channel on Stellar Soroban.
  * Enforces contract WASM provenance against the configured Factory contract and extracts
  * the authoritative on-chain CommitmentKey and CloseEffectiveAtLedger directly from ledger state.
  */

@@ -28,10 +28,11 @@ import { Keypair } from "@stellar/stellar-sdk";
  *   4. Executes live on-chain `top_up()` on the open channel
  *   5. Executes incremental on-chain `settle()` while keeping the channel open
  *   6. Runs Turn 2 using automatic roll-forward prepaid credit (or top-up commitment)
- *   7. Executes cooperative `close()` and prints clickable L1 Expert links for every tx
+ *   7. Executes cooperative `close()` and prints clickable Stellar Expert links for every tx
  */
 async function fundViaTestnetFaucet(publicKey: string): Promise<void> {
-  const res = await fetch(`?addr=${encodeURIComponent(publicKey)}`);
+  const faucetUrl = process.env.FAUCET_URL?.trim() || "https://friendbot.stellar.org";
+  const res = await fetch(`${faucetUrl.replace(/\/+$/, "")}/?addr=${encodeURIComponent(publicKey)}`);
   if (!res.ok) {
     throw new Error(`Testnet Faucet failed for ${publicKey}: ${res.status} ${await res.text()}`);
   }

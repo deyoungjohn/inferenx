@@ -20,6 +20,27 @@ import {
 } from "../packages/shared/src/index.js";
 import { Keypair } from "@stellar/stellar-sdk";
 
+const useColor =
+  process.env.FORCE_COLOR === "1" ||
+  (Boolean(process.stdout.isTTY) && !process.env.NO_COLOR);
+
+const wrap = (code: string, text: string) =>
+  useColor ? `\x1b[${code}m${text}\x1b[0m` : text;
+
+const c = {
+  banner: (s: string) => wrap("1;36", s),
+  step: (s: string) => wrap("1;34", s),
+  label: (s: string) => wrap("90", s),
+  value: (s: string) => wrap("1;97", s),
+  id: (s: string) => wrap("37", s),
+  url: (s: string) => wrap("4;36", s),
+  ok: (s: string) => wrap("32", s),
+  okBold: (s: string) => wrap("1;32", s),
+  warn: (s: string) => wrap("33", s),
+  err: (s: string) => wrap("1;31", s),
+  magenta: (s: string) => wrap("35", s),
+};
+
 function getFlag(args: string[], name: string): string | undefined {
   const idx = args.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`));
   if (idx === -1) return undefined;
@@ -49,7 +70,7 @@ async function waitAndRefund(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (i === maxAttempts) throw err;
-      console.log(`  [wait ${i}/${maxAttempts}] waiting for refund_waiting_period (${msg.slice(0, 72)})...`);
+      console.log(`  ${c.warn(`[wait ${i}/${maxAttempts}]`)} ${c.label(`waiting for refund_waiting_period (${msg.slice(0, 72)})...`)}`);
       await new Promise((r) => setTimeout(r, pollMs));
     }
   }
@@ -87,9 +108,9 @@ async function main() {
   const skipDispute = args.includes("--skip-dispute");
   const skipMultimodal = args.includes("--skip-multimodal");
 
-  console.log(`\n=== Inferenx Judge Verification (${network.toUpperCase()} · ${assetMeta.code}) ===`);
-  console.log(`Gateway: ${gatewayUrl}`);
-  console.log(`RPC:     ${rpcUrl}`);
+  console.log(`\n${c.banner(`=== Inferenx Judge Verification (${network.toUpperCase()} · ${assetMeta.code}) ===`)}`);
+  console.log(`${c.label("Gateway:")} ${c.url(gatewayUrl)}`);
+  console.log(`${c.label("RPC:    ")} ${c.id(rpcUrl)}`);
 
   let funderKeypair: Keypair;
   if (isMainnet) {
@@ -98,10 +119,10 @@ async function main() {
       throw new Error("Mainnet verification requires INFERENX_FUNDER_SECRET=S... in env.");
     }
     funderKeypair = Keypair.fromSecret(secret);
-    console.log(`Funder:  ${funderKeypair.publicKey()}`);
+    console.log(`${c.label("Funder: ")} ${c.id(funderKeypair.publicKey())}`);
   } else {
     funderKeypair = Keypair.random();
-    console.log(`Funding fresh Testnet account ${funderKeypair.publicKey()} via Friendbot...`);
+    console.log(`${c.label("Funding fresh Testnet account")} ${c.id(funderKeypair.publicKey())} ${c.label("via Friendbot...")}`);
     await fundTestnet(funderKeypair.publicKey());
   }
 
@@ -113,7 +134,7 @@ async function main() {
 
   // Part 1: Multimodal image metering (+ vision chat on Testnet)
   if (!skipMultimodal) {
-    console.log(`\n[1/2] Opening ${depositDecimal} ${assetMeta.code} channel for multimodal MPP metering...`);
+    console.log(`\n${c.step(`[1/2] Opening ${depositDecimal} ${assetMeta.code} channel for multimodal MPP metering...`)}`);
     const opened = await client.openChannel({
       factoryContractId: health.channelFactoryContract,
       assetContractId: assetMeta.contractId,
@@ -123,11 +144,11 @@ async function main() {
       recipientPublicKey: health.gatewayRecipientPublicKey,
       initialDepositUnits: depositUnits,
     });
-    console.log(`  Channel: ${opened.channelId}`);
-    console.log(`  Open Tx: ${opened.explorerUrl}`);
+    console.log(`  ${c.label("Channel:")} ${c.value(opened.channelId)}`);
+    console.log(`  ${c.label("Open Tx:")} ${c.url(opened.explorerUrl)}`);
 
     const imageModel = isMainnet ? "recraft/recraft-v4.1-flash-v2" : "inferenx/pixel-canvas:free";
-    console.log(`  Generating image with ${imageModel}...`);
+    console.log(`  ${c.magenta(`Generating image with ${imageModel}...`)}`);
     const img = await client.generateImage({
       channelId: opened.channelId,
       commitmentKeypair: opened.commitmentKeypair,
@@ -138,13 +159,13 @@ async function main() {
     if (img.data[0]?.b64_json) {
       const buf = Buffer.from(img.data[0].b64_json, "base64");
       writeFileSync(outPath, buf);
-      console.log(`  Saved PNG: ${outPath} (${buf.length} bytes)`);
+      console.log(`  ${c.ok("Saved PNG:")} ${c.value(outPath)} ${c.label(`(${buf.length} bytes)`)}`);
     }
-    console.log(`  Cost:    ${img.usage.cost_units} units ($${img.usage.cost_usd})`);
-    console.log(`  Receipt: ${img.receipt?.requestId ?? "none"} verified=${img.receiptVerified}`);
+    console.log(`  ${c.label("Cost:   ")} ${c.value(`${img.usage.cost_units} units`)} ${c.ok(`($${img.usage.cost_usd})`)}`);
+    console.log(`  ${c.label("Receipt:")} ${c.magenta(img.receipt?.requestId ?? "none")} ${img.receiptVerified ? c.okBold("verified=true") : c.err("verified=false")}`);
 
     if (!isMainnet) {
-      console.log(`  Running multimodal vision chat (google/gemma-4-26b-a4b-it:free)...`);
+      console.log(`  ${c.magenta("Running multimodal vision chat (google/gemma-4-26b-a4b-it:free)...")}`);
       const chat = await client.chatCompletionsStream({
         channelId: opened.channelId,
         commitmentKeypair: opened.commitmentKeypair,
@@ -164,14 +185,14 @@ async function main() {
           },
         ],
       });
-      console.log(`  Vision reply: ${chat.content.trim().slice(0, 140) || "(stream completed)"}`);
+      console.log(`  ${c.label("Vision reply:")} ${c.value(chat.content.trim().slice(0, 140) || "(stream completed)")}`);
       if (!skipDispute) {
-        console.log(`\n[2/2] Running unilateral dispute (close_start -> wait -> refund) on Testnet channel...`);
+        console.log(`\n${c.step("[2/2] Running unilateral dispute (close_start -> wait -> refund) on Testnet channel...")}`);
         const cs = await client.closeStart({ channelId: opened.channelId, funderKeypair });
-        console.log(`  Close-Start Tx: ${cs.explorerUrl}`);
+        console.log(`  ${c.label("Close-Start Tx:")} ${c.url(cs.explorerUrl)}`);
         const rf = await waitAndRefund(client, opened.channelId, funderKeypair);
-        console.log(`  Refund Tx:      ${rf.explorerUrl}`);
-        console.log(`\nPASS: Full Testnet multimodal + unilateral dispute lifecycle verified on-chain.\n`);
+        console.log(`  ${c.label("Refund Tx:     ")} ${c.url(rf.explorerUrl)}`);
+        console.log(`\n${c.okBold("PASS: Full Testnet multimodal + unilateral dispute lifecycle verified on-chain.")}\n`);
         return;
       }
     }
@@ -179,13 +200,13 @@ async function main() {
     const closed = (await client.closeChannel(opened.channelId, opened.commitmentKeypair)) as {
       explorerUrl?: string;
     };
-    console.log(`  Close Tx: ${closed.explorerUrl ?? "ok"}`);
+    console.log(`  ${c.label("Close Tx:")} ${c.url(closed.explorerUrl ?? "ok")}`);
   }
 
   // Part 2 (Mainnet): Fast unilateral dispute on an unregistered short-window channel
   if (!skipDispute) {
     const disputeDeposit = parseDecimalToUnits(isMainnet ? "0.02" : "1.0");
-    console.log(`\n[2/2] Opening short-window (6-ledger) channel for unilateral dispute proof...`);
+    console.log(`\n${c.step("[2/2] Opening short-window (6-ledger) channel for unilateral dispute proof...")}`);
     const disputeCh = await client.openChannel({
       factoryContractId: health.channelFactoryContract,
       assetContractId: assetMeta.contractId,
@@ -197,20 +218,20 @@ async function main() {
       refundWaitingPeriodLedgers: 6,
       skipRegister: true,
     });
-    console.log(`  Dispute Channel: ${disputeCh.channelId}`);
-    console.log(`  Open Tx:         ${disputeCh.explorerUrl}`);
+    console.log(`  ${c.label("Dispute Channel:")} ${c.value(disputeCh.channelId)}`);
+    console.log(`  ${c.label("Open Tx:        ")} ${c.url(disputeCh.explorerUrl)}`);
 
     await new Promise((r) => setTimeout(r, 3_500));
     const cs = await client.closeStart({ channelId: disputeCh.channelId, funderKeypair });
-    console.log(`  Close-Start Tx:  ${cs.explorerUrl}`);
+    console.log(`  ${c.label("Close-Start Tx: ")} ${c.url(cs.explorerUrl)}`);
     const rf = await waitAndRefund(client, disputeCh.channelId, funderKeypair);
-    console.log(`  Refund Tx:       ${rf.explorerUrl}`);
+    console.log(`  ${c.label("Refund Tx:      ")} ${c.url(rf.explorerUrl)}`);
   }
 
-  console.log(`\nPASS: Full ${network.toUpperCase()} verification completed.\n`);
+  console.log(`\n${c.okBold(`PASS: Full ${network.toUpperCase()} verification completed.`)}\n`);
 }
 
 main().catch((err) => {
-  console.error("Verification failed:", err instanceof Error ? err.message : err);
+  console.error(c.err("Verification failed:"), err instanceof Error ? err.message : err);
   process.exit(1);
 });

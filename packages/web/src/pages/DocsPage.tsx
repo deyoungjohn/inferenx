@@ -88,15 +88,23 @@ pnpm run cli dispute --wait`}
           </h2>
           <div className="rounded-card border border-line-subtle bg-surface p-5">
             <p className="text-[11px] uppercase tracking-[0.06em] text-fg-secondary">
-              Why Streaming Channels Beat Flat x402 Paywalls
+              Why Streaming Channels Beat Per-Request x402 (Exact &amp; Upto)
             </p>
             <p className="mt-2 text-[13px] leading-relaxed text-fg-secondary">
-              Flat HTTP 402 paywalls require an on-chain transaction per request and force callers
-              to overpay up front for unknown output lengths. With Inferenx, an agent opens one
-              Soroban channel (which doubles as a hard blast-radius spend cap), streams hundreds of
-              requests using zero-gas off-chain Ed25519 checkpoints, pays exact 7-decimal token
-              costs even on aborted streams, and retains non-custodial unilateral exit via{" "}
-              <code>close_start()</code> + <code>refund()</code>.
+              Standard x402 <code>exact</code> charges a flat fee per call, and even x402 v2{" "}
+              <code>upto</code> still pre-authorizes a max ceiling and runs a facilitator/on-chain
+              settlement on every single request. With Inferenx, an agent opens one Soroban channel
+              (a hard blast-radius spend cap), streams hundreds of requests with zero per-request
+              settlement via live mid-stream <code>mpp_checkpoint</code> Ed25519 vouchers that halt
+              runaway streams before overspending, supports 5 Stellar SEP-41 stablecoins, and
+              retains trustless unilateral exit via <code>close_start()</code> + <code>refund()</code>.
+            </p>
+            <p className="mt-3 border-t border-line-subtle pt-3 text-[12px] leading-relaxed text-muted">
+              <strong className="font-medium text-fg-secondary">Unit economics note:</strong> The
+              default 3% (300 bps) Mainnet gateway spread assumes direct provider API keys or
+              OpenRouter BYOK/Enterprise upstream in production. Standard OpenRouter prepaid credits
+              (5.0% USDC / 5.5% card top-up fee) are used here as a unified multi-provider hackathon
+              upstream.
             </p>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

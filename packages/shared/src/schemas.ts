@@ -12,9 +12,38 @@ export const AccountPublicKeySchema = z
   .string()
   .regex(/^G[A-Z2-7]{55}$/, "Must be a valid Stellar G... public key");
 
+export const ChatContentPartSchema = z.union([
+  z.object({
+    type: z.literal("text"),
+    text: z.string(),
+  }),
+  z.object({
+    type: z.literal("image_url"),
+    image_url: z.object({
+      url: z.string().min(1),
+      detail: z.enum(["auto", "low", "high"]).optional(),
+    }),
+  }),
+  z.object({
+    type: z.literal("input_audio"),
+    input_audio: z.object({
+      data: z.string().min(1),
+      format: z.string().min(1),
+    }),
+  }),
+  z.object({
+    type: z.literal("video_url"),
+    video_url: z.object({
+      url: z.string().min(1),
+    }),
+  }),
+]);
+
+export type ChatContentPart = z.infer<typeof ChatContentPartSchema>;
+
 export const ChatMessageSchema = z.object({
   role: z.enum(["system", "user", "assistant", "tool"]),
-  content: z.string(),
+  content: z.union([z.string(), z.array(ChatContentPartSchema).min(1)]),
   name: z.string().optional(),
 });
 
@@ -32,6 +61,39 @@ export const ChatCompletionRequestSchema = z.object({
 });
 
 export type ChatCompletionRequest = z.infer<typeof ChatCompletionRequestSchema>;
+
+export const ImageGenerationRequestSchema = z.object({
+  model: z.string().min(1),
+  prompt: z.string().min(1).max(4000),
+  n: z.number().int().min(1).max(4).optional().default(1),
+  aspect_ratio: z.string().min(1).max(16).optional(),
+  resolution: z.string().min(1).max(16).optional(),
+  size: z.string().min(1).max(32).optional(),
+  response_format: z.enum(["b64_json", "url"]).optional().default("b64_json"),
+});
+
+export type ImageGenerationRequest = z.infer<typeof ImageGenerationRequestSchema>;
+
+export const ImageModelPricingSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  provider: z.string().min(1),
+  modality: z.literal("image"),
+  billingUnit: z.enum(["image", "token"]),
+  priceUnitsPerImage: UnitsStringSchema,
+  priceUsdPerImage: z.string(),
+  networkScope: z.enum(["testnet", "mainnet", "both"]),
+  free: z.boolean(),
+});
+
+export type ImageModelPricing = z.infer<typeof ImageModelPricingSchema>;
+
+export const ImageModelsListResponseSchema = z.object({
+  object: z.literal("list"),
+  network: z.enum(["testnet", "mainnet"]),
+  asset: z.string().min(1),
+  data: z.array(ImageModelPricingSchema),
+});
 
 export const ModelPricingSchema = z.object({
   id: z.string().min(1),

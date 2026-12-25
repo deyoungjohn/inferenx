@@ -2,6 +2,7 @@ import {
   MppCheckpointEventSchema,
   signChannelAuthHeaders,
   verifyReceipt,
+  type ChatContentPart,
   type L1Network,
   type MppCheckpointEvent,
   type SignedMppReceipt,
@@ -58,13 +59,15 @@ export interface OpenChannelParams {
   recipientPublicKey: string;
   initialDepositUnits: bigint;
   refundWaitingPeriodLedgers?: number;
+  /** Skip POST /v1/channels/register (useful for fast unilateral dispute tests with short wait periods). */
+  skipRegister?: boolean;
 }
 
 export interface StreamChatParams {
   channelId: string;
   commitmentKeypair: Keypair;
   model: string;
-  messages: Array<{ role: "system" | "user" | "assistant" | "tool"; content: string }>;
+  messages: Array<{ role: "system" | "user" | "assistant" | "tool"; content: string | ChatContentPart[] }>;
   maxTokens?: number;
   temperature?: number;
   mode?: "stream-checkpoint" | "turn-based";
@@ -82,6 +85,36 @@ export interface StreamChatResult {
   content: string;
   finishReason: string;
   checkpoints: MppCheckpointEvent[];
+  receipt: SignedMppReceipt | null;
+  receiptVerified: boolean;
+}
+
+export interface GenerateImageParams {
+  channelId: string;
+  commitmentKeypair: Keypair;
+  model: string;
+  prompt: string;
+  n?: number;
+  aspectRatio?: string;
+  resolution?: string;
+  size?: string;
+  responseFormat?: "b64_json" | "url";
+  expectedGatewayPublicKey?: string;
+  maxCostUnitsPerRequest?: bigint;
+  maxDeltaUnitsPerCheckpoint?: bigint;
+}
+
+export interface GenerateImageResult {
+  id: string;
+  model: string;
+  provider: string;
+  data: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
+  usage: {
+    images: number;
+    cost_units: string;
+    cost_usd: string;
+    modality: string;
+  };
   receipt: SignedMppReceipt | null;
   receiptVerified: boolean;
 }
@@ -163,6 +196,12 @@ export class InferenxClient {
     return (await res.json()) as Record<string, unknown>;
   }
 
+  async listImageModels(): Promise<Record<string, unknown>> {
+    const res = await this.fetchImpl(`${this.gatewayUrl}/v1/images/models`);
+    if (!res.ok) throw new Error(`Gateway /v1/images/models failed (${res.status})`);
+    return (await res.json()) as Record<string, unknown>;
+  }
+
   async listAssets(): Promise<Record<string, unknown>> {
     const res = await this.fetchImpl(`${this.gatewayUrl}/v1/assets`);
     if (!res.ok) throw new Error(`Gateway /v1/assets failed (${res.status})`);
@@ -197,12 +236,14 @@ export class InferenxClient {
       commitmentKeypair,
     });
 
-    const gatewayChannel = await this.registerChannel({
-      channelId: onChain.channelId,
-      commitmentKey: commitmentKeypair.publicKey(),
-      assetCode: params.assetCode,
-      openTxHash: onChain.txHash,
-    });
+    const gatewayChannel = params.skipRegister
+      ? { skipped: true, channelId: onChain.channelId }
+      : await this.registerChannel({
+          channelId: onChain.channelId,
+          commitmentKey: commitmentKeypair.publicKey(),
+          assetCode: params.assetCode,
+          openTxHash: onChain.txHash,
+        });
     this.knownCommitmentKeys.set(onChain.channelId, commitmentKeypair);
     this.lastSignedUnits.set(onChain.channelId, 0n);
 
@@ -558,6 +599,108 @@ export class InferenxClient {
       content,
       finishReason,
       checkpoints,
+      receipt,
+      receiptVerified,
+    };
+  }
+
+  /**
+   * Generates one or more images via POST /v1/images/generations metered over a Stellar MPP
+   * payment channel, automatically signing HTTP 402 commitment challenges within spend caps
+   * and verifying the gateway's Ed25519 receipt.
+   */
+  async generateImage(params: GenerateImageParams): Promise<GenerateImageResult> {
+    this.knownCommitmentKeys.set(params.channelId, params.commitmentKeypair);
+    const maxCostUnitsPerRequest =
+      params.maxCostUnitsPerRequest ?? DEFAULT_MAX_COST_UNITS_PER_REQUEST;
+    const maxDeltaUnitsPerCheckpoint =
+      params.maxDeltaUnitsPerCheckpoint ?? DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT;
+
+    const requestBody: Record<string, unknown> = {
+      model: params.model,
+      prompt: params.prompt,
+      n: params.n ?? 1,
+      response_format: params.responseFormat ?? "b64_json",
+    };
+    if (params.aspectRatio) requestBody.aspect_ratio = params.aspectRatio;
+    if (params.resolution) requestBody.resolution = params.resolution;
+    if (params.size) requestBody.size = params.size;
+    const payload = JSON.stringify(requestBody);
+
+    const buildHeaders = (): Record<string, string> => ({
+      "content-type": "application/json",
+      "x-inferenx-channel-id": params.channelId,
+      ...signChannelAuthHeaders({
+        method: "POST",
+        path: "/v1/images/generations",
+        channelId: params.channelId,
+        commitmentKeypair: params.commitmentKeypair,
+        body: payload,
+      }),
+    });
+
+    const requestBaselineUnits = this.lastSignedUnits.get(params.channelId) ?? 0n;
+
+    let res = await this.fetchImpl(`${this.gatewayUrl}/v1/images/generations`, {
+      method: "POST",
+      headers: buildHeaders(),
+      body: payload,
+    });
+
+    if (res.status === 402) {
+      const challenge = (await res.json()) as {
+        requiredCumulativeUnits?: string;
+        currentCommittedUnits?: string;
+      };
+      if (!challenge.requiredCumulativeUnits) {
+        throw new Error(`HTTP 402 without requiredCumulativeUnits: ${JSON.stringify(challenge)}`);
+      }
+      const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
+      this.assertWithinSpendCap(
+        params.channelId,
+        requiredUnits,
+        requestBaselineUnits,
+        maxCostUnitsPerRequest,
+        maxDeltaUnitsPerCheckpoint,
+      );
+
+      await this.submitCommitment(
+        params.channelId,
+        requiredUnits,
+        params.commitmentKeypair,
+      );
+
+      res = await this.fetchImpl(`${this.gatewayUrl}/v1/images/generations`, {
+        method: "POST",
+        headers: buildHeaders(),
+        body: payload,
+      });
+    }
+
+    if (!res.ok) {
+      throw new Error(`generateImage failed (${res.status}): ${await res.text()}`);
+    }
+
+    const json = (await res.json()) as {
+      id: string;
+      model: string;
+      provider: string;
+      data: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
+      usage: { images: number; cost_units: string; cost_usd: string; modality: string };
+      inferenx_receipt?: SignedMppReceipt;
+    };
+
+    const receipt = json.inferenx_receipt ?? null;
+    const receiptVerified = receipt
+      ? verifyReceipt(receipt, params.expectedGatewayPublicKey)
+      : false;
+
+    return {
+      id: json.id,
+      model: json.model,
+      provider: json.provider,
+      data: json.data ?? [],
+      usage: json.usage,
       receipt,
       receiptVerified,
     };

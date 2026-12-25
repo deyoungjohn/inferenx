@@ -59,6 +59,53 @@ export function calculateTokenCostUnits(
 }
 
 /**
+ * Computes exact total image generation cost in 7-decimal SEP-41 base units.
+ */
+export function calculateImageCostUnits(
+  imageCount: number,
+  priceUnitsPerImage: bigint,
+): bigint {
+  assertNonNegativeInteger(imageCount, "imageCount");
+  assertNonNegativeBigInt(priceUnitsPerImage, "priceUnitsPerImage");
+  return BigInt(imageCount) * priceUnitsPerImage;
+}
+
+/**
+ * Converts a non-negative USD decimal amount (e.g. 0.007 or "0.00612") into exact
+ * 7-decimal SEP-41 base units, rounding up so the gateway never under-bills.
+ */
+export function usdToBaseUnits(
+  usdAmount: number | string,
+  markupBps: bigint = 0n,
+): bigint {
+  let str = typeof usdAmount === "number" ? usdAmount.toFixed(12) : usdAmount.trim();
+  if (!str || str.startsWith("-")) {
+    throw new RangeError(`USD amount must be non-negative, received: ${usdAmount}`);
+  }
+  if (/[eE]/.test(str)) {
+    const num = Number(str);
+    if (!Number.isFinite(num) || num < 0) {
+      throw new RangeError(`Invalid USD amount: ${usdAmount}`);
+    }
+    str = num.toFixed(12);
+  }
+  if (!/^\d+(?:\.\d+)?$/.test(str)) {
+    throw new RangeError(`Invalid USD amount: ${usdAmount}`);
+  }
+  const [whole = "0", frac = ""] = str.split(".");
+  const frac7 = frac.slice(0, UNITS_DECIMALS).padEnd(UNITS_DECIMALS, "0");
+  const remainder = frac.slice(UNITS_DECIMALS);
+  const hasRemainder = /[1-9]/.test(remainder);
+
+  let units =
+    BigInt(whole) * UNITS_PER_UNIT + BigInt(frac7) + (hasRemainder ? 1n : 0n);
+  if (units > 0n && markupBps > 0n) {
+    units = ceilDivBigInt(units * (10_000n + markupBps), 10_000n);
+  }
+  return units;
+}
+
+/**
  * Estimates the minimum commitment increment needed to authorize a streaming window
  * of `windowTokens` output tokens at `outputPriceUnitsPer1M`.
  */

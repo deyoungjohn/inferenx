@@ -55,7 +55,9 @@ export function renderLlmsTxt(
     `- \`POST ${origin}/v1/channels/register\` — Register an on-chain \`one-way-channel\` with the gateway`,
     `- \`GET ${origin}/v1/channels/:id\` — Combined on-chain + off-chain channel state`,
     `- \`POST ${origin}/v1/channels/:id/commit\` — Submit monotonic cumulative ed25519 commitment (Mode A / Mode B)`,
-    `- \`POST ${origin}/v1/chat/completions\` — OpenAI-compatible streaming & non-streaming inference`,
+    `- \`POST ${origin}/v1/chat/completions\` — OpenAI-compatible streaming & non-streaming inference (text + multimodal vision/audio/video inputs)`,
+    `- \`GET ${origin}/v1/images/models\` — Multimodal image generation catalog with per-image SEP-41 unit pricing`,
+    `- \`POST ${origin}/v1/images/generations\` — Pay-per-image generation metered over the same Stellar MPP payment channel`,
     `- \`POST ${origin}/v1/channels/:id/settle\` — Incremental on-chain \`settle()\` keeping channel OPEN`,
     `- \`POST ${origin}/v1/channels/:id/close\` — Cooperative \`close()\` settling final delta + refunding remainder`,
     `- \`GET ${origin}/v1/stats\` — Public transparency metrics & recent Stellar Expert tx links (pass \`?from=G...\` for account scope)`,
@@ -168,6 +170,18 @@ export function buildAgentCard(
         ],
       },
       {
+        id: "multimodal-image-generation",
+        name: "Pay-Per-Image Generation & Multimodal Inference",
+        description:
+          "Generate images via POST /v1/images/generations (Recraft V4.1 Flash V2 from $0.007/image on Mainnet, free deterministic canvas on Testnet) and send vision/audio/video inputs to /v1/chat/completions over the same Stellar MPP channel.",
+        tags: ["images", "multimodal", "vision", "stellar", "mpp", "openrouter"],
+        inputModes: ["application/json", "text/plain"],
+        outputModes: ["application/json", "image/png"],
+        examples: [
+          "Generate an image with recraft/recraft-v4.1-flash-v2 paying exact SEP-41 units over a Stellar MPP channel",
+        ],
+      },
+      {
         id: "channel-lifecycle",
         name: "Stellar Payment Channel Management",
         description:
@@ -191,6 +205,8 @@ export function buildAgentCard(
       models: `${origin}/v1/models`,
       assets: `${origin}/v1/assets`,
       chatCompletions: `${origin}/v1/chat/completions`,
+      imageModels: `${origin}/v1/images/models`,
+      imageGenerations: `${origin}/v1/images/generations`,
       registerChannel: `${origin}/v1/channels/register`,
       stats: `${origin}/v1/stats`,
       explorer: "https://inferenx.incepture.dev/explorer",
@@ -234,6 +250,14 @@ export function buildMppDiscovery(
         modes: ["stream-checkpoint", "turn-based"],
         modelsCount: models.length,
         catalogUrl: `${origin}/v1/models`,
+      },
+      {
+        path: "/v1/images/generations",
+        url: `${origin}/v1/images/generations`,
+        method: "POST",
+        metering: "per-image-unit-settlement",
+        modes: ["turn-based"],
+        catalogUrl: `${origin}/v1/images/models`,
       },
     ],
     discovery: {

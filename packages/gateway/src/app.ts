@@ -407,9 +407,9 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           const line = body.changeTrustOp.line;
           const issuerKey =
             line.type === "assetTypeCreditAlphanum4" && line.alphaNum4.issuer.type === "publicKeyTypeEd25519"
-              ? StrKey.encodeEd25519PublicKey(Buffer.from(line.alphaNum4.issuer.ed25519))
+              ? StrKey.encodeEd25519PublicKey(line.alphaNum4.issuer.ed25519 as unknown as Uint8Array)
               : line.type === "assetTypeCreditAlphanum12" && line.alphaNum12.issuer.type === "publicKeyTypeEd25519"
-                ? StrKey.encodeEd25519PublicKey(Buffer.from(line.alphaNum12.issuer.ed25519))
+                ? StrKey.encodeEd25519PublicKey(line.alphaNum12.issuer.ed25519 as unknown as Uint8Array)
                 : "";
           if (!issuerKey || !allowedIssuers.has(issuerKey)) {
             return c.json(

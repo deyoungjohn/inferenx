@@ -159,7 +159,15 @@ export function validateSponsoredOpenTransaction(
     );
   }
 
-  const opBody = xdrOps[0]!.body;
+  const xdrOp = xdrOps[0]!;
+  if (xdrOp.sourceAccount != null) {
+    throw new SponsoredOpenValidationError(
+      "OPERATION_SOURCE_MISMATCH",
+      "Sponsored Factory::open operation must not override sourceAccount.",
+      400,
+    );
+  }
+  const opBody = xdrOp.body;
   if (opBody.type !== "invokeHostFunction") {
     throw new SponsoredOpenValidationError(
       "UNSUPPORTED_OPERATION",
@@ -260,6 +268,25 @@ export function validateSponsoredOpenTransaction(
     );
   }
 
+  const funderKp = Keypair.fromPublicKey(from);
+  const txHashBytes = parsed.hash();
+  const hasValidFunderSig = parsed.signatures.some((sig) => {
+    try {
+      const rawSig = (sig as unknown as { signature?: Uint8Array | (() => Uint8Array) }).signature;
+      const sigBytes = typeof rawSig === "function" ? rawSig.call(sig) : rawSig;
+      return sigBytes instanceof Uint8Array && funderKp.verify(txHashBytes, Buffer.from(sigBytes));
+    } catch {
+      return false;
+    }
+  });
+  if (!hasValidFunderSig) {
+    throw new SponsoredOpenValidationError(
+      "INVALID_FUNDER_SIGNATURE",
+      "Inner Factory::open transaction signature does not verify against the funder public key.",
+      400,
+    );
+  }
+
   if (to !== config.gatewayRecipientPublicKey) {
     throw new SponsoredOpenValidationError(
       "RECIPIENT_MISMATCH",
@@ -356,6 +383,7 @@ export interface ChainChannelService {
     signatureHex: string,
   ): Promise<SettlementTxResult>;
   sponsorOpenChannel?(txXdr: string): Promise<SponsoredOpenResult>;
+  verifyOpenTxHash?(txHash: string, expectedChannelId: string): Promise<boolean>;
 }
 
 export function buildL1ExpertTxUrl(network: L1Network, txHash: string): string {
@@ -721,6 +749,27 @@ export class RpcChainChannelService implements ChainChannelService {
     }
 
     const validated = validateSponsoredOpenTransaction(txXdr, this.config);
+
+    // R6-1: Pre-simulate innerTx before fee-bumping so failing/unfunded/expired txs never drain gateway XLM.
+    const sim = await this.server.simulateTransaction(validated.innerTx);
+    if (rpc.Api.isSimulationError(sim)) {
+      throw new SponsoredOpenValidationError(
+        "SIMULATION_FAILED",
+        "Sponsored Factory::open simulation failed; verify stablecoin balance, trustline, and auth.",
+        400,
+      );
+    }
+    const simResourceFee = BigInt(sim.minResourceFee ?? "0");
+    const allowedInclusionOverhead = this.config.network === "mainnet" ? 300_000n : 50_000n;
+    const maxAllowedInnerFee = simResourceFee + allowedInclusionOverhead;
+    if (validated.innerFeeUnits > maxAllowedInnerFee) {
+      throw new SponsoredOpenValidationError(
+        "EXCESSIVE_INNER_FEE",
+        `Inner transaction fee (${validated.innerFeeUnits.toString()} stroops) exceeds simulated requirement (${maxAllowedInnerFee.toString()} stroops).`,
+        422,
+      );
+    }
+
     const signer = Keypair.fromSecret(this.config.gatewaySignerSecretKey);
     const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
       signer.publicKey(),
@@ -766,5 +815,17 @@ export class RpcChainChannelService implements ChainChannelService {
     }
 
     throw new Error(`Fee-bumped Factory::open confirmation timed out: ${txHash}`);
+  }
+
+  async verifyOpenTxHash(txHash: string, expectedChannelId: string): Promise<boolean> {
+    try {
+      const txStatus = await this.server.getTransaction(txHash);
+      if (txStatus.status !== rpc.Api.GetTransactionStatus.SUCCESS || !txStatus.returnValue) {
+        return false;
+      }
+      return String(scValToNative(txStatus.returnValue)) === expectedChannelId;
+    } catch {
+      return false;
+    }
   }
 }

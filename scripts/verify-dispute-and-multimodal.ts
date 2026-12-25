@@ -106,6 +106,7 @@ async function main() {
   const depositUnits = parseDecimalToUnits(depositDecimal);
   const skipDispute = args.includes("--skip-dispute");
   const skipMultimodal = args.includes("--skip-multimodal");
+  const sponsored = args.includes("--sponsored");
 
   console.log(`\n${c.banner(`=== Inferenx Judge Verification (${network.toUpperCase()} · ${assetMeta.code}) ===`)}`);
   console.log(`${c.label("Gateway:")} ${c.url(gatewayUrl)}`);
@@ -133,7 +134,9 @@ async function main() {
 
   // Part 1: Multimodal image metering (+ vision chat on Testnet)
   if (!skipMultimodal) {
-    console.log(`\n${c.step(`[1/2] Opening ${depositDecimal} ${assetMeta.code} channel for multimodal MPP metering...`)}`);
+    console.log(
+      `\n${c.step(`[1/2] Opening ${depositDecimal} ${assetMeta.code} channel${sponsored ? " via Gateway Fee-Bump (0 XLM gas)" : ""} for multimodal MPP metering...`)}`,
+    );
     const opened = await client.openChannel({
       factoryContractId: health.channelFactoryContract,
       assetContractId: assetMeta.contractId,
@@ -142,9 +145,13 @@ async function main() {
       funderKeypair,
       recipientPublicKey: health.gatewayRecipientPublicKey,
       initialDepositUnits: depositUnits,
+      sponsored,
     });
     console.log(`  ${c.label("Channel:")} ${c.value(opened.channelId)}`);
     console.log(`  ${c.label("Open Tx:")} ${c.url(opened.explorerUrl)}`);
+    if (opened.sponsored) {
+      console.log(`  ${c.label("Gas:    ")} ${c.ok(`Fee-Bumped by Gateway (${opened.feeChargedUnits ?? "auto"} stroops; 0 XLM spent by agent)`)}`);
+    }
 
     const imageModel = isMainnet ? "recraft/recraft-v4.1-flash-v2" : "inferenx/pixel-canvas:free";
     console.log(`  ${c.magenta(`Generating image with ${imageModel}...`)}`);

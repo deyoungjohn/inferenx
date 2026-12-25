@@ -16,7 +16,6 @@ import {
   type NetworkMode,
   buildBrowserAuthHeaders,
   formatAssetAmount,
-  formatUsdFromUnits,
   shortenAddress,
   signCommitmentBrowser,
   verifyReceiptBrowser,
@@ -116,6 +115,8 @@ function nowStamp(): string {
 
 export function PlaygroundPage() {
   const { gatewayUrl, session, openWalletSheet, health, activeNetwork } = useAppShell();
+  const activeChannelAsset = activeNetwork === "mainnet" ? "USDC" : "XLM";
+  const formatWireCost = (units: string | bigint | null | undefined) => formatAssetAmount(units, activeChannelAsset, activeNetwork);
   const [searchParams] = useSearchParams();
 
   const network = activeNetwork;
@@ -306,7 +307,7 @@ export function PlaygroundPage() {
             depositedUnits?: string;
           };
           if (parsed.requiredDeltaUnits) {
-            estimatedUsd = formatUsdFromUnits(parsed.requiredDeltaUnits);
+            estimatedUsd = formatWireCost(parsed.requiredDeltaUnits);
           }
           requiredCumulativeUnits = parsed.requiredCumulativeUnits;
           depositedUnits = parsed.depositedUnits;
@@ -336,7 +337,7 @@ export function PlaygroundPage() {
               requestDelta > MAX_AUTO_SIGN_REQUEST_UNITS
             ) {
               throw new Error(
-                `Requested commitment delta (${formatUsdFromUnits(stepDelta.toString())}) exceeds browser auto-sign cap.`,
+                `Requested commitment delta (${formatWireCost(stepDelta.toString())}) exceeds browser auto-sign cap.`,
               );
             }
             const kp = Keypair.fromSecret(session.commitmentSecret);
@@ -367,7 +368,7 @@ export function PlaygroundPage() {
             lastSignedUnitsRef.current.set(session.channelId, reqUnits);
             pushLog(
               "COMMIT",
-              `Auto-signed & accepted ${formatUsdFromUnits(requiredCumulativeUnits)} · retrying stream`,
+              `Auto-signed & accepted ${formatWireCost(requiredCumulativeUnits)} · retrying stream`,
             );
             if (session.commitmentSecret) {
               Object.assign(
@@ -461,7 +462,7 @@ export function PlaygroundPage() {
             };
             pushLog(
               "CHECKPOINT",
-              `cumulative=${formatUsdFromUnits(cp.requiredCumulativeUnits)} (tokens=${cp.tokensEmitted ?? cp.tokensSoFar ?? "?"})`,
+              `cumulative=${formatWireCost(cp.requiredCumulativeUnits)} (tokens=${cp.tokensEmitted ?? cp.tokensSoFar ?? "?"})`,
             );
             if (session?.channelId && session.commitmentSecret && cp.requiredCumulativeUnits) {
               try {
@@ -501,7 +502,7 @@ export function PlaygroundPage() {
                   lastSignedUnitsRef.current.set(session.channelId, reqUnits);
                   pushLog(
                     "COMMIT",
-                    `Signed & accepted ${formatUsdFromUnits(cp.requiredCumulativeUnits)}`,
+                    `Signed & accepted ${formatWireCost(cp.requiredCumulativeUnits)}`,
                   );
                 } else {
                   pushLog("ERROR", `Commit rejected (${commitRes.status})`);
@@ -554,7 +555,7 @@ export function PlaygroundPage() {
             setReceipt({ ...r, verified: isVerified });
             pushLog(
               isVerified ? "RECEIPT" : "ERROR",
-              `cost=${formatUsdFromUnits(r.costUnits)} · tokens=${r.promptTokens ?? 0}+${r.completionTokens ?? 0} · sig=${isVerified ? "verified" : "UNVERIFIED"}`,
+              `cost=${formatWireCost(r.costUnits)} · tokens=${r.promptTokens ?? 0}+${r.completionTokens ?? 0} · sig=${isVerified ? "verified" : "UNVERIFIED"}`,
             );
             continue;
           }
@@ -831,7 +832,7 @@ export function PlaygroundPage() {
                   <div className="rounded-control border border-line-subtle bg-well p-2.5">
                     <p className="text-[10px] uppercase text-muted">Turn Cost</p>
                     <p className="mt-0.5 tabular-nums text-link">
-                      {formatUsdFromUnits(receipt.costUnits)}
+                      {formatWireCost(receipt.costUnits)}
                     </p>
                   </div>
                 </div>

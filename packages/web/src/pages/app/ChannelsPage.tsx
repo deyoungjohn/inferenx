@@ -35,7 +35,7 @@ function formatExitWindow(ledgers: number): string {
 }
 
 export function ChannelsPage() {
-  const { gatewayUrl, session, health, activeNetwork, openWalletSheet } = useAppShell();
+  const { gatewayUrl, session, health, activeNetwork, openWalletSheet, bumpChannelRevision } = useAppShell();
   const [searchParams, setSearchParams] = useSearchParams();
   const [walletChannels, setWalletChannels] = useState<ChannelStatusResponse[]>([]);
   const [loadingList, setLoadingList] = useState(false);

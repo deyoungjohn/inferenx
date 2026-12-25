@@ -90,8 +90,8 @@ export const MAINNET_STABLECOINS: readonly AssetMetadata[] = [
     allowlisted: true,
     hasClawback: false,
     hasAuthRequired: false,
-    // R6-6: Disabled by default on Mainnet until EUR/USD FX conversion is implemented
-    enabled: false,
+    // R6-6: Dynamically converted via Stellar Mainnet EURC/USDC DEX FX oracle with staleness guard
+    enabled: true,
   },
   {
     code: "USDe",

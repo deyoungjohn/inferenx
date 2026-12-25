@@ -2,29 +2,35 @@
 
 This repository contains **Inferenx**, an open-source pay-per-token AI inference gateway built on **Stellar Soroban** using **Machine Payments Protocol (MPP)** one-way payment channels (`@stellar/mpp/channel`).
 
-Inferenx is built for autonomous AI agents (MCP, CLI, TypeScript SDK, headless scripts) that cannot hold credit cards or KYC'd API accounts: an agent opens one Soroban payment channel (a hard-capped spend boundary), streams 480+ models over zero-gas mid-stream Ed25519 checkpoints (`event: mpp_checkpoint`), pays exact 7-decimal token costs, and retains non-custodial unilateral exit (`close_start()` + `refund()`).
+Inferenx is built for autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, headless scripts) that cannot hold credit cards or KYC'd API accounts: an agent opens one Soroban payment channel (optionally gasless via native Stellar Fee-Bumped `Factory::open`), streams 480+ text, vision, audio, video, and image models over zero-gas mid-stream Ed25519 checkpoints (`event: mpp_checkpoint`), pays exact 7-decimal token/image costs, and retains non-custodial unilateral exit (`close_start()` + `refund()`).
 
 ## Live Deployments & Verified Contracts
 
-- **Web App & Playground:** `https://inferenx.incepture.dev`
-- **Mainnet Gateway & Hosted MCP:** `https://api.inferenx.incepture.dev` (`POST /mcp`, `GET /llms.txt`, `GET /.well-known/agent.json`)
-- **Testnet Gateway & Hosted MCP:** `https://testnet-api.inferenx.incepture.dev` (`POST /mcp`, `GET /llms.txt`, `GET /.well-known/agent.json`)
+- **Web App, Playground & Public Explorer:** `https://inferenx.incepture.dev` (`/explorer` public telemetry feed; mirror: `https://tryinferenx.vercel.app`)
+- **Mainnet Gateway, Hosted MCP & A2A:** `https://api.inferenx.incepture.dev` (`POST /mcp`, `POST /a2a`, `GET /llms.txt`, `GET /.well-known/agent.json`, `GET /.well-known/mpp.json`)
+- **Testnet Gateway, Hosted MCP & A2A:** `https://testnet-api.inferenx.incepture.dev` (`POST /mcp`, `POST /a2a`, `GET /llms.txt`, `GET /.well-known/agent.json`, `GET /.well-known/mpp.json`)
 - **Stellar Mainnet Factory:** `CB6EPALRD6YWCPQCY7DYP7VTTIHOH6ZT3E4OLZD3GD3XNLIUJ5LFBJUO`
 - **Stellar Testnet Factory:** `CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN`
 - **Channel WASM Hash:** `3fa539813cd0aa12bf73b3fbb2013ab9e7249a0a7b82825fe7f3531350947b62`
-- **Supported Mainnet SEP-41 Assets:** `USDC` (`CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75`), `PYUSD` (`CCCRWH6Q3FNP3I2I57BDLM5AFAT7O6OF6GKQOC6SSJNDAVRZ57SPHGU2`), `USDT0` (`CBSJZEIO5C7KC2SF3MKSNXXJSW5G3VTNBX4ATMKUI3B2MR4JKM4R26YF`), `EURC` (`CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV`)
-- **Supported Testnet Assets:** `NATIVE` XLM (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`), `USDC` (`CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`), `EURC` (`CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ`)
+- **Supported Mainnet SEP-41 Stablecoins (all 5 enabled & proven live):**
+  - `USDC` (`CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75`)
+  - `PYUSD` (`CCCRWH6Q3FNP3I2I57BDLM5AFAT7O6OF6GKQOC6SSJNDAVRZ57SPHGU2`)
+  - `USDT0` (`CBSJZEIO5C7KC2SF3MKSNXXJSW5G3VTNBX4ATMKUI3B2MR4JKM4R26YF`)
+  - `USDe` (`CCNOV6XVI2O5BSTA3232GIRUQULDEBV7IWGKM6QKI6II5OIIQTU24JJN`)
+  - `EURC` (`CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV` — dynamically converted via keyless Stellar Mainnet `EURC/USDC` DEX/AMM FX oracle with staleness guard)
+- **Supported Testnet Assets:** `XLM` (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`), `USDC` (`CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`), `EURC` (`CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ`)
 
 ## Monorepo Structure
 
-- `packages/shared` — 7-decimal `BigInt` SEP-41 pricing math, multi-stablecoin asset registry, Zod schemas, Ed25519 receipt signing & verification.
-- `packages/gateway` — Hono OpenAI-compatible inference gateway (`/v1/chat/completions`, Mode A mid-stream `mpp_checkpoint` SSE metering, atomic budget reservation, `/v1/channels/*`, `/v1/rpc` restricted fallback proxy, `/mcp` Streamable HTTP MCP server, `/llms.txt`, `/.well-known/agent.json`, dispute/threshold sweeper, Redis & memory stores).
-- `packages/sdk-client` — TypeScript client SDK for Soroban channel open/top-up/dispute, auto-trustline `changeTrust` detection, automatic public-to-gateway RPC fallback, and Mode A streaming checkpoint signing.
-- `packages/mcp-server` — Stdio + Streamable HTTP MCP server exposing 6 pay-per-token tools (`inferenx_list_models`, `inferenx_open_channel`, `inferenx_chat`, `inferenx_channel_status`, `inferenx_settle_channel`, `inferenx_close_channel`).
-- `packages/cli` — CLI (`open`, `chat`, `topup`, `status`, `settle`, `close`, `dispute`, `models`, `assets`) with local session persistence.
-- `packages/web` — React + Vite + Tailwind v4 web app (Landing, Docs, Overview, Playground, Models, Channels with browser-native unilateral dispute exit, Settings, Stellar Wallets Kit + 1-click Testnet ephemeral session).
+- `packages/shared` — 7-decimal `BigInt` SEP-41 pricing math, 5-stablecoin Mainnet + Testnet asset registry, Zod schemas (including multimodal & image validation), Ed25519 receipt signing & verification.
+- `packages/gateway` — Hono OpenAI-compatible inference gateway (`/v1/chat/completions` with multimodal `image_url`/`input_audio`/`video_url`, `/v1/images/models`, `/v1/images/generations`, Mode A mid-stream `mpp_checkpoint` SSE metering, atomic budget reservation, `/v1/channels/*` including native Fee-Bumped `POST /v1/channels/sponsor-open`, Stellar Mainnet `EURC/USDC` DEX FX oracle, scoped `/v1/rpc` fallback proxy, `/mcp` Streamable HTTP MCP server, `/a2a` JSON-RPC discovery, `/llms.txt`, `/.well-known/agent.json`, `/.well-known/mpp.json`, dispute/threshold sweeper, Redis & memory stores).
+- `packages/sdk-client` — TypeScript client SDK for Soroban channel open (standard + gasless `sponsored: true` fee-bump), top-up, dispute, image generation (`generateImage()`), auto-trustline `changeTrust` detection, automatic public-to-gateway RPC fallback, and Mode A streaming checkpoint signing.
+- `packages/mcp-server` — Stdio + Streamable HTTP MCP server exposing pay-per-token tools (`inferenx_list_models`, `inferenx_open_channel`, `inferenx_chat`, `inferenx_channel_status`, `inferenx_settle_channel`, `inferenx_close_channel`, plus Testnet faucet tool).
+- `packages/cli` — CLI (`open [--sponsored]`, `chat [--image-url]`, `image`, `image-models`, `topup`, `status`, `settle`, `close`, `dispute`, `models`, `assets`) with local session persistence.
+- `packages/web` — React + Vite + Tailwind v4 web app (Landing, Docs, Public `/explorer`, Overview, Playground, Models, Channels with browser-native unilateral dispute exit, Settings, Stellar Wallets Kit + 1-click Testnet ephemeral session).
 - `contracts/scripts` — Reproducible build and deployment scripts for `stellar-experimental/one-way-channel` (`build-wasm.sh`, `deploy-factory.sh`).
-- `scripts/live-e2e.ts` — Full on-chain Testnet & Mainnet end-to-end verification script (`open` → Mode A stream + receipt verification → `status` → `settle` → `close`).
+- `scripts/live-e2e.ts` — Full on-chain Testnet & Mainnet end-to-end verification script (`open [--sponsored]` → Mode A stream + receipt verification → `status` → `settle` → `close`).
+- `scripts/verify-dispute-and-multimodal.ts` — Single-command judge verification script (`pnpm run verify:dispute --testnet|--mainnet [--sponsored]`) proving live multimodal image metering + unilateral `close_start()` / `refund()` dispute resolution.
 
 ## Toolchain & Verification Commands
 
@@ -42,8 +48,11 @@ pnpm build
 # 2. Run the live on-chain Testnet E2E (auto-funds via Friendbot)
 pnpm run e2e:live
 
-# 3. Run the live on-chain Mainnet E2E (requires FUNDER_SECRET funded with XLM + USDC/PYUSD/USDT0/EURC)
-FUNDER_SECRET=S... pnpm run e2e:live -- --mainnet --asset USDC --deposit 0.50
+# 3. Run the live on-chain Mainnet E2E (standard or zero-XLM-gas --sponsored)
+FUNDER_SECRET=S... pnpm run e2e:live -- --mainnet --asset USDC --deposit 0.05 --sponsored
+
+# 4. Run the single-command multimodal + unilateral dispute proof
+FUNDER_SECRET=S... pnpm run verify:dispute --mainnet --sponsored
 ```
 
 ## UI Invariants

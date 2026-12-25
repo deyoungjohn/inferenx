@@ -28,6 +28,12 @@ import {
 import type { GatewayConfig } from "./config.js";
 import { buildAgentCard, buildMppDiscovery, handleA2aRpc, renderLlmsTxt } from "./discovery.js";
 import {
+  FxRateUnavailableError,
+  StellarDexFxService,
+  convertUsdUnitsToAssetUnits,
+  type FxRateService,
+} from "./fx.js";
+import {
   createOpenRouterImageGenerator,
   effectiveImagePriceUnits,
   listImageModelsForNetwork,
@@ -80,6 +86,7 @@ export interface GatewayDependencies {
   receiptSigner?: Keypair;
   metering?: Partial<MeteringOptions>;
   rpcProxyFetch?: typeof fetch;
+  fxService?: FxRateService;
 }
 
 function deriveReceiptSigner(config: GatewayConfig): Keypair {
@@ -124,6 +131,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     );
 
   const receiptSigner = deps.receiptSigner ?? deriveReceiptSigner(config);
+  const fxService: FxRateService = deps.fxService ?? new StellarDexFxService();
   const metering: MeteringOptions = {
     ...DEFAULT_METERING_OPTIONS,
     ...deps.metering,
@@ -1446,8 +1454,26 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
+    let chatUsdPerAsset = 1;
+    try {
+      const fxQuote = await fxService.getUsdPerAsset(stored.assetCode, config.network);
+      chatUsdPerAsset = fxQuote.usdPerAsset;
+    } catch (err) {
+      if (err instanceof FxRateUnavailableError) {
+        return c.json({ error: err.code, message: err.message }, 503);
+      }
+      return c.json(
+        { error: "FX_RATE_STALE", message: "FX rate unavailable for channel asset." },
+        503,
+      );
+    }
+    const effectiveInitialTurnCostUnits = convertUsdUnitsToAssetUnits(
+      initialTurnCostUnits,
+      chatUsdPerAsset,
+    );
+
     // Atomic budget reservation prevents concurrent TOCTOU overdrafts
-    const reservation = await store.reserveBudget(channelId, initialTurnCostUnits);
+    const reservation = await store.reserveBudget(channelId, effectiveInitialTurnCostUnits);
     if (!reservation.ok) {
       if (reservation.reason === "CHANNEL_NOT_OPEN") {
         return c.json(
@@ -1464,7 +1490,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       const billedUnits = BigInt(cur.billedUnits ?? "0");
       const reservedUnits = BigInt(cur.reservedUnits ?? "0");
       const committedUnits = BigInt(cur.latestCommittedUnits);
-      const requiredCumulativeUnits = billedUnits + reservedUnits + initialTurnCostUnits;
+      const requiredCumulativeUnits = billedUnits + reservedUnits + effectiveInitialTurnCostUnits;
       const shortfall =
         requiredCumulativeUnits > committedUnits ? requiredCumulativeUnits - committedUnits : 0n;
 
@@ -1507,7 +1533,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         request: upstreamReq,
         mode,
         promptTokensEstimate,
-        reservedUnits: initialTurnCostUnits,
+        reservedUnits: effectiveInitialTurnCostUnits,
+        usdPerAsset: chatUsdPerAsset,
         store,
         upstream,
         commitNotifier,
@@ -1532,7 +1559,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       model,
       request: upstreamReq,
       promptTokensEstimate,
-      reservedUnits: initialTurnCostUnits,
+      reservedUnits: effectiveInitialTurnCostUnits,
+      usdPerAsset: chatUsdPerAsset,
       store,
       upstream,
       receiptSigner,
@@ -1655,7 +1683,25 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    const reservation = await store.reserveBudget(channelId, estimatedCostUnits);
+    let imgUsdPerAsset = 1;
+    try {
+      const fxQuote = await fxService.getUsdPerAsset(stored.assetCode, config.network);
+      imgUsdPerAsset = fxQuote.usdPerAsset;
+    } catch (err) {
+      if (err instanceof FxRateUnavailableError) {
+        return c.json({ error: err.code, message: err.message }, 503);
+      }
+      return c.json(
+        { error: "FX_RATE_STALE", message: "FX rate unavailable for channel asset." },
+        503,
+      );
+    }
+    const effectiveEstimatedCostUnits = convertUsdUnitsToAssetUnits(
+      estimatedCostUnits,
+      imgUsdPerAsset,
+    );
+
+    const reservation = await store.reserveBudget(channelId, effectiveEstimatedCostUnits);
     if (!reservation.ok) {
       if (reservation.reason === "CHANNEL_NOT_OPEN") {
         return c.json(
@@ -1672,7 +1718,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       const billedUnits = BigInt(cur.billedUnits ?? "0");
       const reservedUnits = BigInt(cur.reservedUnits ?? "0");
       const committedUnits = BigInt(cur.latestCommittedUnits);
-      const requiredCumulativeUnits = billedUnits + reservedUnits + estimatedCostUnits;
+      const requiredCumulativeUnits = billedUnits + reservedUnits + effectiveEstimatedCostUnits;
       const shortfall =
         requiredCumulativeUnits > committedUnits ? requiredCumulativeUnits - committedUnits : 0n;
 
@@ -1706,16 +1752,17 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
     try {
       const generated = await imageGenerator(body, model);
-      const actualCostUnits = reconcileImageCostUnits(
+      const actualCostUsdUnits = reconcileImageCostUnits(
         estimatedCostUnits,
         generated.actualCostUsd,
         model.free ? 0n : config.priceMarkupBps,
       );
+      const actualCostUnits = convertUsdUnitsToAssetUnits(actualCostUsdUnits, imgUsdPerAsset);
 
       const promptUnits = Math.max(1, Math.ceil(body.prompt.length / 4));
       const updated = await store.reconcileBudget(
         channelId,
-        estimatedCostUnits,
+        effectiveEstimatedCostUnits,
         actualCostUnits,
         promptUnits,
         generated.data.length,
@@ -1749,7 +1796,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           usage: {
             images: generated.data.length,
             cost_units: actualCostUnits.toString(),
-            cost_usd: formatBaseUnitsToDecimal(actualCostUnits),
+            cost_usd: formatBaseUnitsToDecimal(actualCostUsdUnits),
             modality: "image",
           },
           inferenx_receipt: receipt,
@@ -1767,8 +1814,10 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         502,
       );
     } finally {
-      if (!reconciled && estimatedCostUnits > 0n) {
-        await store.reconcileBudget(channelId, estimatedCostUnits, 0n, 0, 0).catch(() => {});
+      if (!reconciled && effectiveEstimatedCostUnits > 0n) {
+        await store
+          .reconcileBudget(channelId, effectiveEstimatedCostUnits, 0n, 0, 0)
+          .catch(() => {});
       }
     }
   });
@@ -1860,6 +1909,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     upstream,
     modelCatalog,
     receiptSigner,
+    fxService,
   });
 
   return app;

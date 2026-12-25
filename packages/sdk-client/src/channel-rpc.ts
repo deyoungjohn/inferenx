@@ -251,6 +251,51 @@ export async function submitContractOperation(
  * Opens a new one-way-channel via FactoryContract::open:
  * open(salt: BytesN<32>, token: Address, from: Address, commitment_key: BytesN<32>, to: Address, amount: i128, refund_waiting_period: u32) -> Address
  */
+/**
+ * Prepares and signs a Factory::open inner transaction without submitting it,
+ * ready to be wrapped in a Stellar FeeBumpTransaction by POST /v1/channels/sponsor-open
+ * so an agent with 0 spendable XLM can open a stablecoin payment channel.
+ */
+export async function buildSignedOpenChannelTx(params: {
+  net: RpcNetworkConfig;
+  factoryContractId: string;
+  assetContractId: string;
+  funderKeypair: Keypair;
+  commitmentKeypair: Keypair;
+  recipientPublicKey: string;
+  initialDepositUnits: bigint;
+  refundWaitingPeriodLedgers: number;
+  salt?: Buffer;
+}): Promise<{ txXdr: string; salt: Buffer }> {
+  const factory = new Contract(params.factoryContractId);
+  const salt = params.salt ?? randomBytes(32);
+  const operation = factory.call(
+    "open",
+    nativeToScVal(salt, { type: "bytes" }),
+    nativeToScVal(params.assetContractId, { type: "address" }),
+    nativeToScVal(params.funderKeypair.publicKey(), { type: "address" }),
+    nativeToScVal(params.commitmentKeypair.rawPublicKey(), { type: "bytes" }),
+    nativeToScVal(params.recipientPublicKey, { type: "address" }),
+    nativeToScVal(params.initialDepositUnits, { type: "i128" }),
+    nativeToScVal(params.refundWaitingPeriodLedgers, { type: "u32" }),
+  );
+
+  const prepared = await withRpcFallback(params.net, "sponsorOpen:prepareTransaction", async (server) => {
+    const account = await server.getAccount(params.funderKeypair.publicKey());
+    const rawTx = new TransactionBuilder(account, {
+      fee: "0",
+      networkPassphrase: params.net.networkPassphrase,
+    })
+      .addOperation(operation)
+      .setTimeout(60)
+      .build();
+    return server.prepareTransaction(rawTx);
+  });
+
+  prepared.sign(params.funderKeypair);
+  return { txXdr: prepared.toXDR(), salt };
+}
+
 export async function openChannelOnChain(params: {
   net: RpcNetworkConfig;
   factoryContractId: string;

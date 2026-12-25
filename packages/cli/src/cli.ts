@@ -95,7 +95,7 @@ function printHelp(io: CliIo): void {
       "Commands:",
       "  models       [--limit 20]                            List gateway chat models & unit pricing",
       "  image-models                                         List multimodal image models & per-image pricing",
-      "  open         [--deposit 1.0] [--asset XLM] [--faucet] [--wait-ledgers N] [--no-register]",
+      "  open         [--deposit 1.0] [--asset XLM] [--sponsored] [--faucet] [--wait-ledgers N] [--no-register]",
       "                                                       Open (& register) a Stellar channel",
       "  chat         \"<prompt>\" [--model ...] [--image-url <url>]  Stream Mode A metered completion",
       "  image        \"<prompt>\" [--model ...] [--out img.png]      Generate image metered over MPP channel",
@@ -287,6 +287,7 @@ export async function runCli(
     }
 
     const skipRegister = Boolean(flags["no-register"]);
+    const sponsored = Boolean(flags.sponsored);
     const opened = await client.openChannel({
       factoryContractId,
       assetContractId,
@@ -297,6 +298,7 @@ export async function runCli(
       initialDepositUnits: depositUnits,
       refundWaitingPeriodLedgers: waitLedgers,
       skipRegister,
+      sponsored,
     });
 
     saveSession(
@@ -317,6 +319,9 @@ export async function runCli(
     io.stdout(`  Channel ID: ${opened.channelId}\n`);
     io.stdout(`  Contract:   ${opened.contractUrl}\n`);
     io.stdout(`  Open Tx:    ${opened.explorerUrl}\n`);
+    if (opened.sponsored) {
+      io.stdout(`  Gas Mode:   Fee-Bumped by Gateway (0 XLM spent by agent; fee=${opened.feeChargedUnits ?? "auto"} stroops)\n`);
+    }
     io.stdout(`  Session:    ${sessionPath}\n`);
     return 0;
   }
@@ -506,9 +511,8 @@ export async function runCli(
           io.stdout(`refund() confirmed! Remaining deposit reclaimed.\n`);
           io.stdout(`  Refund Tx: ${refundRes.explorerUrl}\n`);
           return 0;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          io.stderr(`  [attempt ${attempt}/${maxAttempts}] waiting (${msg.slice(0, 80)})...\n`);
+        } catch {
+          io.stderr(`  [attempt ${attempt}/${maxAttempts}] waiting for refund_waiting_period...\n`);
         }
       }
       throw new Error("Timed out waiting for refund_waiting_period to elapse.");

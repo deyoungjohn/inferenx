@@ -1,9 +1,12 @@
-import type { L1Network } from "@inferenx/shared";
+import { validateAssetForChannel, type L1Network } from "@inferenx/shared";
 import {
   Account,
+  Address,
   Contract,
+  FeeBumpTransaction,
   Keypair,
   StrKey,
+  Transaction,
   TransactionBuilder,
   nativeToScVal,
   rpc,
@@ -29,6 +32,311 @@ export interface SettlementTxResult {
   explorerUrl: string;
 }
 
+export interface SponsoredOpenResult {
+  channelId: string;
+  txHash: string;
+  explorerUrl: string;
+  contractUrl: string;
+  from: string;
+  to: string;
+  token: string;
+  assetCode: string;
+  amountUnits: string;
+  feeChargedUnits: string;
+  sponsored: true;
+}
+
+export class SponsoredOpenValidationError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly statusCode: 400 | 422 | 503 = 400,
+  ) {
+    super(message);
+    this.name = "SponsoredOpenValidationError";
+  }
+}
+
+export interface ValidatedSponsoredOpenTx {
+  innerTx: Transaction;
+  from: string;
+  to: string;
+  token: string;
+  assetCode: string;
+  commitmentKey: string;
+  amountUnits: bigint;
+  refundWaitingPeriodLedgers: number;
+  innerFeeUnits: bigint;
+  outerFeeUnits: bigint;
+}
+
+export type SponsoredOpenValidationConfig = Pick<
+  GatewayConfig,
+  | "network"
+  | "networkPassphrase"
+  | "channelFactoryContract"
+  | "gatewayRecipientPublicKey"
+  | "assets"
+  | "maxChannelDepositUnits"
+  | "minSponsoredDepositUnits"
+  | "minRefundWaitingPeriodLedgers"
+  | "maxFeeBumpUnits"
+>;
+
+/**
+ * Strictly inspects a client-signed inner Factory::open transaction before the gateway
+ * wraps it in a native Stellar FeeBumpTransaction and pays network gas.
+ *
+ * Fail-closed invariants:
+ * 1. Must be a plain signed Transaction (not already a FeeBumpTransaction).
+ * 2. Must contain exactly ONE operation: InvokeHostFunction -> InvokeContract.
+ * 3. Target contract must strictly match `config.channelFactoryContract` and method `"open"`.
+ * 4. Token must be on the gateway's SEP-41 asset allowlist and pass channel asset validation.
+ * 5. `from` must match the inner transaction source account; `to` must match `config.gatewayRecipientPublicKey`.
+ * 6. `amount` must be within `[minSponsoredDepositUnits, maxChannelDepositUnits]`.
+ * 7. `refund_waiting_period` must be >= `config.minRefundWaitingPeriodLedgers`.
+ * 8. Outer fee-bump max fee (`innerFee + baseFeeBump`) must not exceed `config.maxFeeBumpUnits`.
+ */
+export function validateSponsoredOpenTransaction(
+  txXdr: string,
+  config: SponsoredOpenValidationConfig,
+): ValidatedSponsoredOpenTx {
+  if (!config.channelFactoryContract || !config.gatewayRecipientPublicKey) {
+    throw new SponsoredOpenValidationError(
+      "SPONSOR_OPEN_UNAVAILABLE",
+      "Gateway factory contract or recipient public key is not configured.",
+      503,
+    );
+  }
+
+  let parsed: Transaction | FeeBumpTransaction;
+  try {
+    parsed = TransactionBuilder.fromXDR(txXdr, config.networkPassphrase);
+  } catch (err) {
+    throw new SponsoredOpenValidationError(
+      "INVALID_TX_XDR",
+      `Failed to decode transaction XDR: ${err instanceof Error ? err.message : String(err)}`,
+      400,
+    );
+  }
+
+  if (parsed instanceof FeeBumpTransaction) {
+    throw new SponsoredOpenValidationError(
+      "NESTED_FEE_BUMP_NOT_ALLOWED",
+      "Transaction is already a FeeBumpTransaction; submit the signed inner Factory::open transaction.",
+      400,
+    );
+  }
+
+  if (!parsed.signatures || parsed.signatures.length === 0) {
+    throw new SponsoredOpenValidationError(
+      "UNSIGNED_TRANSACTION",
+      "Inner Factory::open transaction must be signed by the funder before sponsorship.",
+      400,
+    );
+  }
+
+  if (parsed.operations.length !== 1) {
+    throw new SponsoredOpenValidationError(
+      "INVALID_OPERATION_COUNT",
+      `Sponsored transaction must contain exactly 1 operation (found ${parsed.operations.length}).`,
+      400,
+    );
+  }
+
+  const envelope = parsed.toEnvelope();
+  const xdrOps =
+    envelope.type === "envelopeTypeTx"
+      ? envelope.v1.tx.operations
+      : envelope.type === "envelopeTypeTxV0"
+        ? envelope.v0.tx.operations
+        : [];
+  if (xdrOps.length !== 1) {
+    throw new SponsoredOpenValidationError(
+      "INVALID_OPERATION_COUNT",
+      `Sponsored transaction must contain exactly 1 operation (found ${xdrOps.length}).`,
+      400,
+    );
+  }
+
+  const opBody = xdrOps[0]!.body;
+  if (opBody.type !== "invokeHostFunction") {
+    throw new SponsoredOpenValidationError(
+      "UNSUPPORTED_OPERATION",
+      "Only Soroban InvokeContract calls to Factory::open are eligible for fee-bump sponsorship.",
+      400,
+    );
+  }
+
+  const hostFn = opBody.invokeHostFunctionOp.hostFunction;
+  if (hostFn.type !== "hostFunctionTypeInvokeContract") {
+    throw new SponsoredOpenValidationError(
+      "UNSUPPORTED_OPERATION",
+      "Only Soroban InvokeContract calls to Factory::open are eligible for fee-bump sponsorship.",
+      400,
+    );
+  }
+
+  const invokeArgs = hostFn.invokeContract;
+
+  const targetContractId = Address.fromScAddress(invokeArgs.contractAddress).toString();
+  if (targetContractId !== config.channelFactoryContract) {
+    throw new SponsoredOpenValidationError(
+      "UNTRUSTED_FACTORY_CONTRACT",
+      `Contract ${targetContractId} does not match trusted gateway factory ${config.channelFactoryContract}.`,
+      400,
+    );
+  }
+
+  const rawFnName = invokeArgs.functionName as unknown;
+  const methodName =
+    typeof rawFnName === "string"
+      ? rawFnName
+      : rawFnName instanceof Uint8Array
+        ? Buffer.from(rawFnName).toString("utf8")
+        : String(rawFnName ?? "");
+  if (methodName !== "open") {
+    throw new SponsoredOpenValidationError(
+      "UNSUPPORTED_FACTORY_METHOD",
+      `Factory method "${methodName}" is not eligible for sponsorship; only "open" is permitted.`,
+      400,
+    );
+  }
+
+  const args = invokeArgs.args;
+  if (args.length !== 7) {
+    throw new SponsoredOpenValidationError(
+      "INVALID_FACTORY_ARGS",
+      `Factory::open expects 7 arguments (got ${args.length}).`,
+      400,
+    );
+  }
+
+  let salt: unknown;
+  let token: string;
+  let from: string;
+  let commitmentKeyRaw: unknown;
+  let to: string;
+  let amountUnits: bigint;
+  let refundWaitingPeriodLedgers: number;
+  try {
+    salt = scValToNative(args[0]!);
+    token = String(scValToNative(args[1]!));
+    from = String(scValToNative(args[2]!));
+    commitmentKeyRaw = scValToNative(args[3]!);
+    to = String(scValToNative(args[4]!));
+    amountUnits = BigInt(scValToNative(args[5]!));
+    refundWaitingPeriodLedgers = Number(scValToNative(args[6]!));
+  } catch (err) {
+    throw new SponsoredOpenValidationError(
+      "INVALID_FACTORY_ARGS",
+      `Could not decode Factory::open arguments: ${err instanceof Error ? err.message : String(err)}`,
+      400,
+    );
+  }
+
+  if (!(salt instanceof Uint8Array) || salt.length !== 32) {
+    throw new SponsoredOpenValidationError(
+      "INVALID_FACTORY_ARGS",
+      "Factory::open salt argument must be 32 bytes.",
+      400,
+    );
+  }
+
+  if (!(commitmentKeyRaw instanceof Uint8Array) || commitmentKeyRaw.length !== 32) {
+    throw new SponsoredOpenValidationError(
+      "INVALID_FACTORY_ARGS",
+      "Factory::open commitment_key argument must be a 32-byte Ed25519 public key.",
+      400,
+    );
+  }
+  const commitmentKey = StrKey.encodeEd25519PublicKey(Buffer.from(commitmentKeyRaw));
+
+  if (!StrKey.isValidEd25519PublicKey(from) || from !== parsed.source) {
+    throw new SponsoredOpenValidationError(
+      "FUNDER_SOURCE_MISMATCH",
+      "Factory::open `from` address must match the inner transaction source account.",
+      400,
+    );
+  }
+
+  if (to !== config.gatewayRecipientPublicKey) {
+    throw new SponsoredOpenValidationError(
+      "RECIPIENT_MISMATCH",
+      `Channel recipient ${to} does not match gateway recipient ${config.gatewayRecipientPublicKey}.`,
+      400,
+    );
+  }
+
+  const assetMeta = config.assets.find((a) => a.contractId === token);
+  if (!assetMeta) {
+    throw new SponsoredOpenValidationError(
+      "UNSUPPORTED_ASSET",
+      `Token contract ${token} is not in gateway allowlist.`,
+      400,
+    );
+  }
+  const assetCheck = validateAssetForChannel(assetMeta);
+  if (!assetCheck.valid) {
+    throw new SponsoredOpenValidationError(
+      "UNSUPPORTED_ASSET",
+      assetCheck.errors.join("; "),
+      400,
+    );
+  }
+
+  if (amountUnits < config.minSponsoredDepositUnits) {
+    throw new SponsoredOpenValidationError(
+      "DEPOSIT_BELOW_MINIMUM",
+      `Sponsored open deposit (${amountUnits.toString()} units) is below minimum (${config.minSponsoredDepositUnits.toString()} units).`,
+      400,
+    );
+  }
+
+  if (amountUnits > config.maxChannelDepositUnits) {
+    throw new SponsoredOpenValidationError(
+      "DEPOSIT_EXCEEDS_CAP",
+      `Sponsored open deposit (${amountUnits.toString()} units) exceeds cap (${config.maxChannelDepositUnits.toString()} units).`,
+      400,
+    );
+  }
+
+  if (
+    !Number.isInteger(refundWaitingPeriodLedgers) ||
+    refundWaitingPeriodLedgers < config.minRefundWaitingPeriodLedgers
+  ) {
+    throw new SponsoredOpenValidationError(
+      "REFUND_WAIT_TOO_SHORT",
+      `refund_waiting_period (${refundWaitingPeriodLedgers}) must be at least ${config.minRefundWaitingPeriodLedgers} ledgers.`,
+      400,
+    );
+  }
+
+  const innerFeeUnits = BigInt(parsed.fee);
+  const feeBumpOverhead = config.network === "mainnet" ? 100_000n : 10_000n;
+  const outerFeeUnits = innerFeeUnits + feeBumpOverhead;
+  if (outerFeeUnits > config.maxFeeBumpUnits) {
+    throw new SponsoredOpenValidationError(
+      "FEE_EXCEEDS_CAP",
+      `Required fee-bump max fee (${outerFeeUnits.toString()} stroops) exceeds MAX_FEE_BUMP_UNITS (${config.maxFeeBumpUnits.toString()} stroops).`,
+      422,
+    );
+  }
+
+  return {
+    innerTx: parsed,
+    from,
+    to,
+    token,
+    assetCode: assetMeta.code,
+    commitmentKey,
+    amountUnits,
+    refundWaitingPeriodLedgers,
+    innerFeeUnits,
+    outerFeeUnits,
+  };
+}
+
 export interface ChainChannelService {
   getOnChainState(channelId: string): Promise<OnChainChannelSnapshot>;
   verifyCommitment(
@@ -47,6 +355,7 @@ export interface ChainChannelService {
     amountUnits: bigint,
     signatureHex: string,
   ): Promise<SettlementTxResult>;
+  sponsorOpenChannel?(txXdr: string): Promise<SponsoredOpenResult>;
 }
 
 export function buildL1ExpertTxUrl(network: L1Network, txHash: string): string {
@@ -400,5 +709,62 @@ export class RpcChainChannelService implements ChainChannelService {
     signatureHex: string,
   ): Promise<SettlementTxResult> {
     return this.submitSignedChannelCall(channelId, "close", amountUnits, signatureHex);
+  }
+
+  async sponsorOpenChannel(txXdr: string): Promise<SponsoredOpenResult> {
+    if (!this.config.gatewaySignerSecretKey) {
+      throw new SponsoredOpenValidationError(
+        "SPONSOR_OPEN_UNAVAILABLE",
+        "GATEWAY_SIGNER_SECRET_KEY is required to fee-bump sponsored channel opens.",
+        503,
+      );
+    }
+
+    const validated = validateSponsoredOpenTransaction(txXdr, this.config);
+    const signer = Keypair.fromSecret(this.config.gatewaySignerSecretKey);
+    const feeBumpTx = TransactionBuilder.buildFeeBumpTransaction(
+      signer.publicKey(),
+      validated.outerFeeUnits.toString(),
+      validated.innerTx,
+      this.config.networkPassphrase,
+    );
+    feeBumpTx.sign(signer);
+
+    const sendRes = await this.server.sendTransaction(feeBumpTx);
+    if (sendRes.status === "ERROR" || sendRes.status === "TRY_AGAIN_LATER") {
+      throw new Error(
+        `Fee-bumped Factory::open rejected (${sendRes.status}): ${JSON.stringify(sendRes.errorResult ?? sendRes)}`,
+      );
+    }
+
+    const txHash = sendRes.hash;
+    for (let i = 0; i < 40; i += 1) {
+      const txStatus = await this.server.getTransaction(txHash);
+      if (txStatus.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+        if (!txStatus.returnValue) {
+          throw new Error(`Fee-bumped Factory::open succeeded (${txHash}) but returned no channel ID`);
+        }
+        const channelId = String(scValToNative(txStatus.returnValue));
+        return {
+          channelId,
+          txHash,
+          explorerUrl: buildL1ExpertTxUrl(this.config.network, txHash),
+          contractUrl: buildL1ExpertContractUrl(this.config.network, channelId),
+          from: validated.from,
+          to: validated.to,
+          token: validated.token,
+          assetCode: validated.assetCode,
+          amountUnits: validated.amountUnits.toString(),
+          feeChargedUnits: validated.outerFeeUnits.toString(),
+          sponsored: true,
+        };
+      }
+      if (txStatus.status === rpc.Api.GetTransactionStatus.FAILED) {
+        throw new Error(`Fee-bumped Factory::open failed on-chain: ${txHash}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+
+    throw new Error(`Fee-bumped Factory::open confirmation timed out: ${txHash}`);
   }
 }

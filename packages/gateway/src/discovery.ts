@@ -52,6 +52,7 @@ export function renderLlmsTxt(
     `- \`POST ${origin}/mcp\` — Hosted MCP 2025-03-26 Streamable HTTP server (connect any MCP agent with zero repo cloning)`,
     `- \`GET ${origin}/v1/models\` — Full dynamic model catalog with exact 7-decimal unit pricing`,
     `- \`GET ${origin}/v1/assets\` — Allowlisted SEP-41 stablecoins & assets`,
+    `- \`POST ${origin}/v1/channels/sponsor-open\` — Native Stellar Fee-Bump sponsorship for \`Factory::open\` (zero spendable XLM needed)`,
     `- \`POST ${origin}/v1/channels/register\` — Register an on-chain \`one-way-channel\` with the gateway`,
     `- \`GET ${origin}/v1/channels/:id\` — Combined on-chain + off-chain channel state`,
     `- \`POST ${origin}/v1/channels/:id/commit\` — Submit monotonic cumulative ed25519 commitment (Mode A / Mode B)`,
@@ -207,6 +208,7 @@ export function buildAgentCard(
       chatCompletions: `${origin}/v1/chat/completions`,
       imageModels: `${origin}/v1/images/models`,
       imageGenerations: `${origin}/v1/images/generations`,
+      sponsorOpenChannel: `${origin}/v1/channels/sponsor-open`,
       registerChannel: `${origin}/v1/channels/register`,
       stats: `${origin}/v1/stats`,
       explorer: "https://inferenx.incepture.dev/explorer",
@@ -410,6 +412,7 @@ export function handleA2aRpc(
                   models: featured,
                   endpoints: {
                     chatCompletions: `${origin}/v1/chat/completions`,
+                    sponsorOpenChannel: `${origin}/v1/channels/sponsor-open`,
                     registerChannel: `${origin}/v1/channels/register`,
                     mcp: `${origin}/mcp`,
                     mppDiscovery: `${origin}/.well-known/mpp.json`,

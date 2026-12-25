@@ -20,7 +20,11 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
-import type { ChainChannelService } from "./chain-channel.js";
+import {
+  SponsoredOpenValidationError,
+  validateSponsoredOpenTransaction,
+  type ChainChannelService,
+} from "./chain-channel.js";
 import type { GatewayConfig } from "./config.js";
 import { buildAgentCard, buildMppDiscovery, handleA2aRpc, renderLlmsTxt } from "./discovery.js";
 import {
@@ -53,6 +57,10 @@ const RegisterChannelBodySchema = z.object({
   commitmentKey: AccountPublicKeySchema,
   assetCode: z.string().min(1).optional(),
   openTxHash: z.string().regex(/^[0-9a-f]{64}$/i).optional(),
+});
+
+const SponsorOpenBodySchema = z.object({
+  txXdr: z.string().min(16).max(32_768),
 });
 
 const ChatCompletionsBodySchema = ChatCompletionRequestSchema.extend({
@@ -223,6 +231,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
       minRefundWaitingPeriodLedgers: config.minRefundWaitingPeriodLedgers,
       rpcProxyAvailable: Boolean(config.rpcProxyEnabled && config.paidRpcUrl),
+      feeBumpSponsorAvailable: Boolean(config.sponsorOpenEnabled && config.gatewaySignerSecretKey),
+      minSponsoredDepositUnits: config.minSponsoredDepositUnits.toString(),
       uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
     });
   });
@@ -512,6 +522,107 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
    * Verifies contract WASM provenance, on-chain recipient, strict token allowlist,
    * authoritative on-chain commitment key, dispute status, and deposit cap.
    */
+  const sponsorOpenBuckets = new Map<string, { count: number; resetAt: number }>();
+  let sponsorOpenDailyUsage = { dayKey: new Date().toISOString().slice(0, 10), count: 0 };
+
+  app.post("/v1/channels/sponsor-open", async (c) => {
+    if (
+      !config.sponsorOpenEnabled ||
+      !config.gatewaySignerSecretKey ||
+      !chain.sponsorOpenChannel
+    ) {
+      return c.json(
+        {
+          error: "SPONSOR_OPEN_UNAVAILABLE",
+          message: "Gateway fee-bump sponsorship for Factory::open is not enabled.",
+        },
+        503,
+      );
+    }
+
+    const now = Date.now();
+    const today = new Date(now).toISOString().slice(0, 10);
+    if (sponsorOpenDailyUsage.dayKey !== today) {
+      sponsorOpenDailyUsage = { dayKey: today, count: 0 };
+    }
+    if (sponsorOpenDailyUsage.count >= config.sponsorOpenDailyCap) {
+      return c.json(
+        {
+          error: "SPONSOR_DAILY_CAP_EXCEEDED",
+          message: "Daily fee-bump sponsorship quota reached; open the channel directly with your own XLM gas.",
+        },
+        429,
+      );
+    }
+
+    const ip = resolveClientIp(c.req);
+    const bucket = sponsorOpenBuckets.get(ip);
+    if (!bucket || now >= bucket.resetAt) {
+      sponsorOpenBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
+    } else if (bucket.count >= config.sponsorOpenRpm) {
+      const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+      c.header("Retry-After", String(retryAfterSec));
+      return c.json(
+        {
+          error: "SPONSOR_RATE_LIMITED",
+          message: "Too many fee-bump sponsorship requests from this IP; retry shortly.",
+        },
+        429,
+      );
+    } else {
+      bucket.count += 1;
+    }
+
+    if (sponsorOpenBuckets.size > 10_000) {
+      for (const [k, v] of sponsorOpenBuckets.entries()) {
+        if (now >= v.resetAt) sponsorOpenBuckets.delete(k);
+      }
+    }
+
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = SponsorOpenBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json(
+        { error: "INVALID_REQUEST", details: parsed.error.flatten() },
+        400,
+      );
+    }
+
+    try {
+      validateSponsoredOpenTransaction(parsed.data.txXdr, config);
+    } catch (err) {
+      if (err instanceof SponsoredOpenValidationError) {
+        return c.json({ error: err.code, message: err.message }, err.statusCode);
+      }
+      return c.json(
+        {
+          error: "INVALID_SPONSOR_TX",
+          message: err instanceof Error ? err.message : "Invalid sponsored open transaction.",
+        },
+        400,
+      );
+    }
+
+    sponsorOpenDailyUsage.count += 1;
+    try {
+      const result = await chain.sponsorOpenChannel(parsed.data.txXdr);
+      return c.json(result, 200);
+    } catch (err) {
+      if (err instanceof SponsoredOpenValidationError) {
+        return c.json({ error: err.code, message: err.message }, err.statusCode);
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("[inferenx-gateway] Fee-bumped Factory::open failed:", msg);
+      return c.json(
+        {
+          error: "SPONSOR_OPEN_FAILED",
+          message: msg,
+        },
+        502,
+      );
+    }
+  });
+
   app.post("/v1/channels/register", async (c) => {
     const rawBody = await c.req.json().catch(() => null);
     const parsed = RegisterChannelBodySchema.safeParse(rawBody);

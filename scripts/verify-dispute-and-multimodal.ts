@@ -68,9 +68,8 @@ async function waitAndRefund(
     try {
       return await client.refundChannel({ channelId, funderKeypair });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
       if (i === maxAttempts) throw err;
-      console.log(`  ${c.warn(`[wait ${i}/${maxAttempts}]`)} ${c.label(`waiting for refund_waiting_period (${msg.slice(0, 72)})...`)}`);
+      console.log(`  ${c.warn(`[wait ${i}/${maxAttempts}]`)} ${c.label("waiting for refund_waiting_period...")}`);
       await new Promise((r) => setTimeout(r, pollMs));
     }
   }

@@ -9,6 +9,7 @@ import {
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import {
+  buildSignedOpenChannelTx,
   closeStartOnChain,
   openChannelOnChain,
   refundChannelOnChain,
@@ -61,6 +62,8 @@ export interface OpenChannelParams {
   refundWaitingPeriodLedgers?: number;
   /** Skip POST /v1/channels/register (useful for fast unilateral dispute tests with short wait periods). */
   skipRegister?: boolean;
+  /** Wrap signed Factory::open tx in a gateway Stellar FeeBumpTransaction (0 XLM gas spent by funder). */
+  sponsored?: boolean;
 }
 
 export interface StreamChatParams {
@@ -226,22 +229,72 @@ export class InferenxClient {
     contractUrl: string;
     commitmentKeypair: Keypair;
     gatewayChannel: Record<string, unknown>;
+    sponsored?: boolean;
+    feeChargedUnits?: string;
   }> {
     const commitmentKeypair = params.commitmentKeypair ?? Keypair.random();
+    const refundWaitingPeriodLedgers =
+      params.refundWaitingPeriodLedgers ?? (this.net.network === "mainnet" ? 17_280 : 10);
 
-    const onChain = await openChannelOnChain({
-      net: this.net,
-      factoryContractId: params.factoryContractId,
-      funderKeypair: params.funderKeypair,
-      recipientPublicKey: params.recipientPublicKey,
-      assetContractId: params.assetContractId,
-      assetCode: params.assetCode,
-      assetIssuer: params.assetIssuer,
-      initialDepositUnits: params.initialDepositUnits,
-      refundWaitingPeriodLedgers:
-        params.refundWaitingPeriodLedgers ?? (this.net.network === "mainnet" ? 17_280 : 10),
-      commitmentKeypair,
-    });
+    let onChain: {
+      channelId: string;
+      txHash: string;
+      explorerUrl: string;
+      contractUrl: string;
+      sponsored?: boolean;
+      feeChargedUnits?: string;
+    };
+
+    if (params.sponsored) {
+      const { txXdr } = await buildSignedOpenChannelTx({
+        net: this.net,
+        factoryContractId: params.factoryContractId,
+        assetContractId: params.assetContractId,
+        funderKeypair: params.funderKeypair,
+        commitmentKeypair,
+        recipientPublicKey: params.recipientPublicKey,
+        initialDepositUnits: params.initialDepositUnits,
+        refundWaitingPeriodLedgers,
+      });
+
+      const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/sponsor-open`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ txXdr }),
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`POST /v1/channels/sponsor-open failed (${res.status}): ${text}`);
+      }
+      const data = (await res.json()) as {
+        channelId: string;
+        txHash: string;
+        explorerUrl: string;
+        contractUrl: string;
+        feeChargedUnits?: string;
+      };
+      onChain = {
+        channelId: data.channelId,
+        txHash: data.txHash,
+        explorerUrl: data.explorerUrl,
+        contractUrl: data.contractUrl,
+        sponsored: true,
+        feeChargedUnits: data.feeChargedUnits,
+      };
+    } else {
+      onChain = await openChannelOnChain({
+        net: this.net,
+        factoryContractId: params.factoryContractId,
+        funderKeypair: params.funderKeypair,
+        recipientPublicKey: params.recipientPublicKey,
+        assetContractId: params.assetContractId,
+        assetCode: params.assetCode,
+        assetIssuer: params.assetIssuer,
+        initialDepositUnits: params.initialDepositUnits,
+        refundWaitingPeriodLedgers,
+        commitmentKeypair,
+      });
+    }
 
     const gatewayChannel = params.skipRegister
       ? { skipped: true, channelId: onChain.channelId }

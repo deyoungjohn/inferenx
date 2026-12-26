@@ -1,0 +1,35 @@
+# Copy this file to .github/workflows/inferenx-pr-review.yml
+#
+# Setup (2 minutes, zero credit cards, cryptographically capped spend):
+# 1. Open a $5 USDC (or XLM/EURC/PYUSD/USDT0/USDe) channel at https://inferenx.incepture.dev/app
+# 2. Click "Copy Agent Token" on the open channel card.
+# 3. Add it as a repository secret named INFERENX_AGENT_TOKEN.
+#    The token only holds the scoped commitment key — it can never drain your parent wallet
+#    and can never spend more than the channel deposit.
+
+name: Inferenx Spend-Capped PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run spend-capped PR review
+        uses: deyoungjohn/inferenx/.github/actions/inferenx-run@main
+        with:
+          agent-token: ${{ secrets.INFERENX_AGENT_TOKEN }}
+          mode: pr-review
+          model: openai/gpt-4o-mini
+          max-cost-usd: "0.15"
+          post-pr-comment: "true"

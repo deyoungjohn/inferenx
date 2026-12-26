@@ -8,7 +8,7 @@ from typing import Awaitable, Callable, Iterator, AsyncIterator, Optional, Union
 
 import httpx
 
-from .auth import private_key_from_stellar_seed, sign_channel_auth_headers
+from .auth import decode_agent_token, private_key_from_stellar_seed, sign_channel_auth_headers
 
 DEFAULT_MAX_COST_UNITS_PER_REQUEST = 10_000_000   # 1.00 USD (7 decimals)
 DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT = 2_000_000  # 0.20 USD per checkpoint
@@ -287,6 +287,16 @@ class InferenxTransport(httpx.BaseTransport):
             )
         )
 
+    @classmethod
+    def from_agent_token(cls, token: str, **kwargs) -> "InferenxTransport":
+        decoded = decode_agent_token(token)
+        return cls(
+            channel_id=decoded["channel_id"],
+            commitment_secret=decoded["commitment_secret"],
+            network=decoded["network"],
+            **kwargs,
+        )
+
     def _build_signed_request(self, request: httpx.Request, body: bytes) -> httpx.Request:
         headers = httpx.Headers(request.headers)
         if _should_attach_channel_auth(request.url.path):
@@ -419,6 +429,16 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
                 rpc_url=self.rpc_url,
                 network_passphrase=self.network_passphrase,
             )
+        )
+
+    @classmethod
+    def from_agent_token(cls, token: str, **kwargs) -> "AsyncInferenxTransport":
+        decoded = decode_agent_token(token)
+        return cls(
+            channel_id=decoded["channel_id"],
+            commitment_secret=decoded["commitment_secret"],
+            network=decoded["network"],
+            **kwargs,
         )
 
     def _build_signed_request(self, request: httpx.Request, body: bytes) -> httpx.Request:

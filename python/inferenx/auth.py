@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import time
 from typing import Dict, Optional
 
@@ -119,4 +120,32 @@ def sign_channel_auth_headers(
     return {
         CHANNEL_AUTH_TIMESTAMP_HEADER: ts,
         CHANNEL_AUTH_SIGNATURE_HEADER: sig_hex,
+    }
+
+
+AGENT_TOKEN_PREFIX = "ifx_tok_v1."
+
+
+def decode_agent_token(token: str) -> Dict[str, str]:
+    """Decodes a portable `ifx_tok_v1.<base64url>` Inferenx Agent Token."""
+    cleaned = token.strip()
+    if not cleaned.startswith(AGENT_TOKEN_PREFIX):
+        raise ValueError(f"Invalid Inferenx agent token: expected prefix {AGENT_TOKEN_PREFIX!r}")
+    b64 = cleaned[len(AGENT_TOKEN_PREFIX) :]
+    pad = "=" * ((4 - len(b64) % 4) % 4)
+    raw = base64.urlsafe_b64decode(b64 + pad)
+    payload = json.loads(raw.decode("utf-8"))
+    if payload.get("v") != 1:
+        raise ValueError(f"Unsupported agent token version: {payload.get('v')}")
+    for key in ("network", "gatewayUrl", "channelId", "assetCode", "commitmentSecret"):
+        if not isinstance(payload.get(key), str) or not payload[key].strip():
+            raise ValueError(f"Missing required agent token field: {key}")
+    # Validate seed checksum eagerly
+    decode_stellar_seed(payload["commitmentSecret"])
+    return {
+        "network": payload["network"],
+        "gateway_url": payload["gatewayUrl"].rstrip("/"),
+        "channel_id": payload["channelId"],
+        "asset_code": payload["assetCode"],
+        "commitment_secret": payload["commitmentSecret"],
     }

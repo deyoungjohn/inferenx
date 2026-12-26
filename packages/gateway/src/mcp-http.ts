@@ -72,7 +72,7 @@ const McpChatArgsSchema = z.object({
   systemPrompt: z.string().max(8_000).optional(),
   maxTokens: z.number().int().min(1).max(32_768).default(512),
   authTimestamp: z.string().regex(/^\d+$/),
-  authNonce: AuthNonceSchema.optional(),
+  authNonce: AuthNonceSchema,
   authSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i),
   commitmentCumulativeUnits: UnitsStringSchema.optional(),
   commitmentSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i).optional(),
@@ -81,7 +81,7 @@ const McpChatArgsSchema = z.object({
 const McpAuthChannelArgsSchema = z.object({
   channelId: ContractIdSchema,
   authTimestamp: z.string().regex(/^\d+$/),
-  authNonce: AuthNonceSchema.optional(),
+  authNonce: AuthNonceSchema,
   authSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i),
 });
 
@@ -289,7 +289,7 @@ function buildToolList(isTestnet: boolean) {
               "Optional 64-byte hex ed25519 signature over the bytes returned by simulating Soroban Channel::prepare_commitment(i128(commitmentCumulativeUnits)) on channelId.",
           },
         },
-        required: ["channelId", "prompt", "authTimestamp", "authSignatureHex"],
+        required: ["channelId", "prompt", "authTimestamp", "authNonce", "authSignatureHex"],
       },
     },
     {
@@ -317,7 +317,7 @@ function buildToolList(isTestnet: boolean) {
               "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_settle_channel:<channelId>:<authTimestamp>:<sha256Hex(JSON.stringify({channelId,authNonce}))>.",
           },
         },
-        required: ["channelId", "authTimestamp", "authSignatureHex"],
+        required: ["channelId", "authTimestamp", "authNonce", "authSignatureHex"],
       },
     },
     {
@@ -355,7 +355,7 @@ function buildToolList(isTestnet: boolean) {
               "Optional 64-byte hex ed25519 commitment signature over Channel::prepare_commitment(finalCommitmentUnits) paired with finalCommitmentUnits.",
           },
         },
-        required: ["channelId", "authTimestamp", "authSignatureHex"],
+        required: ["channelId", "authTimestamp", "authNonce", "authSignatureHex"],
       },
     },
   ];
@@ -912,38 +912,28 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!stored || stored.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} is not registered.`)), 200);
           }
-          const auth = authNonce
-            ? verifyChannelAuthHeaders({
-                method: "POST",
-                path: "/mcp/inferenx_chat",
-                channelId,
-                commitmentPublicKey: stored.commitmentKey,
-                body: buildMcpChatCanonicalBody({
-                  channelId,
-                  model: modelId,
-                  prompt,
-                  systemPrompt,
-                  maxTokens,
-                  authNonce,
-                }),
-                timestamp: authTimestamp,
-                signatureHex: authSignatureHex,
-              })
-            : verifyChannelAuthHeaders({
-                method: "POST",
-                path: "/mcp/inferenx_chat",
-                channelId,
-                commitmentPublicKey: stored.commitmentKey,
-                timestamp: authTimestamp,
-                signatureHex: authSignatureHex,
-              });
+          const auth = verifyChannelAuthHeaders({
+            method: "POST",
+            path: "/mcp/inferenx_chat",
+            channelId,
+            commitmentPublicKey: stored.commitmentKey,
+            body: buildMcpChatCanonicalBody({
+              channelId,
+              model: modelId,
+              prompt,
+              systemPrompt,
+              maxTokens,
+              authNonce,
+            }),
+            timestamp: authTimestamp,
+            signatureHex: authSignatureHex,
+          });
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
           }
-          const replayKey = authNonce ?? `legacy:${authTimestamp}:${authSignatureHex}`;
-          if (!consumeAuthNonce(channelId, replayKey)) {
+          if (!consumeAuthNonce(channelId, authNonce)) {
             return c.json(
-              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce/signature already used).")),
+              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
               200,
             );
           }
@@ -1170,31 +1160,21 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!stored || stored.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
           }
-          const auth = authNonce
-            ? verifyChannelAuthHeaders({
-                method: "POST",
-                path: "/mcp/inferenx_settle_channel",
-                channelId,
-                commitmentPublicKey: stored.commitmentKey,
-                body: buildMcpSettleCanonicalBody({ channelId, authNonce }),
-                timestamp: authTimestamp,
-                signatureHex: authSignatureHex,
-              })
-            : verifyChannelAuthHeaders({
-                method: "POST",
-                path: "/mcp/inferenx_settle_channel",
-                channelId,
-                commitmentPublicKey: stored.commitmentKey,
-                timestamp: authTimestamp,
-                signatureHex: authSignatureHex,
-              });
+          const auth = verifyChannelAuthHeaders({
+            method: "POST",
+            path: "/mcp/inferenx_settle_channel",
+            channelId,
+            commitmentPublicKey: stored.commitmentKey,
+            body: buildMcpSettleCanonicalBody({ channelId, authNonce }),
+            timestamp: authTimestamp,
+            signatureHex: authSignatureHex,
+          });
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
           }
-          const settleReplayKey = authNonce ?? `legacy:${authTimestamp}:${authSignatureHex}`;
-          if (!consumeAuthNonce(channelId, settleReplayKey)) {
+          if (!consumeAuthNonce(channelId, authNonce)) {
             return c.json(
-              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce/signature already used).")),
+              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
               200,
             );
           }
@@ -1266,31 +1246,21 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!existing || existing.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
           }
-          const auth = authNonce
-            ? verifyChannelAuthHeaders({
-                method: "POST",
-                path: "/mcp/inferenx_close_channel",
-                channelId,
-                commitmentPublicKey: existing.commitmentKey,
-                body: buildMcpCloseCanonicalBody({ channelId, finalCommitmentUnits, authNonce }),
-                timestamp: authTimestamp,
-                signatureHex: authSignatureHex,
-              })
-            : verifyChannelAuthHeaders({
-                method: "POST",
-                path: "/mcp/inferenx_close_channel",
-                channelId,
-                commitmentPublicKey: existing.commitmentKey,
-                timestamp: authTimestamp,
-                signatureHex: authSignatureHex,
-              });
+          const auth = verifyChannelAuthHeaders({
+            method: "POST",
+            path: "/mcp/inferenx_close_channel",
+            channelId,
+            commitmentPublicKey: existing.commitmentKey,
+            body: buildMcpCloseCanonicalBody({ channelId, finalCommitmentUnits, authNonce }),
+            timestamp: authTimestamp,
+            signatureHex: authSignatureHex,
+          });
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
           }
-          const closeReplayKey = authNonce ?? `legacy:${authTimestamp}:${authSignatureHex}`;
-          if (!consumeAuthNonce(channelId, closeReplayKey)) {
+          if (!consumeAuthNonce(channelId, authNonce)) {
             return c.json(
-              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce/signature already used).")),
+              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
               200,
             );
           }

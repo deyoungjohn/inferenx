@@ -1152,6 +1152,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               toolOk(receiptSummary, {
                 channelId,
                 model: model.id,
+                answer: answerText,
                 assetCode: displayAsset,
                 finishReason,
                 ...(emptyAnswerWarning ? { warning: emptyAnswerWarning } : {}),
@@ -1208,9 +1209,21 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           }
           const latest = BigInt(stored.latestCommittedUnits);
           const withdrawn = BigInt(stored.withdrawnUnits);
+          const billed = BigInt(stored.billedUnits ?? "0");
           if (latest <= withdrawn || !stored.latestSignatureHex) {
             return c.json(
               jsonRpcOk(id, toolOk("No unsettled delta to sweep.", { settled: false, channelId })),
+              200,
+            );
+          }
+          if (billed <= withdrawn) {
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(
+                  "Nothing billed above withdrawnUnits to settle. Close the channel cooperatively to refund unused pre-committed funds.",
+                ),
+              ),
               200,
             );
           }
@@ -1343,6 +1356,18 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
                     requiredUnits: existingBilled.toString(),
                     currentCommittedUnits: existingCommitted.toString(),
                   },
+                ),
+              ),
+              200,
+            );
+          }
+
+          if (BigInt(existing.reservedUnits ?? "0") > 0n) {
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(
+                  "Cannot close channel while an active inference stream has reserved budget in flight. Wait for the stream to finish and retry.",
                 ),
               ),
               200,

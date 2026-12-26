@@ -51,14 +51,15 @@ export async function runSweepOnce(params: {
       const unsettledDelta = latest > effectiveWithdrawn ? latest - effectiveWithdrawn : 0n;
 
       if (onChain.closeEffectiveAtLedger !== null) {
+        const isFullyDrained = onChain.balanceUnits === 0n;
         await store.updateOnChainSnapshot(ch.channelId, {
           depositedUnits: onChain.depositedUnits > BigInt(ch.depositedUnits || "0") ? onChain.depositedUnits.toString() : ch.depositedUnits,
           withdrawnUnits: effectiveWithdrawn.toString(),
           closeEffectiveAtLedger: onChain.closeEffectiveAtLedger,
-          status: "CLOSING",
+          status: isFullyDrained ? "CLOSED" : "CLOSING",
         });
 
-        if (unsettledDelta > 0n) {
+        if (!isFullyDrained && unsettledDelta > 0n) {
           const txRes = await chain.settleChannel(ch.channelId, latest, ch.latestSignatureHex);
           await store.recordSettle(ch.channelId, latest, {
             type: "settle",
@@ -77,7 +78,8 @@ export async function runSweepOnce(params: {
         continue;
       }
 
-      if (unsettledDelta >= config.autoSettleThresholdUnits) {
+      const billed = BigInt(ch.billedUnits ?? "0");
+      if (billed > effectiveWithdrawn && unsettledDelta >= config.autoSettleThresholdUnits) {
         const txRes = await chain.settleChannel(ch.channelId, latest, ch.latestSignatureHex);
         await store.recordSettle(ch.channelId, latest, {
           type: "settle",

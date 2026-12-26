@@ -121,7 +121,16 @@ describe("Gateway HTTP lifecycle & security guards", () => {
     });
     expect(okCommit.status).toBe(200);
 
-    // Incremental settle keeps channel OPEN
+    // Settle before any usage is billed MUST be rejected (NOTHING_BILLED_TO_SETTLE)
+    const unbilledSettle = await app.request(`/v1/channels/${CHANNEL_ID}/settle`, {
+      method: "POST",
+      headers: signChannelAuthHeaders({ method: "POST", path: `/v1/channels/${CHANNEL_ID}/settle`, channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
+    });
+    expect(unbilledSettle.status).toBe(400);
+    expect(((await unbilledSettle.json()) as { error: string }).error).toBe("NOTHING_BILLED_TO_SETTLE");
+
+    // Record billed usage matching commitment, then incremental settle keeps channel OPEN
+    await store.recordBilledUsage(CHANNEL_ID, 250_000n, 100, 100);
     const settle = await app.request(`/v1/channels/${CHANNEL_ID}/settle`, {
       method: "POST",
       headers: signChannelAuthHeaders({ method: "POST", path: `/v1/channels/${CHANNEL_ID}/settle`, channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),

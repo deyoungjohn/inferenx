@@ -159,6 +159,30 @@ export class InferenxClient {
     }
   }
 
+  /**
+   * Hydrates `lastSignedUnits` once on first use of a channel after a signer restart,
+   * strictly verifying the gateway's `latestSignatureHex` against our own deterministic Ed25519 signature.
+   */
+  private async hydrateVerifiedBaseline(
+    channelId: string,
+    commitmentKeypair: Keypair,
+  ): Promise<bigint> {
+    const existing = this.lastSignedUnits.get(channelId);
+    if (existing !== undefined) return existing;
+    try {
+      const status = await this.getChannelStatus(channelId);
+      const claimed = BigInt(String(status.latestCommittedUnits ?? "0"));
+      const sig = typeof status.latestSignatureHex === "string" ? status.latestSignatureHex : undefined;
+      if (claimed > 0n && (await this.verifyOwnedCommitmentProof(channelId, claimed, sig, commitmentKeypair))) {
+        this.lastSignedUnits.set(channelId, claimed);
+        return claimed;
+      }
+    } catch {
+      // Ignore if status fetch fails; 402 path will verify proof when needed
+    }
+    return 0n;
+  }
+
   constructor(options: InferenxClientOptions) {
     this.gatewayUrl = options.gatewayUrl.replace(/\/+$/, "");
     const network: L1Network = options.network ?? "testnet";
@@ -584,7 +608,7 @@ export class InferenxClient {
         }
 
         const targetUnits = billedUnits > withdrawnUnits ? billedUnits : withdrawnUnits;
-        if (targetUnits > 0n && targetUnits < verifiedCeiling) {
+        if (targetUnits >= 0n && targetUnits < verifiedCeiling) {
           const finalSig = await this.commitmentSigner(channelId, targetUnits, kp);
           bodyStr = JSON.stringify({
             finalCommitmentUnits: targetUnits.toString(),
@@ -637,7 +661,10 @@ export class InferenxClient {
     this.inFlightStreams.set(params.channelId, prevInFlight + 1);
 
     try {
-      let requestBaselineUnits = this.lastSignedUnits.get(params.channelId) ?? 0n;
+      let requestBaselineUnits = await this.hydrateVerifiedBaseline(
+        params.channelId,
+        params.commitmentKeypair,
+      );
 
       const payload = JSON.stringify({
         model: params.model,
@@ -896,7 +923,10 @@ export class InferenxClient {
       }),
     });
 
-    const requestBaselineUnits = this.lastSignedUnits.get(params.channelId) ?? 0n;
+    const requestBaselineUnits = await this.hydrateVerifiedBaseline(
+      params.channelId,
+      params.commitmentKeypair,
+    );
 
     let res = await this.fetchImpl(`${this.gatewayUrl}/v1/images/generations`, {
       method: "POST",
@@ -1044,7 +1074,10 @@ export class InferenxClient {
         });
       }
 
-      const requestBaselineUnits = this.lastSignedUnits.get(params.channelId) ?? 0n;
+      const requestBaselineUnits = await this.hydrateVerifiedBaseline(
+      params.channelId,
+      params.commitmentKeypair,
+    );
       const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
       this.assertWithinSpendCap(
         params.channelId,

@@ -937,11 +937,48 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         onChain.depositedUnits > BigInt(stored.depositedUnits || "0")
           ? onChain.depositedUnits.toString()
           : stored.depositedUnits;
+      const isDisputedAndDrained =
+        onChain.closeEffectiveAtLedger !== null && onChain.balanceUnits === 0n;
+      const nextStatus = isDisputedAndDrained
+        ? "CLOSED"
+        : onChain.closeEffectiveAtLedger !== null
+          ? "CLOSING"
+          : stored.status;
       const refreshed = await store.updateOnChainSnapshot(channelId, {
         depositedUnits: preservedDeposited,
         withdrawnUnits: onChain.withdrawnUnits.toString(),
         closeEffectiveAtLedger: onChain.closeEffectiveAtLedger,
+        status: nextStatus,
       });
+
+      // Immediately claim earned funds if funder initiated close_start() during a short waiting window
+      if (
+        onChain.closeEffectiveAtLedger !== null &&
+        !isDisputedAndDrained &&
+        stored.latestSignatureHex &&
+        BigInt(stored.latestCommittedUnits) > onChain.withdrawnUnits &&
+        BigInt(stored.billedUnits ?? "0") > onChain.withdrawnUnits &&
+        config.gatewaySignerSecretKey
+      ) {
+        const latestCommit = BigInt(stored.latestCommittedUnits);
+        const delta = latestCommit - onChain.withdrawnUnits;
+        void chain
+          .settleChannel(channelId, latestCommit, stored.latestSignatureHex)
+          .then((txRes) =>
+            store.recordSettle(channelId, latestCommit, {
+              type: "settle",
+              channelId,
+              assetCode: stored.assetCode,
+              amountUnits: delta.toString(),
+              txHash: txRes.txHash,
+              explorerUrl: txRes.explorerUrl,
+              timestamp: new Date().toISOString(),
+            }),
+          )
+          .catch(() => {
+            // Sweeper will retry if this opportunistic dispute claim races
+          });
+      }
 
       return c.json({
         channelId,
@@ -1181,6 +1218,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
     const latest = BigInt(stored.latestCommittedUnits);
     const withdrawn = BigInt(stored.withdrawnUnits);
+    const billed = BigInt(stored.billedUnits ?? "0");
     if (latest <= withdrawn || !stored.latestSignatureHex) {
       return c.json({
         ok: true,
@@ -1199,6 +1237,18 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
             "Unsettled delta is below the minimum incremental settlement threshold; close the channel to settle smaller balances.",
           unsettledDeltaUnits: unsettledDelta.toString(),
           minSettleUnits: config.autoSettleThresholdUnits.toString(),
+        },
+        400,
+      );
+    }
+    if (!isOperator && billed <= withdrawn) {
+      return c.json(
+        {
+          error: "NOTHING_BILLED_TO_SETTLE",
+          message:
+            "No billed usage above withdrawnUnits to settle. Use cooperative close to refund unused pre-committed funds.",
+          billedUnits: billed.toString(),
+          withdrawnUnits: withdrawn.toString(),
         },
         400,
       );
@@ -1350,6 +1400,18 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           currentCommittedUnits: existing.latestCommittedUnits,
         },
         402,
+      );
+    }
+
+    if (BigInt(existing.reservedUnits ?? "0") > 0n) {
+      return c.json(
+        {
+          error: "STREAM_IN_FLIGHT",
+          message:
+            "Cannot close channel while an active inference stream has reserved budget in flight. Wait for the stream to complete and retry.",
+          reservedUnits: existing.reservedUnits,
+        },
+        409,
       );
     }
 

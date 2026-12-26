@@ -152,6 +152,7 @@ const KNOWN_CLI_COMMANDS = new Set([
   "settle",
   "close",
   "dispute",
+  "refund",
   "checkout",
   "wallet",
   "agent",
@@ -726,7 +727,19 @@ export async function runCli(
       throw new Error("Timed out waiting for refund_waiting_period to elapse.");
     }
 
-    io.stdout(`Run \`inferenx dispute --wait\` or call refund() once refund_waiting_period elapses.\n`);
+    io.stdout(`Run \`inferenx refund\` once refund_waiting_period elapses.\n`);
+    return 0;
+  }
+
+  if (command === "refund") {
+    const funderSecret = readSecretFlagOrFile(flags, "funder-secret", "funder-secret-file", "INFERENX_FUNDER_SECRET", saved?.funderSecret ?? "", io.stderr);
+    if (!funderSecret) {
+      throw new Error("Missing funder secret for unilateral refund.");
+    }
+    const funderKeypair = Keypair.fromSecret(funderSecret);
+    const refundRes = await client.refundChannel({ channelId, funderKeypair });
+    io.stdout(`refund() confirmed! Remaining deposit reclaimed.\n`);
+    io.stdout(`  Refund Tx: ${refundRes.explorerUrl}\n`);
     return 0;
   }
 

@@ -3,6 +3,7 @@ import { AppShellLayout } from "./components/shell/AppShellLayout";
 import { DocsPage } from "./pages/DocsPage";
 import { ExplorerPage } from "./pages/ExplorerPage";
 import { LandingPage } from "./pages/LandingPage";
+import { AgentWalletPage } from "./pages/app/AgentWalletPage";
 import { ChannelsPage } from "./pages/app/ChannelsPage";
 import { ModelsPage } from "./pages/app/ModelsPage";
 import { OverviewPage } from "./pages/app/OverviewPage";
@@ -23,6 +24,7 @@ export function App() {
           <Route index element={<OverviewPage />} />
           <Route path="playground" element={<PlaygroundPage />} />
           <Route path="channels" element={<ChannelsPage />} />
+          <Route path="wallet" element={<AgentWalletPage />} />
           <Route path="models" element={<ModelsPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>

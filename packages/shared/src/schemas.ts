@@ -12,6 +12,9 @@ export const AccountPublicKeySchema = z
   .string()
   .regex(/^G[A-Z2-7]{55}$/, "Must be a valid Stellar G... public key");
 
+/** Accepts either a classic Stellar EOA (G...) or a Soroban Smart Account contract (C...). */
+export const StellarAddressSchema = z.union([AccountPublicKeySchema, ContractIdSchema]);
+
 const SafeImageUrlSchema = z
   .string()
   .min(1)
@@ -217,7 +220,7 @@ export const ChannelStateSchema = z.object({
   channelId: ContractIdSchema,
   network: z.enum(["testnet", "mainnet"]),
   status: ChannelStatusEnum,
-  from: AccountPublicKeySchema,
+  from: StellarAddressSchema,
   to: AccountPublicKeySchema,
   token: ContractIdSchema,
   commitmentKey: AccountPublicKeySchema,

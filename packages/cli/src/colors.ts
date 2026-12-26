@@ -1,0 +1,64 @@
+/**
+ * Shared ANSI terminal styling matching `scripts/live-e2e.ts` and
+ * `scripts/verify-dispute-and-multimodal.ts`.
+ *
+ * Automatically disables ANSI codes when `NO_COLOR` is set or neither
+ * stdout nor stderr is a TTY (unless `FORCE_COLOR=1` is set).
+ */
+export interface ColorPalette {
+  banner: (s: string) => string;
+  step: (s: string) => string;
+  label: (s: string) => string;
+  value: (s: string) => string;
+  id: (s: string) => string;
+  url: (s: string) => string;
+  responseHdr: (s: string) => string;
+  responseBody: (s: string) => string;
+  ok: (s: string) => string;
+  okBold: (s: string) => string;
+  warn: (s: string) => string;
+  err: (s: string) => string;
+  magenta: (s: string) => string;
+}
+
+export function createPalette(enabled?: boolean): ColorPalette {
+  const useColor =
+    enabled ??
+    (process.env.FORCE_COLOR === "1" ||
+      ((Boolean(process.stdout.isTTY) || Boolean(process.stderr.isTTY)) && !process.env.NO_COLOR));
+
+  const wrap = (code: string, text: string) =>
+    useColor ? `\x1b[${code}m${text}\x1b[0m` : text;
+
+  return {
+    banner: (s: string) => wrap("1;36", s),      // bold cyan
+    step: (s: string) => wrap("1;34", s),        // bold blue
+    label: (s: string) => wrap("90", s),         // muted gray
+    value: (s: string) => wrap("1;97", s),       // bright white bold
+    id: (s: string) => wrap("37", s),            // white
+    url: (s: string) => wrap("4;36", s),         // underlined cyan
+    responseHdr: (s: string) => wrap("1;32", s), // bold green
+    responseBody: (s: string) => wrap("97", s),  // bright white
+    ok: (s: string) => wrap("32", s),            // green
+    okBold: (s: string) => wrap("1;32", s),      // bold green
+    warn: (s: string) => wrap("33", s),          // yellow
+    err: (s: string) => wrap("1;31", s),         // bold red
+    magenta: (s: string) => wrap("35", s),       // magenta (checkpoints / tools / protocol)
+  };
+}
+
+/**
+ * LOW-2 defense: strips ANSI CSI/OSC escape sequences and unsafe control characters from
+ * untrusted remote text before rendering into a styled terminal session.
+ */
+export function sanitizeTerminalText(input: string): string {
+  return input
+    // OSC sequences: ESC ] ... (BEL | ST)
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    // CSI sequences: ESC [ ... final byte
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    // Other 2-byte ESC sequences
+    .replace(/\x1b[@-Z\\-_]/g, "")
+    // Strip remaining C0/C1 control chars except \t (0x09), \n (0x0a), \r (0x0d)
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
+}

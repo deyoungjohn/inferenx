@@ -1,25 +1,109 @@
 # Inferenx
 
-**Pay-per-token AI inference over L1 MPP payment channels (One-Way Channel Protocol).**
+**Pay-per-token AI inference over Stellar Soroban MPP payment channels (`@stellar/mpp/channel`), policy-enforced Agent Wallet smart accounts, and a universal Stellar CLI checkout plugin.**
 
-Built for **Inferenx**, Inferenx upgrades zero-account, zero-API-key AI inference from flat per-request HTTP 402 billing to true **streaming per-token micropayments** over L1 Contract `one-way-channel` payment channels (`@chain/mpp/channel`), with full lifecycle support (`open`, off-chain cumulative commitments, `top_up`, incremental `settle`, cooperative `close`, and funder dispute resolution `close_start` + `refund`).
+Inferenx enables autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, Python, headless scripts) to pay for 480+ text, vision, audio, video, and image models without credit cards, API keys, or KYC accounts: an agent opens one Soroban payment channel (optionally gasless via native Stellar Fee-Bumped `Factory::open` for 0-XLM USDC agents), streams tokens over zero-gas mid-stream Ed25519 checkpoints (`event: mpp_checkpoint`), pays exact 7-decimal `BigInt` costs with verifiable Ed25519 receipts, and retains non-custodial unilateral exit (`close_start()` + `refund()`).
 
-> **Experimental Contract Notice:** L1's `one-way-channel` L1 Contract contract is currently unaudited and the L1 MPP channel specification is a draft. Mainnet usage is capped by default (`MAX_CHANNEL_DEPOSIT_UNITS=50000000`, i.e., 5.00 USDC) and full Testnet parity is provided for zero-risk evaluation.
+> **Experimental Contract Disclosure:** Stellar's `one-way-channel` Soroban contract (`stellar-experimental/one-way-channel`) and `AgentWallet` smart account are experimental and unaudited. Mainnet channel deposits are capped by default (`MAX_CHANNEL_DEPOSIT_UNITS`) for user safety, and full Testnet parity is provided for zero-risk evaluation.
 
-## Current Build Status
-- [x] **Phase 1:** pnpm monorepo scaffold, `@inferenx/shared` (exact `BigInt` 7-decimal unit pricing, SEP-41 multi-stablecoin registry & flag validator, Zod v4 schemas, ed25519 receipt signing), contract build/deploy scripts, and GitHub Actions CI.
-- [ ] **Phase 2:** Hono MPP Gateway core (`@chain/mpp/channel` + `@chain/mpp/charge`), atomic commitment store, Testnet E2E lifecycle.
-- [ ] **Phase 3:** Mode A live SSE mid-stream checkpoint metering, OpenRouter/Workers AI/Ollama adapters, `@inferenx/sdk-client`.
-- [ ] **Phase 4:** `/llms.txt`, `/.well-known/agent.json` (A2A Agent Card), MCP server, and `inferenx` CLI.
-- [ ] **Phase 5:** Interactive Web Playground (Web3 Wallet Kit) & public transparency dashboard.
-- [ ] **Phase 6:** Multi-stablecoin guardrails, auto-`settle` sweeper, Mainnet Factory deployment & canary tx hashes.
+---
 
-## How to Run
+## Live Deployments & Verified Soroban Contracts
+
+| Component | Network | Address / URL |
+| :--- | :--- | :--- |
+| **Web App, Playground, Agent Wallet UI & Explorer** | Mainnet + Testnet | https://inferenx.incepture.dev (`/app/wallet`, `/app/playground`, `/explorer`) |
+| **Mainnet Gateway, Hosted MCP & A2A** | Stellar Mainnet | https://api.inferenx.incepture.dev (`POST /mcp`, `POST /a2a`, `GET /llms.txt`, `GET /.well-known/agent.json`, `GET /.well-known/mpp.json`) |
+| **Testnet Gateway, Hosted MCP & A2A** | Stellar Testnet | https://testnet-api.inferenx.incepture.dev (`POST /mcp`, `POST /a2a`, `GET /llms.txt`) |
+| **MPP Channel Factory** | Stellar Mainnet | [`CB6EPALRD6YWCPQCY7DYP7VTTIHOH6ZT3E4OLZD3GD3XNLIUJ5LFBJUO`](https://stellar.expert/explorer/public/contract/CB6EPALRD6YWCPQCY7DYP7VTTIHOH6ZT3E4OLZD3GD3XNLIUJ5LFBJUO) |
+| **MPP Channel Factory** | Stellar Testnet | [`CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN`](https://stellar.expert/explorer/testnet/contract/CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN) |
+| **AgentWalletFactory (v2)** | Stellar Mainnet | [`CDFZVZWJKGLRAGADKLCNUZ3ZMHQSYU6ZTKPBD2JL5HGNRMJQQLVF4L3D`](https://stellar.expert/explorer/public/contract/CDFZVZWJKGLRAGADKLCNUZ3ZMHQSYU6ZTKPBD2JL5HGNRMJQQLVF4L3D) |
+| **AgentWalletFactory (v2)** | Stellar Testnet | [`CBFHG6GV3PQR3K5IL53WU5QXY7ZZJQEC27GUYW4CIDDAPIUNKZ7RK36L`](https://stellar.expert/explorer/testnet/contract/CBFHG6GV3PQR3K5IL53WU5QXY7ZZJQEC27GUYW4CIDDAPIUNKZ7RK36L) |
+| **Channel WASM Hash** | Mainnet & Testnet | `3fa539813cd0aa12bf73b3fbb2013ab9e7249a0a7b82825fe7f3531350947b62` |
+| **AgentWallet (v2) WASM Hash** | Mainnet & Testnet | `0749e331c3fc3a081b31254cc271ffaa5ffe6945e3a3bcee81485872ae03d7b8` |
+
+### Supported Mainnet SEP-41 Assets (All 6 Live)
+- **USDC** (`CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75`)
+- **PYUSD** (`CCCRWH6Q3FNP3I2I57BDLM5AFAT7O6OF6GKQOC6SSJNDAVRZ57SPHGU2`)
+- **USDT0** (`CBSJZEIO5C7KC2SF3MKSNXXJSW5G3VTNBX4ATMKUI3B2MR4JKM4R26YF`)
+- **USDe** (`CCNOV6XVI2O5BSTA3232GIRUQULDEBV7IWGKM6QKI6II5OIIQTU24JJN`)
+- **EURC** (`CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV` — keyless Stellar Mainnet DEX/AMM FX oracle)
+- **XLM** (`CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA` — keyless Stellar Mainnet DEX/AMM FX oracle)
+
+---
+
+## Core Capabilities
+
+### 1. Streaming Pay-Per-Token MPP Payment Channels
+- **Mode A SSE Mid-Stream Checkpoints:** Zero-gas off-chain Ed25519 voucher increments mid-stream (`event: mpp_checkpoint`), paying exact 7-decimal `BigInt` token & image costs across 480+ models.
+- **Zero-XLM-Gas Onboarding:** Native Stellar Fee-Bumped `Factory::open` (`POST /v1/channels/sponsor-open`) lets agents holding USDC with `0` spendable XLM open channels seamlessly.
+- **Non-Custodial Unilateral Exit:** Funders can always reclaim unspent funds on-chain via `close_start()` + `refund()` if a gateway ever goes offline.
+
+### 2. Policy-Enforced Agent Wallet Smart Accounts (`contracts/agent-wallet` + `/app/wallet`)
+A Soroban `CustomAccountInterface` (`__check_auth`) smart account that cryptographically separates the **Owner** key (offline/browser wallet, unrestricted admin + 2-step `propose_owner`/`accept_owner` + `upgrade()`) from the hot **Agent** key:
+- **Per-Token Rolling Daily Budgets & Per-Tx Caps:** Independent `TokenPolicy(Address)` accounting per asset (prevents multi-token unit confusion; new tokens fail closed at `0` until explicitly configured).
+- **Strict Allowlists:** Agent can only pay approved merchants, approved SEP-41 tokens, and approved MPP channel factories, with bounded `refund_waiting_period` ceilings (`<= 120,960` ledgers default).
+- **1-Click Browser Creation:** Deploy an isolated `AgentWallet` in a single Soroban transaction via `AgentWalletFactory` at https://inferenx.incepture.dev/app/wallet (or via `stellar inferenx wallet deploy`).
+- **Live On-Chain Guardrail Probes:** `stellar inferenx wallet verify-limits` simulates real attacks on-chain (zero gas) proving `MerchantNotApproved (#4)`, `PerTxLimitExceeded (#8)`, and `ActionNotAllowed (#3)`.
+
+### 3. Universal Stellar CLI Plugin (`stellar checkout` / `stellar inferenx`)
+Install directly into `stellar plugin ls`:
+```bash
+pnpm run plugin:install
+stellar plugin ls   # -> checkout, inferenx
+```
+Supports all three Stellar HTTP 402 payment rails from one `curl`-compatible command:
+- **MPP Payment Channels** (`WWW-Authenticate: Payment method="stellar", intent="channel"`, Mode A SSE streaming, Mainnet defaults to `USDC` with automatic Fee-Bumped 0-XLM sponsorship)
+- **MPP Charge** (`intent="charge"`, one-shot SEP-41 transfer)
+- **x402 v2 & v1** (`PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` & `X-PAYMENT` Stellar `exact` scheme)
+
+```bash
+# Pay any Stellar x402 or MPP endpoint with a single command (EOA or AgentWallet Smart Account)
+stellar checkout https://api.inferenx.incepture.dev/v1/chat/completions \
+  -X POST \
+  -d '{"model":"openai/gpt-4o-mini","stream":true,"messages":[{"role":"user","content":"Hello Stellar"}]}' \
+  --network mainnet --source inferenx-agent --auto-close
+```
+
+### 4. Autonomous Tool-Using Agent (`stellar checkout agent run`)
+Demonstrates Inferenx in real multi-step autonomous work: inspects a local sandboxed workspace (`list_files`, `read_file`, `search_code`), queries live Stellar Horizon & Soroban state, generates optional metered visuals (`/v1/images/generations`), runs live on-chain `AgentWallet` `__check_auth` guardrail probes (`--verify-limits`), and writes an evidence-backed Markdown report with a cryptographic Ed25519 receipt audit ledger — all billed over one MPP payment channel and cooperatively closed on exit.
+
+```bash
+stellar checkout agent run "Audit contracts/agent-wallet for auth and budget invariants" \
+  --network testnet --gateway https://testnet-api.inferenx.incepture.dev \
+  --workspace ./contracts/agent-wallet --use-wallet --verify-limits --out ./audit-report.md
+```
+
+### 5. Ecosystem Integrations
+- **Hosted & Stdio MCP:** Connect directly to `https://api.inferenx.incepture.dev/mcp` (or `@inferenx/mcp-server`, `server.json`, `gemini-extension.json`).
+- **Local OpenAI-Compatible Proxy:** `inferenx proxy --port 4020` bridges Cursor, Cline, Aider, OpenCode, n8n, and Open WebUI with zero per-call signing boilerplate.
+- **Scoped Agent Token & GitHub Action:** `ifx_tok_v1.<base64url>` channel-scoped tokens + reusable `.github/actions/inferenx-run/action.yml`.
+- **SDK Adapters:** `@inferenx/sdk-client/ai-sdk` (Vercel AI SDK), `@inferenx/sdk-client/agent-plugin` (ElizaOS / Daydreams / Mastra / LangChain JS), and Python `httpx` transport (`python/`).
+
+---
+
+## Monorepo Structure
+
+| Package / Path | Description |
+| :--- | :--- |
+| `contracts/agent-wallet` | Policy-enforced Soroban `CustomAccountInterface` smart account (v2) |
+| `contracts/agent-wallet-factory` | 1-click deterministic `AgentWalletFactory` (full init-param + `wasm_hash` salt binding, 2-step admin) |
+| `contracts/scripts` | Build & deploy scripts for `one-way-channel`, `agent-wallet`, and `agent-wallet-factory` |
+| `packages/shared` | 7-decimal `BigInt` pricing math, Mainnet/Testnet SEP-41 registry, Zod v4 schemas, Ed25519 receipts, scoped agent tokens |
+| `packages/gateway` | Hono OpenAI-compatible MPP gateway, Mode A SSE metering, `/v1/images/generations`, Fee-Bumped `/v1/channels/sponsor-open`, DEX FX oracle, `/mcp`, `/a2a`, `/v1/rpc` proxy, sweeper |
+| `packages/sdk-client` | TypeScript SDK (`InferenxClient`, universal x402/MPP checkout engine, Smart Account client, AI SDK & agent framework adapters) |
+| `packages/cli` | `inferenx` CLI + `stellar-checkout` / `stellar-inferenx` Stellar CLI plugins + `wallet` + autonomous `agent` + local `proxy` |
+| `packages/mcp-server` | Stdio & Streamable HTTP MCP server |
+| `packages/web` | React + Vite + Tailwind v4 web console (Landing, Docs, Explorer, Playground, Channels, 1-Click Agent Wallet UI, Models, Settings) |
+| `python/` | Standalone Python `httpx` transport (`InferenxTransport` / `AsyncInferenxTransport`) |
+
+---
+
+## Quickstart & Verification
 
 ### Prerequisites
-- Node.js `>= 22.12.0`
-- pnpm `>= 10.0.0`
-- L1 CLI `30.0.1` *(optional — only required for compiling/deploying the `one-way-channel` contract)*
+- Node.js `>= 22.12.0` & `pnpm 10.x`
+- Stellar CLI `30.0.1` + Rust `wasm32v1-none` *(only required for compiling/deploying Soroban contracts)*
 
 ### Build, Typecheck & Test
 ```bash
@@ -27,10 +111,21 @@ pnpm install
 pnpm run build
 pnpm run typecheck
 pnpm test
+./contracts/scripts/build-agent-wallet.sh
 ```
 
-### Deploy `one-way-channel` Factory (Testnet / Mainnet)
+### Live On-Chain E2E Verification
 ```bash
-./contracts/scripts/build-wasm.sh
-CHAIN_NETWORK=testnet CHAIN_SOURCE=<YOUR_CHAIN_CLI_IDENTITY> ./contracts/scripts/deploy-factory.sh
+# 1. Full Testnet MPP E2E (auto-funds via Friendbot)
+pnpm run e2e:live
+
+# 2. Full Mainnet Zero-XLM-Gas Fee-Bumped USDC E2E
+FUNDER_SECRET=S... pnpm run e2e:live -- --mainnet --asset USDC --deposit 0.05 --sponsored
+
+# 3. Single-command Multimodal Image + Unilateral Dispute Proof
+FUNDER_SECRET=S... pnpm run verify:dispute --mainnet --sponsored
+
+# 4. 1-click Testnet AgentWallet deploy + live on-chain guardrail probes
+stellar inferenx wallet deploy --network testnet --faucet --daily-budget 5.0 --max-tx 3.0 --fund 5.0
+stellar inferenx wallet verify-limits --network testnet
 ```

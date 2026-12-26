@@ -1,12 +1,15 @@
 import {
   Account,
+  Address,
   Contract,
   Keypair,
   Networks,
+  StrKey,
   TransactionBuilder,
   nativeToScVal,
   rpc,
   scValToNative,
+  xdr,
 } from "@stellar/stellar-sdk";
 
 export type NetworkMode = "mainnet" | "testnet";
@@ -144,6 +147,21 @@ export const VERIFIED_MAINNET_FACTORY =
 
 export const VERIFIED_TESTNET_FACTORY =
   "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
+
+export const VERIFIED_MAINNET_AGENT_WALLET_FACTORY =
+  "CDFZVZWJKGLRAGADKLCNUZ3ZMHQSYU6ZTKPBD2JL5HGNRMJQQLVF4L3D";
+
+export const VERIFIED_TESTNET_AGENT_WALLET_FACTORY =
+  "CBFHG6GV3PQR3K5IL53WU5QXY7ZZJQEC27GUYW4CIDDAPIUNKZ7RK36L";
+
+export const VERIFIED_AGENT_WALLET_WASM_HASH =
+  "0749e331c3fc3a081b31254cc271ffaa5ffe6945e3a3bcee81485872ae03d7b8";
+
+export function getAgentWalletFactoryId(network: NetworkMode): string {
+  return network === "mainnet"
+    ? VERIFIED_MAINNET_AGENT_WALLET_FACTORY
+    : VERIFIED_TESTNET_AGENT_WALLET_FACTORY;
+}
 
 export const VERIFIED_TESTNET_TXS: RecentTx[] = [
   {
@@ -886,4 +904,396 @@ export function normalizeExplorerUrl(
   }
   const segment = network === "mainnet" ? "public" : "testnet";
   return `https://stellar.expert/explorer/${segment}/tx/${txHash}`;
+}
+
+export interface AgentWalletBrowserState {
+  walletContractId: string;
+  network: NetworkMode;
+  ownerPublicKey: string;
+  agentPublicKey: string;
+  dailyBudgetUnits: bigint;
+  maxTxAmountUnits: bigint;
+  windowLedgers: number;
+  spentInWindowUnits: bigint;
+  remainingBudgetUnits: bigint;
+  isPaused: boolean;
+  approvedMerchants: string[];
+  approvedFactories: string[];
+  approvedTokens: string[];
+  tokenBalances: Record<string, bigint>;
+  tokenBudgets: Record<
+    string,
+    {
+      dailyBudgetUnits: bigint;
+      maxTxAmountUnits: bigint;
+      spentInWindowUnits: bigint;
+      remainingBudgetUnits: bigint;
+    }
+  >;
+}
+
+async function simulateBrowserContractGetter<T>(params: {
+  rpcUrl: string;
+  fallbackRpcUrl?: string;
+  networkPassphrase: string;
+  contractId: string;
+  method: string;
+  args?: xdr.ScVal[];
+}): Promise<T> {
+  const contract = new Contract(params.contractId);
+  const dummy = new Account(SIMULATION_DUMMY_ACCOUNT, "0");
+  const tx = new TransactionBuilder(dummy, {
+    fee: "100",
+    networkPassphrase: params.networkPassphrase,
+  })
+    .addOperation(contract.call(params.method, ...(params.args ?? [])))
+    .setTimeout(30)
+    .build();
+
+  const sim = await withBrowserRpcFallback(params.rpcUrl, params.fallbackRpcUrl, (server) =>
+    server.simulateTransaction(tx),
+  );
+  if (rpc.Api.isSimulationError(sim) || !sim.result?.retval) {
+    throw new Error(
+      `Contract lookup failed: ${rpc.Api.isSimulationError(sim) ? sim.error : "empty response"}`,
+    );
+  }
+  return scValToNative(sim.result.retval) as T;
+}
+
+function encodeBrowserEd25519Key(raw: unknown): string {
+  if (raw instanceof Uint8Array && raw.length === 32) {
+    return StrKey.encodeEd25519PublicKey(raw as unknown as Buffer);
+  }
+  return String(raw);
+}
+
+export async function fetchAgentWalletStateInBrowser(
+  walletContractId: string,
+  network: NetworkMode,
+  gatewayUrl = getGatewayUrl(network),
+): Promise<AgentWalletBrowserState> {
+  const cleanId = walletContractId.trim();
+  if (!/^C[A-Z2-7]{55}$/.test(cleanId)) {
+    throw new Error("Enter a valid 56-character Stellar contract address starting with C.");
+  }
+  const rpcUrl = getChainRpcUrl(network);
+  const fallbackRpcUrl = `${gatewayUrl.replace(/\/+$/, "")}/v1/rpc`;
+  const networkPassphrase = network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
+  const call = <T,>(contractId: string, method: string, args?: xdr.ScVal[]) =>
+    simulateBrowserContractGetter<T>({
+      rpcUrl,
+      fallbackRpcUrl,
+      networkPassphrase,
+      contractId,
+      method,
+      args,
+    });
+
+  const [ownerRaw, agentRaw, dailyBudget, maxTx, windowLedgers] = await Promise.all([
+    call<Uint8Array>(cleanId, "owner"),
+    call<Uint8Array>(cleanId, "agent"),
+    call<bigint>(cleanId, "daily_budget"),
+    call<bigint>(cleanId, "max_tx_amount"),
+    call<number | bigint>(cleanId, "window_ledgers"),
+  ]);
+
+  const [spent, remaining, isPaused, merchants, factories, tokens] = await Promise.all([
+    call<bigint>(cleanId, "spent_in_window"),
+    call<bigint>(cleanId, "remaining_budget"),
+    call<boolean>(cleanId, "is_paused"),
+    call<string[]>(cleanId, "approved_merchants"),
+    call<string[]>(cleanId, "approved_factories"),
+    call<string[]>(cleanId, "approved_tokens"),
+  ]);
+
+  const approvedTokens = (tokens ?? []).map(String);
+  const tokenBalances: Record<string, bigint> = {};
+  const tokenBudgets: AgentWalletBrowserState["tokenBudgets"] = {};
+
+  for (const tok of approvedTokens) {
+    try {
+      const bal = await call<bigint>(tok, "balance", [
+        nativeToScVal(cleanId, { type: "address" }),
+      ]);
+      tokenBalances[tok] = BigInt(bal);
+    } catch {
+      tokenBalances[tok] = 0n;
+    }
+    try {
+      const tokArg = [nativeToScVal(tok, { type: "address" })];
+      const [tDaily, tMax, tSpent, tRem] = await Promise.all([
+        call<bigint>(cleanId, "token_daily_budget", tokArg),
+        call<bigint>(cleanId, "token_max_tx_amount", tokArg),
+        call<bigint>(cleanId, "token_spent_in_window", tokArg),
+        call<bigint>(cleanId, "token_remaining_budget", tokArg),
+      ]);
+      tokenBudgets[tok] = {
+        dailyBudgetUnits: BigInt(tDaily),
+        maxTxAmountUnits: BigInt(tMax),
+        spentInWindowUnits: BigInt(tSpent),
+        remainingBudgetUnits: BigInt(tRem),
+      };
+    } catch {
+      // Older v1 wallet fallback
+    }
+  }
+
+  return {
+    walletContractId: cleanId,
+    network,
+    ownerPublicKey: encodeBrowserEd25519Key(ownerRaw),
+    agentPublicKey: encodeBrowserEd25519Key(agentRaw),
+    dailyBudgetUnits: BigInt(dailyBudget),
+    maxTxAmountUnits: BigInt(maxTx),
+    windowLedgers: Number(windowLedgers),
+    spentInWindowUnits: BigInt(spent),
+    remainingBudgetUnits: BigInt(remaining),
+    isPaused: Boolean(isPaused),
+    approvedMerchants: (merchants ?? []).map(String),
+    approvedFactories: (factories ?? []).map(String),
+    approvedTokens,
+    tokenBalances,
+    tokenBudgets,
+  };
+}
+
+export interface CreateAgentWalletBrowserParams {
+  network: NetworkMode;
+  gatewayUrl?: string;
+  ownerPublicKey: string;
+  ownerSecret?: string;
+  dailyBudgetUnits: bigint;
+  maxTxAmountUnits: bigint;
+  windowLedgers?: number;
+  approvedMerchants: string[];
+  approvedFactories: string[];
+  approvedTokens: string[];
+  signTransaction?: (params: {
+    xdr: string;
+    network: NetworkMode;
+    publicKey?: string;
+  }) => Promise<string>;
+}
+
+export interface CreateAgentWalletBrowserResult {
+  walletContractId: string;
+  txHash: string;
+  explorerUrl: string;
+  contractUrl: string;
+  ownerPublicKey: string;
+  agentPublicKey: string;
+  agentSecret: string;
+  network: NetworkMode;
+}
+
+const MAX_BROWSER_RESOURCE_FEE_STROOPS = 50_000_000n;
+
+/**
+ * Deploys an isolated Agent Wallet v2 smart account in 1 Soroban transaction via
+ * the verified AgentWalletFactory contract. The connected browser wallet remains
+ * the non-custodial Owner; a fresh policy-limited hot Agent keypair is generated locally.
+ */
+export async function createAgentWalletInBrowser(
+  params: CreateAgentWalletBrowserParams,
+): Promise<CreateAgentWalletBrowserResult> {
+  const gatewayUrl = (params.gatewayUrl ?? getGatewayUrl(params.network)).replace(/\/+$/, "");
+  const rpcUrl = getChainRpcUrl(params.network);
+  const fallbackRpcUrl = `${gatewayUrl}/v1/rpc`;
+  const networkPassphrase = params.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
+  const walletFactoryId = getAgentWalletFactoryId(params.network);
+
+  const ownerRawPub = Keypair.fromPublicKey(params.ownerPublicKey).rawPublicKey();
+  const agentKeypair = Keypair.random();
+  const agentRawPub = agentKeypair.rawPublicKey();
+  const salt = new Uint8Array(32);
+  crypto.getRandomValues(salt);
+
+  const factory = new Contract(walletFactoryId);
+  const operation = factory.call(
+    "create_wallet",
+    nativeToScVal(salt, { type: "bytes" }),
+    nativeToScVal(ownerRawPub, { type: "bytes" }),
+    nativeToScVal(agentRawPub, { type: "bytes" }),
+    nativeToScVal(params.dailyBudgetUnits, { type: "i128" }),
+    nativeToScVal(params.maxTxAmountUnits, { type: "i128" }),
+    nativeToScVal(params.windowLedgers ?? 17_280, { type: "u32" }),
+    xdr.ScVal.scvVec(params.approvedMerchants.map((a) => new Address(a).toScVal())),
+    xdr.ScVal.scvVec(params.approvedFactories.map((a) => new Address(a).toScVal())),
+    xdr.ScVal.scvVec(params.approvedTokens.map((a) => new Address(a).toScVal())),
+  );
+
+  const prepared = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
+    const account = await server.getAccount(params.ownerPublicKey);
+    const rawTx = new TransactionBuilder(account, {
+      fee: params.network === "mainnet" ? "100000" : "10000",
+      networkPassphrase,
+    })
+      .addOperation(operation)
+      .setTimeout(60)
+      .build();
+    const sim = await server.simulateTransaction(rawTx);
+    if (rpc.Api.isSimulationError(sim)) {
+      throw new Error(`Wallet deployment simulation failed: ${sim.error}`);
+    }
+    if ((sim.result?.auth ?? []).length > 0) {
+      throw new Error("Security check failed: unexpected authorization entries returned during wallet creation.");
+    }
+    if (BigInt(sim.minResourceFee ?? 0) > MAX_BROWSER_RESOURCE_FEE_STROOPS) {
+      throw new Error("Security check failed: RPC quoted an excessive resource fee.");
+    }
+    return rpc.assembleTransaction(rawTx, sim).build();
+  });
+
+  let signedTx: ReturnType<typeof TransactionBuilder.fromXDR>;
+  if (params.ownerSecret) {
+    prepared.sign(Keypair.fromSecret(params.ownerSecret));
+    signedTx = prepared;
+  } else if (params.signTransaction) {
+    const signedXdr = await params.signTransaction({
+      xdr: prepared.toXDR(),
+      network: params.network,
+      publicKey: params.ownerPublicKey,
+    });
+    signedTx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
+  } else {
+    throw new Error("Connect your Stellar wallet to sign wallet creation.");
+  }
+
+  const sendRes = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
+    const res = await server.sendTransaction(signedTx);
+    if (res.status === "TRY_AGAIN_LATER") {
+      throw new Error("RPC_UNAVAILABLE: TRY_AGAIN_LATER");
+    }
+    return res;
+  });
+  if (sendRes.status === "ERROR") {
+    throw new Error("Could not submit the Agent Wallet creation transaction.");
+  }
+
+  let walletContractId = "";
+  for (let i = 0; i < 30; i += 1) {
+    const status = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
+      server.getTransaction(sendRes.hash),
+    );
+    if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+      if (!status.returnValue) {
+        throw new Error("Wallet deployment confirmed without returning a contract address.");
+      }
+      walletContractId = String(scValToNative(status.returnValue));
+      break;
+    }
+    if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
+      throw new Error(`Wallet deployment failed on-chain (${sendRes.hash}).`);
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+
+  if (!walletContractId || !/^C[A-Z2-7]{55}$/.test(walletContractId)) {
+    throw new Error(`Timed out waiting for Agent Wallet deployment (${sendRes.hash}).`);
+  }
+
+  const seg = params.network === "mainnet" ? "public" : "testnet";
+  return {
+    walletContractId,
+    txHash: sendRes.hash,
+    explorerUrl: `https://stellar.expert/explorer/${seg}/tx/${sendRes.hash}`,
+    contractUrl: `https://stellar.expert/explorer/${seg}/contract/${walletContractId}`,
+    ownerPublicKey: params.ownerPublicKey,
+    agentPublicKey: agentKeypair.publicKey(),
+    agentSecret: agentKeypair.secret(),
+    network: params.network,
+  };
+}
+
+export async function fundAgentWalletInBrowser(params: {
+  network: NetworkMode;
+  gatewayUrl?: string;
+  funderPublicKey: string;
+  funderSecret?: string;
+  walletContractId: string;
+  tokenContractId: string;
+  amountUnits: bigint;
+  signTransaction?: (params: {
+    xdr: string;
+    network: NetworkMode;
+    publicKey?: string;
+  }) => Promise<string>;
+}): Promise<{ txHash: string; explorerUrl: string }> {
+  const gatewayUrl = (params.gatewayUrl ?? getGatewayUrl(params.network)).replace(/\/+$/, "");
+  const rpcUrl = getChainRpcUrl(params.network);
+  const fallbackRpcUrl = `${gatewayUrl}/v1/rpc`;
+  const networkPassphrase = params.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
+
+  const token = new Contract(params.tokenContractId);
+  const operation = token.call(
+    "transfer",
+    nativeToScVal(params.funderPublicKey, { type: "address" }),
+    nativeToScVal(params.walletContractId, { type: "address" }),
+    nativeToScVal(params.amountUnits, { type: "i128" }),
+  );
+
+  const prepared = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
+    const account = await server.getAccount(params.funderPublicKey);
+    const rawTx = new TransactionBuilder(account, {
+      fee: params.network === "mainnet" ? "100000" : "10000",
+      networkPassphrase,
+    })
+      .addOperation(operation)
+      .setTimeout(60)
+      .build();
+    const sim = await server.simulateTransaction(rawTx);
+    if (rpc.Api.isSimulationError(sim)) {
+      throw new Error(`Funding simulation failed: ${sim.error}`);
+    }
+    if (BigInt(sim.minResourceFee ?? 0) > MAX_BROWSER_RESOURCE_FEE_STROOPS) {
+      throw new Error("Security check failed: RPC quoted an excessive resource fee.");
+    }
+    return rpc.assembleTransaction(rawTx, sim).build();
+  });
+
+  let signedTx: ReturnType<typeof TransactionBuilder.fromXDR>;
+  if (params.funderSecret) {
+    prepared.sign(Keypair.fromSecret(params.funderSecret));
+    signedTx = prepared;
+  } else if (params.signTransaction) {
+    const signedXdr = await params.signTransaction({
+      xdr: prepared.toXDR(),
+      network: params.network,
+      publicKey: params.funderPublicKey,
+    });
+    signedTx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
+  } else {
+    throw new Error("Connect your Stellar wallet to fund this Agent Wallet.");
+  }
+
+  const sendRes = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
+    const res = await server.sendTransaction(signedTx);
+    if (res.status === "TRY_AGAIN_LATER") {
+      throw new Error("RPC_UNAVAILABLE: TRY_AGAIN_LATER");
+    }
+    return res;
+  });
+  if (sendRes.status === "ERROR") {
+    throw new Error("Could not submit the funding transaction.");
+  }
+
+  for (let i = 0; i < 30; i += 1) {
+    const status = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
+      server.getTransaction(sendRes.hash),
+    );
+    if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+      const seg = params.network === "mainnet" ? "public" : "testnet";
+      return {
+        txHash: sendRes.hash,
+        explorerUrl: `https://stellar.expert/explorer/${seg}/tx/${sendRes.hash}`,
+      };
+    }
+    if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
+      throw new Error(`Funding transaction failed on-chain (${sendRes.hash}).`);
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+
+  throw new Error(`Timed out waiting for funding confirmation (${sendRes.hash}).`);
 }

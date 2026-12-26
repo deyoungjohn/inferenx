@@ -7,6 +7,7 @@ import {
   ChatCompletionRequestSchema,
   ContractIdSchema,
   ImageGenerationRequestSchema,
+  StellarAddressSchema,
   calculateImageCostUnits,
   calculateTokenCostUnits,
   formatBaseUnitsToDecimal,
@@ -587,10 +588,10 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     if (!from) {
       return c.json({ network: config.network, data: [] });
     }
-    const parsedFrom = AccountPublicKeySchema.safeParse(from);
+    const parsedFrom = StellarAddressSchema.safeParse(from);
     if (!parsedFrom.success) {
       return c.json(
-        { error: "INVALID_REQUEST", message: "Invalid Stellar funder public key." },
+        { error: "INVALID_REQUEST", message: "Invalid Stellar funder address (expected G... or C...)." },
         400,
       );
     }
@@ -1845,8 +1846,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     });
 
     if (fromParam || channelIdParam) {
-      if (fromParam && !AccountPublicKeySchema.safeParse(fromParam).success) {
-        return c.json({ error: "INVALID_FUNDER_ADDRESS", message: "Query parameter 'from' must be a valid Stellar G... public key." }, 400);
+      if (fromParam && !StellarAddressSchema.safeParse(fromParam).success) {
+        return c.json({ error: "INVALID_FUNDER_ADDRESS", message: "Query parameter 'from' must be a valid Stellar G... or C... address." }, 400);
       }
       if (channelIdParam && !ContractIdSchema.safeParse(channelIdParam).success) {
         return c.json({ error: "INVALID_CHANNEL_ID", message: "Query parameter 'channelId' must be a valid Soroban C... contract ID." }, 400);

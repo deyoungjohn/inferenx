@@ -70,5 +70,12 @@ describe("shared Zod schemas", () => {
 
     expect(state.status).toBe("OPEN");
     expect(state.closeEffectiveAtLedger).toBeNull();
+
+    // Also validates channels funded by a Soroban Smart Account contract (C...)
+    const smartAccountState = ChannelStateSchema.parse({
+      ...state,
+      from: SAMPLE_CONTRACT,
+    });
+    expect(smartAccountState.from).toBe(SAMPLE_CONTRACT);
   });
 });

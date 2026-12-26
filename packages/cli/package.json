@@ -26,7 +26,9 @@
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
-    "inferenx": "./dist/bin.js"
+    "inferenx": "./dist/bin.js",
+    "stellar-checkout": "./dist/stellar-checkout.js",
+    "stellar-inferenx": "./dist/bin.js"
   },
   "exports": {
     ".": {

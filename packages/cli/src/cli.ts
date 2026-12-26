@@ -10,8 +10,11 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
+import { runAgentCommand } from "./agent.js";
+import { runCheckoutCommand } from "./checkout-cmd.js";
 import { startInferenxProxy } from "./proxy.js";
 import { defaultSessionPath, loadSession, saveSession, type CliSessionState } from "./session.js";
+import { runWalletCommand } from "./wallet.js";
 
 export interface CliIo {
   stdout: (chunk: string) => void;
@@ -107,6 +110,12 @@ function printHelp(io: CliIo): void {
       "  settle   [--channel C...]                            Trigger incremental on-chain settle()",
       "  close    [--channel C...]                            Cooperative close() + refund remainder",
       "  dispute  [--wait] [--channel C...]                   Unilateral close_start() [+ refund()]",
+      "  checkout <url> [-X POST] [-d '...'] [--source <id>] [--wallet C...]",
+      "                                                       Pay any Stellar x402 or MPP endpoint (also `stellar checkout`)",
+      "  wallet   <deploy|status|fund|set-budget|approve-merchant|revoke-merchant|pause|verify-limits>",
+      "                                                       Manage policy-enforced Soroban AgentWallet smart accounts",
+      "  agent    run \"<goal>\" [--workspace <dir>] [--wallet C...] [--out report.md]",
+      "                                                       Run the autonomous tool-using agent over Inferenx MPP",
       "  proxy    [--port 4020] [--host 127.0.0.1] [--api-key <token>] [--passthrough-mpp]",
       "                                                       Start local OpenAI-compatible proxy (Cursor/Cline/Aider/n8n)",
       "  import-token <ifx_tok_v1...>                         Import scoped Agent Token into local session.json",
@@ -141,6 +150,11 @@ export async function runCli(
   if (command === "help" || flags.help || command === "--help" || command === "-h") {
     printHelp(io);
     return 0;
+  }
+
+  if (command === "checkout") {
+    const normalized = argv[0] === "--" ? argv.slice(1) : argv;
+    return runCheckoutCommand(normalized.slice(1), io);
   }
 
   const sessionPath = getStringFlag(flags, "session") ?? defaultSessionPath();
@@ -242,6 +256,34 @@ export async function runCli(
       rpcUrl,
       networkPassphrase,
     });
+
+  if (command === "wallet") {
+    const [subcommand = "help", ...restPos] = positionals;
+    return runWalletCommand({
+      subcommand,
+      positionals: restPos,
+      flags,
+      network,
+      gatewayUrl,
+      rpcUrl,
+      networkPassphrase,
+      io,
+    });
+  }
+
+  if (command === "agent") {
+    const [subcommand = "help", ...restPos] = positionals;
+    return runAgentCommand({
+      subcommand,
+      positionals: restPos,
+      flags,
+      network,
+      gatewayUrl,
+      rpcUrl,
+      networkPassphrase,
+      io,
+    });
+  }
 
   if (command === "models") {
     const limit = Number(getStringFlag(flags, "limit", "20"));

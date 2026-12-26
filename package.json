@@ -13,13 +13,13 @@
       "esbuild"
     ],
     "overrides": {
+      "@hono/node-server": ">=2.1.13",
       "axios": ">=1.21.0",
       "es-toolkit": ">=1.53.1",
       "stream-json": ">=3.6.0",
       "uuid": ">=11.1.1",
       "semver": ">=7.8.6",
-      "zod": ">=4.6.6",
-      "@hono/node-server": ">=2.1.3"
+      "zod": ">=4.6.7"
     }
   },
   "scripts": {
@@ -34,6 +34,9 @@
     "demo:agent": "tsx scripts/agent-demo.ts",
     "e2e:live": "tsx scripts/live-e2e.ts",
     "cli": "tsx packages/cli/src/bin.ts",
+    "checkout": "tsx packages/cli/src/stellar-checkout.ts",
+    "agent": "tsx packages/cli/src/bin.ts agent",
+    "plugin:install": "bash scripts/install-stellar-plugin.sh",
     "verify:dispute": "tsx scripts/verify-dispute-and-multimodal.ts"
   },
   "devDependencies": {

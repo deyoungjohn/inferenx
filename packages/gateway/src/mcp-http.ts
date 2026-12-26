@@ -281,7 +281,8 @@ function buildToolList(isTestnet: boolean) {
           },
           commitmentSignatureHex: {
             type: "string",
-            description: "Optional 64-byte hex ed25519 signature for commitmentCumulativeUnits.",
+            description:
+              "Optional 64-byte hex ed25519 signature over the bytes returned by simulating Soroban Channel::prepare_commitment(i128(commitmentCumulativeUnits)) on channelId.",
           },
         },
         required: ["channelId", "prompt", "authTimestamp", "authNonce", "authSignatureHex"],
@@ -476,6 +477,10 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             gatewayRecipientPublicKey: config.gatewayRecipientPublicKey,
             maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
             assets: config.assets,
+            fxNote:
+              config.network === "testnet"
+                ? "Testnet XLM is pegged 1:1 USD for sandbox testing. On Mainnet, XLM and EURC convert live via the keyless Stellar Mainnet DEX/AMM FX oracle."
+                : "Mainnet USD-pegged stablecoins (USDC, PYUSD, USDT0, USDe) settle 1:1 USD; EURC and native XLM convert live via the keyless Stellar Mainnet DEX/AMM FX oracle.",
           };
           return c.json(jsonRpcOk(id, toolOk(JSON.stringify(info, null, 2), info)), 200);
         }
@@ -494,7 +499,16 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             );
           }
           const items = models.slice(0, limit).map(serializeModelPricing);
-          const payload = { network: config.network, count: items.length, models: items };
+          const payload = {
+            network: config.network,
+            count: items.length,
+            pricingNote:
+              "Models tagged ':free' have $0.00 upstream provider cost; Inferenx applies a nominal $0.01/1M input & $0.02/1M output relay floor so MPP channels exercise non-zero off-chain commitments and on-chain settlement." +
+              (config.network === "testnet"
+                ? " Testnet XLM is pegged 1:1 USD for sandbox testing (Mainnet XLM uses live Stellar DEX FX)."
+                : ""),
+            models: items,
+          };
           return c.json(jsonRpcOk(id, toolOk(JSON.stringify(payload, null, 2), payload)), 200);
         }
 
@@ -1038,7 +1052,9 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             prompt_tokens?: number;
             completion_tokens?: number;
             total_tokens?: number;
+            completion_tokens_details?: { reasoning_tokens?: number };
           };
+          const reasoningTokens = usage.completion_tokens_details?.reasoning_tokens ?? 0;
           const updatedCh = (await store.getChannel(channelId)) ?? stored;
           const displayAsset = updatedCh.assetCode === "NATIVE" ? "XLM" : updatedCh.assetCode;
           const deposited = BigInt(updatedCh.depositedUnits);
@@ -1046,15 +1062,24 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           const billedTotal = BigInt(updatedCh.billedUnits ?? "0");
           const remainingDeposit = deposited > committed ? deposited - committed : 0n;
           const costUnits = BigInt(result.receipt.costUnits);
+          const tokenBreakdown =
+            reasoningTokens > 0
+              ? `${usage.prompt_tokens ?? 0} prompt + ${usage.completion_tokens ?? 0} completion (incl. ${reasoningTokens} reasoning) = ${usage.total_tokens ?? 0} total`
+              : `${usage.prompt_tokens ?? 0} prompt + ${usage.completion_tokens ?? 0} completion = ${usage.total_tokens ?? 0} total`;
           const receiptSummary = [
             answerText,
             "",
             "---",
             "**Inferenx Metering & Signed Ed25519 Receipt**",
             `- **Model:** \`${model.id}\` · **Channel:** \`${channelId}\``,
-            `- **Tokens:** ${usage.prompt_tokens ?? 0} prompt + ${usage.completion_tokens ?? 0} completion = ${usage.total_tokens ?? 0} total`,
+            `- **Tokens:** ${tokenBreakdown}`,
             `- **Turn Cost:** ${costUnits.toString()} units (${formatBaseUnitsToDecimal(costUnits)} ${displayAsset})`,
             `- **Channel Totals:** billed=${billedTotal.toString()} · committed=${committed.toString()} · remaining_deposit=${remainingDeposit.toString()} units (${formatBaseUnitsToDecimal(remainingDeposit)} ${displayAsset})`,
+            ...(committed > billedTotal
+              ? [
+                  `- **Close Tip:** committed (${committed.toString()}) > billed (${billedTotal.toString()}). Surplus carries forward to future turns, or pass \`finalCommitmentUnits="${billedTotal.toString()}"\` + signature to \`inferenx_close_channel\` to settle exact billed units.`,
+                ]
+              : []),
             `- **Receipt ID:** \`${result.receipt.requestId}\``,
             `- **Gateway Public Key:** \`${result.receipt.gatewayPublicKey}\``,
             `- **Ed25519 Signature:** \`${result.receipt.gatewaySignature}\``,

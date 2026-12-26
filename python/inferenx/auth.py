@@ -1,0 +1,122 @@
+"""Stellar StrKey Ed25519 utilities and Inferenx channel PoP auth v2 signing."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import time
+from typing import Dict, Optional
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+CHANNEL_AUTH_TIMESTAMP_HEADER = "x-inferenx-auth-ts"
+CHANNEL_AUTH_SIGNATURE_HEADER = "x-inferenx-auth-sig"
+
+_VERSION_BYTE_ACCOUNT_ID = 6 << 3  # 'G' (48)
+_VERSION_BYTE_SEED = 18 << 3       # 'S' (144)
+
+
+def _crc16_xmodem(data: bytes) -> int:
+    crc = 0x0000
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc
+
+
+def decode_stellar_seed(secret: str) -> bytes:
+    """Decodes a Stellar StrKey secret seed (`S...`) into raw 32-byte Ed25519 seed bytes."""
+    cleaned = secret.strip()
+    if not cleaned or not cleaned.startswith("S"):
+        raise ValueError("Stellar commitment secret must start with 'S'")
+    raw = base64.b32decode(cleaned)
+    if len(raw) != 35:
+        raise ValueError(f"Invalid Stellar seed length: expected 35 bytes, got {len(raw)}")
+    version = raw[0]
+    payload = raw[1:33]
+    checksum = int.from_bytes(raw[33:35], "little")
+    if version != _VERSION_BYTE_SEED:
+        raise ValueError("Invalid Stellar seed version byte")
+    expected_crc = _crc16_xmodem(raw[:33])
+    if checksum != expected_crc:
+        raise ValueError("Invalid Stellar seed CRC-16 checksum")
+    return payload
+
+
+def encode_stellar_public_key(public_key_bytes: bytes) -> str:
+    """Encodes raw 32-byte Ed25519 public key bytes into a Stellar StrKey (`G...`)."""
+    if len(public_key_bytes) != 32:
+        raise ValueError("Ed25519 public key must be 32 bytes")
+    body = bytes([_VERSION_BYTE_ACCOUNT_ID]) + public_key_bytes
+    crc = _crc16_xmodem(body).to_bytes(2, "little")
+    return base64.b32encode(body + crc).decode("ascii")
+
+
+def private_key_from_stellar_seed(secret: str) -> Ed25519PrivateKey:
+    """Builds a `cryptography` Ed25519PrivateKey from a Stellar `S...` secret."""
+    return Ed25519PrivateKey.from_private_bytes(decode_stellar_seed(secret))
+
+
+def stellar_public_key_from_seed(secret: str) -> str:
+    """Derives the Stellar `G...` public key corresponding to a `S...` secret."""
+    priv = private_key_from_stellar_seed(secret)
+    pub_bytes = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return encode_stellar_public_key(pub_bytes)
+
+
+def sha256_hex(data: bytes | str) -> str:
+    raw = data.encode("utf-8") if isinstance(data, str) else data
+    return hashlib.sha256(raw).hexdigest()
+
+
+def build_channel_auth_message(
+    *,
+    method: str,
+    path: str,
+    channel_id: str,
+    timestamp: str,
+    body: bytes | str = b"",
+) -> bytes:
+    """Produces canonical `inferenx:auth:v2` bytes matching `@inferenx/shared`."""
+    canonical = ":".join(
+        [
+            "inferenx:auth:v2",
+            method.upper(),
+            path,
+            channel_id,
+            timestamp,
+            sha256_hex(body),
+        ]
+    )
+    return canonical.encode("utf-8")
+
+
+def sign_channel_auth_headers(
+    *,
+    method: str,
+    path: str,
+    channel_id: str,
+    commitment_secret: str,
+    body: bytes | str = b"",
+    timestamp: Optional[str] = None,
+) -> Dict[str, str]:
+    """Signs `x-inferenx-auth-ts` and `x-inferenx-auth-sig` PoP headers."""
+    ts = timestamp if timestamp is not None else str(int(time.time() * 1000))
+    priv = private_key_from_stellar_seed(commitment_secret)
+    msg = build_channel_auth_message(
+        method=method,
+        path=path,
+        channel_id=channel_id,
+        timestamp=ts,
+        body=body,
+    )
+    sig_hex = priv.sign(msg).hex()
+    return {
+        CHANNEL_AUTH_TIMESTAMP_HEADER: ts,
+        CHANNEL_AUTH_SIGNATURE_HEADER: sig_hex,
+    }

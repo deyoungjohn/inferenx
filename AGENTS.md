@@ -56,6 +56,14 @@ FUNDER_SECRET=S... pnpm run e2e:live -- --mainnet --asset USDC --deposit 0.05 --
 FUNDER_SECRET=S... pnpm run verify:dispute --mainnet --sponsored
 ```
 
+## External Integrations & Registry Manifests
+
+- **Local OpenAI Proxy (`@inferenx/cli`)**: `inferenx proxy --port 4020` binds `127.0.0.1` by default, auto-signs Ed25519 PoP + HTTP 402 + mid-stream `mpp_checkpoint`, and strips `mpp_*` SSE frames for Cursor, Cline, Aider, OpenCode, n8n, and Open WebUI.
+- **MCP & Gemini CLI Manifests**: Root `server.json` (`io.github.deyoungjohn/inferenx` for Official MCP Registry via `mcp-publisher`) and `gemini-extension.json` (Gemini CLI auto-discovery pointing to `https://api.inferenx.incepture.dev/mcp`). `@inferenx/mcp-server` declares `mcpName: "io.github.deyoungjohn/inferenx"` and `publishConfig.access = "public"`.
+- **Vercel AI SDK & OpenAI TS Adapter**: `@inferenx/sdk-client/ai-sdk` (`createInferenxOpenAICompatibleOptions`, `createInferenxProvider`) wraps `createMeteredFetch` for `@ai-sdk/openai-compatible` and `openai` JS/TS SDKs.
+- **Web3 Agent Framework Plugin**: `@inferenx/sdk-client/agent-plugin` (`createInferenxAgentPlugin`) exports ElizaOS-compatible `actions` (`INFERENX_OPEN_CHANNEL`, `INFERENX_CHAT`, `INFERENX_GENERATE_IMAGE`, `INFERENX_CHANNEL_STATUS`, `INFERENX_CLOSE_CHANNEL`) and framework-agnostic `tools` for Daydreams, Stellar Agent Kit, Mastra, and LangChain JS.
+- **Python `httpx` Transport (`python/`)**: Standalone PyPI package (`inferenx`) providing `InferenxTransport` and `AsyncInferenxTransport` with Stellar StrKey Ed25519 `inferenx:auth:v2` PoP signing, 402 auto-commit, mid-stream `mpp_checkpoint` handling, spend caps, and `mpp_*` SSE stripping for `openai.OpenAI` / `AsyncOpenAI`, LangGraph, and CrewAI (`PYTHONPATH=python python3 -m unittest discover -s python/tests`).
+
 ## UI Invariants
 
 - **Audit Report Precedence Rule:** If any uploaded audit report (UI, UX, security, or code review) conflicts with an explicit user instruction or invariant listed below (e.g., Inter-only typography, max 10 rows per table via `Pagination`, filled `rounded-full` buttons without outlines, Expo monochrome palette, or per-wallet dashboard isolation), skip the conflicting recommendation. Ask the user whenever unsure.

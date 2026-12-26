@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inferenx"
+version = "0.1.0"
+description = "Drop-in httpx transport for pay-per-token AI inference over Stellar Soroban MPP payment channels (OpenAI SDK, LangGraph, CrewAI)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+keywords = [
+  "inferenx",
+  "stellar",
+  "soroban",
+  "mpp",
+  "httpx",
+  "openai",
+  "langgraph",
+  "crewai",
+  "ai-agents",
+]
+dependencies = [
+  "httpx>=0.27.0",
+  "cryptography>=42.0.0",
+]
+
+[project.optional-dependencies]
+stellar = ["stellar-sdk>=11.0.0"]
+openai = ["openai>=1.40.0"]
+
+[project.urls]
+Homepage = "https://inferenx.incepture.dev"
+Repository = "https://github.com/deyoungjohn/inferenx"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["inferenx*"]

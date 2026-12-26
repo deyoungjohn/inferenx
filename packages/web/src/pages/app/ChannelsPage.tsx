@@ -46,6 +46,8 @@ export function ChannelsPage() {
   const [status, setStatus] = useState<ChannelStatusResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [actionBusy, setActionBusy] = useState<"settle" | "close" | "close_start" | "refund" | null>(
+    null,
+  );
   const [copiedMode, setCopiedMode] = useState<"token" | "proxy" | null>(null);
 
   const canExportAgentToken = Boolean(
@@ -76,8 +78,6 @@ export function ChannelsPage() {
       setError("Could not write to clipboard. Check browser clipboard permissions.");
     }
   }
-    null,
-  );
   const [message, setMessage] = useState<string | null>(null);
   const [lastTxUrl, setLastTxUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

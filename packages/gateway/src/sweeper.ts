@@ -39,6 +39,10 @@ export async function runSweepOnce(params: {
     if (ch.network !== config.network) continue;
     if (ch.status !== "OPEN" && ch.status !== "CLOSING") continue;
 
+    if (BigInt(ch.reservedUnits ?? "0") > 0n) {
+      await store.releaseExpiredReservations(ch.channelId).catch(() => null);
+    }
+
     const latest = BigInt(ch.latestCommittedUnits);
     const withdrawn = BigInt(ch.withdrawnUnits);
     if (latest <= withdrawn || !ch.latestSignatureHex) continue;

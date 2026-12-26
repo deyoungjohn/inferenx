@@ -1,4 +1,4 @@
-import { encodeAgentToken } from "@inferenx/shared";
+import { encodeAgentToken } from "@inferenx/shared/agent-token";
 import { Check, CheckCircle2, Copy, ExternalLink, KeyRound, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";

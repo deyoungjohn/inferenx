@@ -26,6 +26,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./agent-token": {
+      "types": "./dist/agent-token.d.ts",
+      "import": "./dist/agent-token.js",
+      "default": "./dist/agent-token.js"
     }
   },
   "files": [

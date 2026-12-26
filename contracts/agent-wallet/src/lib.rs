@@ -2,25 +2,29 @@
 //!
 //! A policy-enforced Soroban Smart Account (`CustomAccountInterface`) that lets an autonomous AI
 //! agent pay over **MPP** (`one-way-channel` Factory `open` + `top_up` + unilateral `close_start`/`refund`)
-//! and **x402 / MPP charge** (direct SEP-41 `token::transfer`) strictly within an on-chain
-//! **rolling daily budget**, optional **per-transaction ceiling**, **approved merchant allowlist**,
-//! **approved token allowlist**, and **approved channel factory allowlist**.
+//! and **x402 / MPP charge** (direct SEP-41 `token::transfer`) strictly within on-chain
+//! **per-token rolling daily budgets**, optional **per-transaction ceilings**, **bounded channel
+//! refund waiting periods**, **approved merchant allowlist**, **approved token allowlist**, and
+//! **approved channel factory allowlist**.
 //!
 //! ## Authority Model
 //! - **Owner (`Ed25519` public key):** Unrestricted administrative authority over this smart account.
 //!   Can adjust budgets, approve/revoke merchants, factories, and tokens, rotate or pause the agent
-//!   key, and sweep funds back out of the wallet.
-//! - **Agent (`Ed25519` public key):** Strictly constrained inside [`AgentWallet::__check_auth`]:
+//!   key, initiate 2-step ownership transfer (`propose_owner` / `accept_owner`), upgrade contract
+//!   WASM, and sweep funds back out of the wallet.
+//! - **Agent (`Ed25519` public key, strictly distinct from Owner):** Constrained inside
+//!   [`AgentWallet::__check_auth`]:
 //!   - Cannot invoke administrative methods on the smart account itself.
 //!   - Cannot deploy arbitrary contracts or call unapproved contracts.
 //!   - Can authorize `Factory::open` ONLY on an approved factory, for an approved token, funded by
-//!     this wallet, targeting an approved merchant, within remaining daily and per-tx limits.
-//!   - Can authorize `Channel::top_up` ONLY on channels opened by this wallet whose merchant is
-//!     still approved, within remaining daily and per-tx limits.
+//!     this wallet, targeting an approved merchant, with `0 < refund_waiting_period <= max_refund_waiting_period`,
+//!     within remaining per-token daily and per-tx limits.
+//!   - Can authorize `Channel::top_up` ONLY on channels opened by this wallet whose merchant and
+//!     token are still approved, within remaining per-token daily and per-tx limits.
 //!   - Can authorize `Channel::close_start` and `Channel::refund` on channels opened by this wallet
 //!     (reclaiming unspent funds back into this wallet without consuming budget).
 //!   - Can authorize SEP-41 `token::transfer` (x402 / MPP charge) ONLY on an approved token, from
-//!     this wallet, directly to an approved merchant, within remaining daily and per-tx limits.
+//!     this wallet, directly to an approved merchant, within remaining per-token daily and per-tx limits.
 
 #![no_std]
 
@@ -35,6 +39,10 @@ use soroban_sdk::{
 
 /// Default 24-hour rolling window (~5s per Stellar ledger -> 17,280 ledgers/day).
 pub const DEFAULT_WINDOW_LEDGERS: u32 = 17_280;
+/// Default maximum refund waiting period for MPP channels (~7 days at 5s/ledger).
+pub const DEFAULT_MAX_REFUND_WAITING_PERIOD: u32 = 120_960;
+/// Hard protocol safety ceiling for refund waiting period (~30 days at 5s/ledger).
+pub const HARD_MAX_REFUND_WAITING_PERIOD: u32 = 518_400;
 
 const INSTANCE_BUMP_THRESHOLD: u32 = 17_280;
 const INSTANCE_BUMP_AMOUNT: u32 = 518_400; // ~30 days
@@ -58,6 +66,9 @@ pub enum WalletError {
     AmountOverflow = 11,
     InvalidWindow = 12,
     ChannelNotOwned = 13,
+    RefundWaitTooLong = 14,
+    InvalidKey = 15,
+    NoPendingOwner = 16,
 }
 
 #[contracttype]
@@ -65,6 +76,24 @@ pub enum WalletError {
 pub struct WalletSignature {
     pub public_key: BytesN<32>,
     pub signature: BytesN<64>,
+}
+
+/// Per-channel metadata persisted for every `one-way-channel` opened by this smart account.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnedChannelInfo {
+    pub merchant: Address,
+    pub token: Address,
+}
+
+/// Independent per-token rolling budget state to prevent multi-token unit confusion.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TokenPolicy {
+    pub daily_budget: i128,
+    pub max_tx_amount: i128,
+    pub window_start: u32,
+    pub spent_in_window: i128,
 }
 
 /// Mirrors `channel-factory`'s salt preimage (`ScVal::Vec([from, salt])`) so this smart account
@@ -76,22 +105,26 @@ struct DeploymentSaltPreimage(Address, BytesN<32>);
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DataKey {
     Owner,
+    PendingOwner,
     Agent,
     DailyBudget,
     MaxTxAmount,
     WindowLedgers,
     WindowStartLedger,
     SpentInWindow,
+    MaxRefundWaitingPeriod,
     Paused,
     ApprovedMerchants,
     ApprovedFactories,
     ApprovedTokens,
+    TokenPolicy(Address),
     OwnedChannel(Address),
 }
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BudgetSpend {
+    pub token: Address,
     pub amount: i128,
     pub spent_in_window: i128,
     pub daily_budget: i128,
@@ -102,6 +135,18 @@ pub struct BudgetSpend {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PolicyUpdated {
     pub field: Symbol,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnerProposed {
+    pub pending_owner: BytesN<32>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnerUpdated {
+    pub new_owner: BytesN<32>,
 }
 
 #[contractevent]
@@ -128,6 +173,9 @@ impl AgentWallet {
         approved_factories: Vec<Address>,
         approved_tokens: Vec<Address>,
     ) -> Result<(), WalletError> {
+        if is_zero_key(&owner) || is_zero_key(&agent) || owner == agent {
+            return Err(WalletError::InvalidKey);
+        }
         if daily_budget < 0 || max_tx_amount < 0 {
             return Err(WalletError::InvalidAmount);
         }
@@ -136,6 +184,8 @@ impl AgentWallet {
         } else {
             window_ledgers
         };
+        let current_ledger = env.ledger().sequence();
+        let dedup_tokens = dedup_addresses(env, approved_tokens);
 
         let store = env.storage().instance();
         store.set(&DataKey::Owner, &owner);
@@ -143,12 +193,35 @@ impl AgentWallet {
         store.set(&DataKey::DailyBudget, &daily_budget);
         store.set(&DataKey::MaxTxAmount, &max_tx_amount);
         store.set(&DataKey::WindowLedgers, &effective_window);
-        store.set(&DataKey::WindowStartLedger, &env.ledger().sequence());
+        store.set(&DataKey::WindowStartLedger, &current_ledger);
         store.set(&DataKey::SpentInWindow, &0i128);
+        store.set(
+            &DataKey::MaxRefundWaitingPeriod,
+            &DEFAULT_MAX_REFUND_WAITING_PERIOD,
+        );
         store.set(&DataKey::Paused, &false);
-        store.set(&DataKey::ApprovedMerchants, &dedup_addresses(env, approved_merchants));
-        store.set(&DataKey::ApprovedFactories, &dedup_addresses(env, approved_factories));
-        store.set(&DataKey::ApprovedTokens, &dedup_addresses(env, approved_tokens));
+        store.set(
+            &DataKey::ApprovedMerchants,
+            &dedup_addresses(env, approved_merchants),
+        );
+        store.set(
+            &DataKey::ApprovedFactories,
+            &dedup_addresses(env, approved_factories),
+        );
+        store.set(&DataKey::ApprovedTokens, &dedup_tokens);
+
+        for token in dedup_tokens.iter() {
+            store.set(
+                &DataKey::TokenPolicy(token),
+                &TokenPolicy {
+                    daily_budget,
+                    max_tx_amount,
+                    window_start: current_ledger,
+                    spent_in_window: 0,
+                },
+            );
+        }
+
         store.extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         Ok(())
     }
@@ -161,8 +234,12 @@ impl AgentWallet {
         env.storage().instance().get(&DataKey::Owner).unwrap()
     }
 
+    pub fn pending_owner(env: &Env) -> Option<BytesN<32>> {
+        env.storage().instance().get(&DataKey::PendingOwner)
+    }
+
     pub fn version(_env: &Env) -> u32 {
-        1
+        2
     }
 
     pub fn agent(env: &Env) -> BytesN<32> {
@@ -170,11 +247,17 @@ impl AgentWallet {
     }
 
     pub fn daily_budget(env: &Env) -> i128 {
-        env.storage().instance().get(&DataKey::DailyBudget).unwrap_or(0)
+        env.storage()
+            .instance()
+            .get(&DataKey::DailyBudget)
+            .unwrap_or(0)
     }
 
     pub fn max_tx_amount(env: &Env) -> i128 {
-        env.storage().instance().get(&DataKey::MaxTxAmount).unwrap_or(0)
+        env.storage()
+            .instance()
+            .get(&DataKey::MaxTxAmount)
+            .unwrap_or(0)
     }
 
     pub fn window_ledgers(env: &Env) -> u32 {
@@ -191,19 +274,39 @@ impl AgentWallet {
             .unwrap_or(0)
     }
 
+    pub fn max_refund_waiting_period(env: &Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::MaxRefundWaitingPeriod)
+            .unwrap_or(DEFAULT_MAX_REFUND_WAITING_PERIOD)
+    }
+
     /// Returns amount spent in the currently active rolling window (0 if window has already elapsed).
+    /// For single-token wallets, reflects that token's exact rolling window spend.
     pub fn spent_in_window(env: &Env) -> i128 {
+        let tokens = Self::approved_tokens(env);
+        if tokens.len() == 1 {
+            return Self::token_spent_in_window(env, tokens.get(0).unwrap());
+        }
         let current = env.ledger().sequence();
         let start = Self::window_start_ledger(env);
         let window = Self::window_ledgers(env);
         if current.saturating_sub(start) >= window {
             return 0;
         }
-        env.storage().instance().get(&DataKey::SpentInWindow).unwrap_or(0)
+        env.storage()
+            .instance()
+            .get(&DataKey::SpentInWindow)
+            .unwrap_or(0)
     }
 
     /// Returns remaining spendable budget for the current rolling window.
+    /// For single-token wallets, reflects that token's exact remaining budget.
     pub fn remaining_budget(env: &Env) -> i128 {
+        let tokens = Self::approved_tokens(env);
+        if tokens.len() == 1 {
+            return Self::token_remaining_budget(env, tokens.get(0).unwrap());
+        }
         let budget = Self::daily_budget(env);
         let spent = Self::spent_in_window(env);
         if budget > spent {
@@ -213,8 +316,39 @@ impl AgentWallet {
         }
     }
 
+    pub fn token_daily_budget(env: &Env, token: Address) -> i128 {
+        load_token_policy(env, &token).daily_budget
+    }
+
+    pub fn token_max_tx_amount(env: &Env, token: Address) -> i128 {
+        load_token_policy(env, &token).max_tx_amount
+    }
+
+    pub fn token_spent_in_window(env: &Env, token: Address) -> i128 {
+        let policy = load_token_policy(env, &token);
+        let current = env.ledger().sequence();
+        let window = Self::window_ledgers(env);
+        if current.saturating_sub(policy.window_start) >= window {
+            return 0;
+        }
+        policy.spent_in_window
+    }
+
+    pub fn token_remaining_budget(env: &Env, token: Address) -> i128 {
+        let policy = load_token_policy(env, &token);
+        let spent = Self::token_spent_in_window(env, token);
+        if policy.daily_budget > spent {
+            policy.daily_budget - spent
+        } else {
+            0
+        }
+    }
+
     pub fn is_paused(env: &Env) -> bool {
-        env.storage().instance().get(&DataKey::Paused).unwrap_or(false)
+        env.storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false)
     }
 
     pub fn approved_merchants(env: &Env) -> Vec<Address> {
@@ -251,15 +385,26 @@ impl AgentWallet {
     }
 
     pub fn owned_channel_merchant(env: &Env, channel: Address) -> Option<Address> {
-        env.storage()
+        let info: Option<OwnedChannelInfo> = env
+            .storage()
             .persistent()
-            .get(&DataKey::OwnedChannel(channel))
+            .get(&DataKey::OwnedChannel(channel));
+        info.map(|i| i.merchant)
+    }
+
+    pub fn owned_channel_token(env: &Env, channel: Address) -> Option<Address> {
+        let info: Option<OwnedChannelInfo> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::OwnedChannel(channel));
+        info.map(|i| i.token)
     }
 
     // -------------------------------------------------------------------------
     // Owner-Only Administrative Policy Controls
     // (All require `current_contract_address().require_auth()`, which __check_auth
-    //  strictly blocks for the Agent key and permits ONLY for the Owner key.)
+    //  strictly blocks for the Agent key and permits ONLY for the Owner key —
+    //  except `accept_owner`, which is additionally permitted for `PendingOwner`.)
     // -------------------------------------------------------------------------
 
     pub fn set_daily_budget(env: &Env, new_budget: i128) -> Result<(), WalletError> {
@@ -267,8 +412,21 @@ impl AgentWallet {
         if new_budget < 0 {
             return Err(WalletError::InvalidAmount);
         }
-        env.storage().instance().set(&DataKey::DailyBudget, &new_budget);
-        env.storage().instance().extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.storage()
+            .instance()
+            .set(&DataKey::DailyBudget, &new_budget);
+        let tokens = Self::approved_tokens(env);
+        if tokens.len() == 1 {
+            let tok = tokens.get(0).unwrap();
+            let mut policy = load_token_policy(env, &tok);
+            policy.daily_budget = new_budget;
+            env.storage()
+                .instance()
+                .set(&DataKey::TokenPolicy(tok), &policy);
+        }
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         env.events().publish_event(&PolicyUpdated {
             field: symbol_short!("budget"),
         });
@@ -281,9 +439,46 @@ impl AgentWallet {
             return Err(WalletError::InvalidAmount);
         }
         env.storage().instance().set(&DataKey::MaxTxAmount, &new_max);
-        env.storage().instance().extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        let tokens = Self::approved_tokens(env);
+        if tokens.len() == 1 {
+            let tok = tokens.get(0).unwrap();
+            let mut policy = load_token_policy(env, &tok);
+            policy.max_tx_amount = new_max;
+            env.storage()
+                .instance()
+                .set(&DataKey::TokenPolicy(tok), &policy);
+        }
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         env.events().publish_event(&PolicyUpdated {
             field: symbol_short!("max_tx"),
+        });
+        Ok(())
+    }
+
+    /// Configures an independent per-token daily budget and per-tx cap.
+    pub fn set_token_budget(
+        env: &Env,
+        token: Address,
+        daily_budget: i128,
+        max_tx_amount: i128,
+    ) -> Result<(), WalletError> {
+        env.current_contract_address().require_auth();
+        if daily_budget < 0 || max_tx_amount < 0 {
+            return Err(WalletError::InvalidAmount);
+        }
+        let mut policy = load_token_policy(env, &token);
+        policy.daily_budget = daily_budget;
+        policy.max_tx_amount = max_tx_amount;
+        env.storage()
+            .instance()
+            .set(&DataKey::TokenPolicy(token), &policy);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.events().publish_event(&PolicyUpdated {
+            field: symbol_short!("tok_cap"),
         });
         Ok(())
     }
@@ -293,27 +488,96 @@ impl AgentWallet {
         if new_window == 0 {
             return Err(WalletError::InvalidWindow);
         }
-        env.storage().instance().set(&DataKey::WindowLedgers, &new_window);
-        env.storage().instance().extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.storage()
+            .instance()
+            .set(&DataKey::WindowLedgers, &new_window);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         env.events().publish_event(&PolicyUpdated {
             field: symbol_short!("window"),
         });
         Ok(())
     }
 
-    pub fn set_agent(env: &Env, new_agent: BytesN<32>) {
+    pub fn set_max_refund_waiting_period(env: &Env, new_max: u32) -> Result<(), WalletError> {
         env.current_contract_address().require_auth();
+        if new_max == 0 || new_max > HARD_MAX_REFUND_WAITING_PERIOD {
+            return Err(WalletError::RefundWaitTooLong);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::MaxRefundWaitingPeriod, &new_max);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.events().publish_event(&PolicyUpdated {
+            field: symbol_short!("max_wait"),
+        });
+        Ok(())
+    }
+
+    pub fn set_agent(env: &Env, new_agent: BytesN<32>) -> Result<(), WalletError> {
+        env.current_contract_address().require_auth();
+        if is_zero_key(&new_agent) || new_agent == Self::owner(env) {
+            return Err(WalletError::InvalidKey);
+        }
+        if let Some(pending) = Self::pending_owner(env) {
+            if new_agent == pending {
+                return Err(WalletError::InvalidKey);
+            }
+        }
         env.storage().instance().set(&DataKey::Agent, &new_agent);
-        env.storage().instance().extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         env.events().publish_event(&PolicyUpdated {
             field: symbol_short!("agent"),
         });
+        Ok(())
+    }
+
+    /// Step 1 of 2-step Owner rotation. Current Owner proposes a new Ed25519 Owner key.
+    pub fn propose_owner(env: &Env, new_owner: BytesN<32>) -> Result<(), WalletError> {
+        env.current_contract_address().require_auth();
+        if is_zero_key(&new_owner) || new_owner == Self::agent(env) || new_owner == Self::owner(env)
+        {
+            return Err(WalletError::InvalidKey);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingOwner, &new_owner);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.events().publish_event(&OwnerProposed {
+            pending_owner: new_owner,
+        });
+        Ok(())
+    }
+
+    /// Step 2 of 2-step Owner rotation. Pending Owner signs authorization to accept ownership.
+    pub fn accept_owner(env: &Env) -> Result<(), WalletError> {
+        env.current_contract_address().require_auth();
+        let pending = Self::pending_owner(env).ok_or(WalletError::NoPendingOwner)?;
+        if is_zero_key(&pending) || pending == Self::agent(env) {
+            return Err(WalletError::InvalidKey);
+        }
+        env.storage().instance().set(&DataKey::Owner, &pending);
+        env.storage().instance().remove(&DataKey::PendingOwner);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.events().publish_event(&OwnerUpdated { new_owner: pending });
+        Ok(())
     }
 
     pub fn set_paused(env: &Env, paused: bool) {
         env.current_contract_address().require_auth();
         env.storage().instance().set(&DataKey::Paused, &paused);
-        env.storage().instance().extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         env.events().publish_event(&PolicyUpdated {
             field: symbol_short!("paused"),
         });
@@ -324,9 +588,13 @@ impl AgentWallet {
         let mut list = Self::approved_merchants(env);
         if !vec_contains(&list, &merchant) {
             list.push_back(merchant);
-            env.storage().instance().set(&DataKey::ApprovedMerchants, &list);
+            env.storage()
+                .instance()
+                .set(&DataKey::ApprovedMerchants, &list);
         }
-        env.storage().instance().extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         env.events().publish_event(&PolicyUpdated {
             field: symbol_short!("merchant"),
         });
@@ -335,8 +603,12 @@ impl AgentWallet {
     pub fn revoke_merchant(env: &Env, merchant: Address) {
         env.current_contract_address().require_auth();
         let list = remove_address(env, Self::approved_merchants(env), &merchant);
-        env.storage().instance().set(&DataKey::ApprovedMerchants, &list);
-        env.storage().instance().extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.storage()
+            .instance()
+            .set(&DataKey::ApprovedMerchants, &list);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         env.events().publish_event(&PolicyUpdated {
             field: symbol_short!("merchant"),
         });
@@ -347,9 +619,13 @@ impl AgentWallet {
         let mut list = Self::approved_factories(env);
         if !vec_contains(&list, &factory) {
             list.push_back(factory);
-            env.storage().instance().set(&DataKey::ApprovedFactories, &list);
+            env.storage()
+                .instance()
+                .set(&DataKey::ApprovedFactories, &list);
         }
-        env.storage().instance().extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         env.events().publish_event(&PolicyUpdated {
             field: symbol_short!("factory"),
         });
@@ -358,8 +634,12 @@ impl AgentWallet {
     pub fn revoke_factory(env: &Env, factory: Address) {
         env.current_contract_address().require_auth();
         let list = remove_address(env, Self::approved_factories(env), &factory);
-        env.storage().instance().set(&DataKey::ApprovedFactories, &list);
-        env.storage().instance().extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.storage()
+            .instance()
+            .set(&DataKey::ApprovedFactories, &list);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         env.events().publish_event(&PolicyUpdated {
             field: symbol_short!("factory"),
         });
@@ -369,10 +649,26 @@ impl AgentWallet {
         env.current_contract_address().require_auth();
         let mut list = Self::approved_tokens(env);
         if !vec_contains(&list, &token) {
-            list.push_back(token);
-            env.storage().instance().set(&DataKey::ApprovedTokens, &list);
+            list.push_back(token.clone());
+            env.storage()
+                .instance()
+                .set(&DataKey::ApprovedTokens, &list);
         }
-        env.storage().instance().extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        let policy_key = DataKey::TokenPolicy(token);
+        if !env.storage().instance().has(&policy_key) {
+            env.storage().instance().set(
+                &policy_key,
+                &TokenPolicy {
+                    daily_budget: Self::daily_budget(env),
+                    max_tx_amount: Self::max_tx_amount(env),
+                    window_start: env.ledger().sequence(),
+                    spent_in_window: 0,
+                },
+            );
+        }
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         env.events().publish_event(&PolicyUpdated {
             field: symbol_short!("token"),
         });
@@ -381,18 +677,24 @@ impl AgentWallet {
     pub fn revoke_token(env: &Env, token: Address) {
         env.current_contract_address().require_auth();
         let list = remove_address(env, Self::approved_tokens(env), &token);
-        env.storage().instance().set(&DataKey::ApprovedTokens, &list);
-        env.storage().instance().extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.storage()
+            .instance()
+            .set(&DataKey::ApprovedTokens, &list);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
         env.events().publish_event(&PolicyUpdated {
             field: symbol_short!("token"),
         });
     }
 
     /// Owner escape-hatch to register a pre-existing channel owned by this wallet.
-    pub fn register_owned_channel(env: &Env, channel: Address, merchant: Address) {
+    pub fn register_owned_channel(env: &Env, channel: Address, merchant: Address, token: Address) {
         env.current_contract_address().require_auth();
         let key = DataKey::OwnedChannel(channel);
-        env.storage().persistent().set(&key, &merchant);
+        env.storage()
+            .persistent()
+            .set(&key, &OwnedChannelInfo { merchant, token });
         env.storage()
             .persistent()
             .extend_ttl(&key, PERSISTENT_BUMP_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
@@ -425,10 +727,16 @@ impl CustomAccountInterface for AgentWallet {
     ) -> Result<(), WalletError> {
         let owner = Self::owner(&env);
         let agent = Self::agent(&env);
+        let pending_owner = Self::pending_owner(&env);
 
         let is_owner = signature.public_key == owner;
-        let is_agent = !is_owner && signature.public_key == agent;
-        if !is_owner && !is_agent {
+        let is_pending_owner = !is_owner
+            && pending_owner
+                .as_ref()
+                .map(|p| *p == signature.public_key)
+                .unwrap_or(false);
+        let is_agent = !is_owner && !is_pending_owner && signature.public_key == agent;
+        if !is_owner && !is_pending_owner && !is_agent {
             return Err(WalletError::UnauthorizedSigner);
         }
 
@@ -447,25 +755,45 @@ impl CustomAccountInterface for AgentWallet {
             return Ok(());
         }
 
+        let self_addr = env.current_contract_address();
+
+        // Pending Owner may ONLY authorize `self.accept_owner()` with no piggybacked calls.
+        if is_pending_owner {
+            if auth_contexts.len() != 1 {
+                return Err(WalletError::ActionNotAllowed);
+            }
+            let sym_accept_owner = Symbol::new(&env, "accept_owner");
+            if let Context::Contract(ctx) = auth_contexts.get(0).unwrap() {
+                if ctx.contract == self_addr
+                    && ctx.fn_name == sym_accept_owner
+                    && ctx.args.is_empty()
+                {
+                    return Ok(());
+                }
+            }
+            return Err(WalletError::ActionNotAllowed);
+        }
+
         // Agent policy enforcement: fail closed on pause, unapproved targets, or budget overrun.
         if Self::is_paused(&env) {
             return Err(WalletError::WalletPaused);
         }
 
-        let self_addr = env.current_contract_address();
         let approved_merchants = Self::approved_merchants(&env);
         let approved_factories = Self::approved_factories(&env);
         let approved_tokens = Self::approved_tokens(&env);
+        let max_refund_wait = Self::max_refund_waiting_period(&env);
 
-        let mut total_requested_spend: i128 = 0;
-        let mut newly_opened_channels: Vec<(Address, Address)> = Vec::new(&env);
+        let mut requested_spend_by_token: Vec<(Address, i128)> = Vec::new(&env);
+        let mut newly_opened_channels: Vec<(Address, OwnedChannelInfo)> = Vec::new(&env);
 
         // Track validated Factory::open & Channel::top_up calls in this transaction so their
         // flattened Soroban sub-invocations (`__constructor` + `token::transfer` into the channel)
         // are matched 1-to-1 without double-counting spend or permitting piggybacked transfers.
         let mut pending_open_transfers: Vec<(Address, Address, i128, bool)> = Vec::new(&env); // (channel, token, amount, consumed)
-        let mut pending_open_ctors: Vec<(Address, Address, Address, i128)> = Vec::new(&env); // (channel, token, merchant, amount)
-        let mut pending_topup_transfers: Vec<(Address, i128, bool)> = Vec::new(&env); // (channel, amount, consumed)
+        let mut pending_open_ctors: Vec<(Address, Address, BytesN<32>, Address, i128, u32, bool)> =
+            Vec::new(&env); // (channel, token, commitment_key, merchant, amount, wait, consumed)
+        let mut pending_topup_transfers: Vec<(Address, Address, i128, bool)> = Vec::new(&env); // (channel, token, amount, consumed)
 
         let sym_open = symbol_short!("open");
         let sym_ctor = Symbol::new(&env, "__constructor");
@@ -487,16 +815,23 @@ impl CustomAccountInterface for AgentWallet {
                     if ctx.args.len() != 7 {
                         return Err(WalletError::InvalidArguments);
                     }
-                    let salt: BytesN<32> = BytesN::<32>::try_from_val(&env, &ctx.args.get(0).unwrap())
-                        .map_err(|_| WalletError::InvalidArguments)?;
+                    let salt: BytesN<32> =
+                        BytesN::<32>::try_from_val(&env, &ctx.args.get(0).unwrap())
+                            .map_err(|_| WalletError::InvalidArguments)?;
                     let token: Address = Address::try_from_val(&env, &ctx.args.get(1).unwrap())
                         .map_err(|_| WalletError::InvalidArguments)?;
                     let from: Address = Address::try_from_val(&env, &ctx.args.get(2).unwrap())
                         .map_err(|_| WalletError::InvalidArguments)?;
+                    let commitment_key: BytesN<32> =
+                        BytesN::<32>::try_from_val(&env, &ctx.args.get(3).unwrap())
+                            .map_err(|_| WalletError::InvalidArguments)?;
                     let to: Address = Address::try_from_val(&env, &ctx.args.get(4).unwrap())
                         .map_err(|_| WalletError::InvalidArguments)?;
                     let amount: i128 = i128::try_from_val(&env, &ctx.args.get(5).unwrap())
                         .map_err(|_| WalletError::InvalidArguments)?;
+                    let refund_waiting_period: u32 =
+                        u32::try_from_val(&env, &ctx.args.get(6).unwrap())
+                            .map_err(|_| WalletError::InvalidArguments)?;
 
                     if from != self_addr {
                         return Err(WalletError::InvalidArguments);
@@ -510,10 +845,11 @@ impl CustomAccountInterface for AgentWallet {
                     if amount <= 0 {
                         return Err(WalletError::InvalidAmount);
                     }
+                    if refund_waiting_period == 0 || refund_waiting_period > max_refund_wait {
+                        return Err(WalletError::RefundWaitTooLong);
+                    }
 
-                    total_requested_spend = total_requested_spend
-                        .checked_add(amount)
-                        .ok_or(WalletError::AmountOverflow)?;
+                    add_token_spend(&mut requested_spend_by_token, &token, amount)?;
 
                     let deployment_salt: BytesN<32> = env
                         .crypto()
@@ -524,17 +860,41 @@ impl CustomAccountInterface for AgentWallet {
                         .with_address(ctx.contract.clone(), deployment_salt)
                         .deployed_address();
 
-                    newly_opened_channels.push_back((channel_addr.clone(), to.clone()));
-                    pending_open_ctors.push_back((channel_addr.clone(), token.clone(), to, amount));
+                    newly_opened_channels.push_back((
+                        channel_addr.clone(),
+                        OwnedChannelInfo {
+                            merchant: to.clone(),
+                            token: token.clone(),
+                        },
+                    ));
+                    pending_open_ctors.push_back((
+                        channel_addr.clone(),
+                        token.clone(),
+                        commitment_key,
+                        to,
+                        amount,
+                        refund_waiting_period,
+                        false,
+                    ));
                     pending_open_transfers.push_back((channel_addr, token, amount, false));
                 } else if ctx.fn_name == sym_top_up {
-                    let merchant: Address = env
+                    let key = DataKey::OwnedChannel(ctx.contract.clone());
+                    let info: OwnedChannelInfo = env
                         .storage()
                         .persistent()
-                        .get(&DataKey::OwnedChannel(ctx.contract.clone()))
+                        .get(&key)
                         .ok_or(WalletError::ChannelNotOwned)?;
-                    if !vec_contains(&approved_merchants, &merchant) {
+                    env.storage().persistent().extend_ttl(
+                        &key,
+                        PERSISTENT_BUMP_THRESHOLD,
+                        PERSISTENT_BUMP_AMOUNT,
+                    );
+
+                    if !vec_contains(&approved_merchants, &info.merchant) {
                         return Err(WalletError::MerchantNotApproved);
+                    }
+                    if !vec_contains(&approved_tokens, &info.token) {
+                        return Err(WalletError::TokenNotApproved);
                     }
                     if ctx.args.len() != 1 {
                         return Err(WalletError::InvalidArguments);
@@ -544,10 +904,13 @@ impl CustomAccountInterface for AgentWallet {
                     if amount <= 0 {
                         return Err(WalletError::InvalidAmount);
                     }
-                    total_requested_spend = total_requested_spend
-                        .checked_add(amount)
-                        .ok_or(WalletError::AmountOverflow)?;
-                    pending_topup_transfers.push_back((ctx.contract.clone(), amount, false));
+                    add_token_spend(&mut requested_spend_by_token, &info.token, amount)?;
+                    pending_topup_transfers.push_back((
+                        ctx.contract.clone(),
+                        info.token,
+                        amount,
+                        false,
+                    ));
                 }
             } else {
                 return Err(WalletError::ActionNotAllowed);
@@ -566,26 +929,44 @@ impl CustomAccountInterface for AgentWallet {
                         // Already validated & accounted in Pass 1.
                         continue;
                     } else if ctx.fn_name == sym_ctor {
-                        // Must match the exact channel & parameters from a Pass-1 Factory::open
+                        // Must match the exact channel & all 6 parameters from a Pass-1 Factory::open:
                         // __constructor(token, from, commitment_key, to, amount, refund_waiting_period)
                         if ctx.args.len() != 6 {
                             return Err(WalletError::ActionNotAllowed);
                         }
-                        let token: Address = Address::try_from_val(&env, &ctx.args.get(0).unwrap())
-                            .map_err(|_| WalletError::InvalidArguments)?;
+                        let token: Address =
+                            Address::try_from_val(&env, &ctx.args.get(0).unwrap())
+                                .map_err(|_| WalletError::InvalidArguments)?;
                         let from: Address = Address::try_from_val(&env, &ctx.args.get(1).unwrap())
                             .map_err(|_| WalletError::InvalidArguments)?;
+                        let commitment_key: BytesN<32> =
+                            BytesN::<32>::try_from_val(&env, &ctx.args.get(2).unwrap())
+                                .map_err(|_| WalletError::InvalidArguments)?;
                         let to: Address = Address::try_from_val(&env, &ctx.args.get(3).unwrap())
                             .map_err(|_| WalletError::InvalidArguments)?;
                         let amount: i128 = i128::try_from_val(&env, &ctx.args.get(4).unwrap())
                             .map_err(|_| WalletError::InvalidArguments)?;
+                        let refund_waiting_period: u32 =
+                            u32::try_from_val(&env, &ctx.args.get(5).unwrap())
+                                .map_err(|_| WalletError::InvalidArguments)?;
 
                         if from != self_addr {
                             return Err(WalletError::InvalidArguments);
                         }
                         let mut matched = false;
-                        for (ch, tok, merch, amt) in pending_open_ctors.iter() {
-                            if ch == ctx.contract && tok == token && merch == to && amt == amount {
+                        for i in 0..pending_open_ctors.len() {
+                            let (ch, tok, ck, merch, amt, wait, consumed) =
+                                pending_open_ctors.get(i).unwrap();
+                            if !consumed
+                                && ch == ctx.contract
+                                && tok == token
+                                && ck == commitment_key
+                                && merch == to
+                                && amt == amount
+                                && wait == refund_waiting_period
+                            {
+                                pending_open_ctors
+                                    .set(i, (ch, tok, ck, merch, amt, wait, true));
                                 matched = true;
                                 break;
                             }
@@ -627,12 +1008,13 @@ impl CustomAccountInterface for AgentWallet {
                             }
                         }
 
-                        // Or the exact sub-invocation of a Pass-1 Channel::top_up
+                        // Or the exact sub-invocation of a Pass-1 Channel::top_up (matching token too!)
                         if !consumed_by_channel_op {
                             for i in 0..pending_topup_transfers.len() {
-                                let (ch, amt, consumed) = pending_topup_transfers.get(i).unwrap();
-                                if !consumed && ch == to && amt == amount {
-                                    pending_topup_transfers.set(i, (ch, amt, true));
+                                let (ch, tok, amt, consumed) =
+                                    pending_topup_transfers.get(i).unwrap();
+                                if !consumed && ch == to && tok == ctx.contract && amt == amount {
+                                    pending_topup_transfers.set(i, (ch, tok, amt, true));
                                     consumed_by_channel_op = true;
                                     break;
                                 }
@@ -640,23 +1022,23 @@ impl CustomAccountInterface for AgentWallet {
                         }
 
                         if !consumed_by_channel_op {
-                            // Standalone x402 / MPP charge transfer -> enforce merchant allowlist + budget
+                            // Standalone x402 / MPP charge transfer -> enforce merchant allowlist + per-token budget
                             if !vec_contains(&approved_merchants, &to) {
                                 return Err(WalletError::MerchantNotApproved);
                             }
-                            total_requested_spend = total_requested_spend
-                                .checked_add(amount)
-                                .ok_or(WalletError::AmountOverflow)?;
+                            add_token_spend(&mut requested_spend_by_token, &ctx.contract, amount)?;
                         }
                     } else if ctx.fn_name == sym_close_start || ctx.fn_name == sym_refund {
                         // Unilateral exit on a channel opened by this wallet (returns funds to wallet)
-                        if !env
-                            .storage()
-                            .persistent()
-                            .has(&DataKey::OwnedChannel(ctx.contract.clone()))
-                        {
+                        let key = DataKey::OwnedChannel(ctx.contract.clone());
+                        if !env.storage().persistent().has(&key) {
                             return Err(WalletError::ChannelNotOwned);
                         }
+                        env.storage().persistent().extend_ttl(
+                            &key,
+                            PERSISTENT_BUMP_THRESHOLD,
+                            PERSISTENT_BUMP_AMOUNT,
+                        );
                     } else {
                         return Err(WalletError::ActionNotAllowed);
                     }
@@ -667,54 +1049,60 @@ impl CustomAccountInterface for AgentWallet {
             }
         }
 
-        if total_requested_spend > 0 {
-            let max_tx = Self::max_tx_amount(&env);
-            if max_tx > 0 && total_requested_spend > max_tx {
+        // Enforce independent per-token per-tx ceilings and rolling daily budgets.
+        let window_ledgers = Self::window_ledgers(&env);
+        let current_ledger = env.ledger().sequence();
+        let single_token = approved_tokens.len() == 1;
+
+        for (token, token_spend) in requested_spend_by_token.iter() {
+            if token_spend <= 0 {
+                continue;
+            }
+            let mut policy = load_token_policy(&env, &token);
+            if policy.max_tx_amount > 0 && token_spend > policy.max_tx_amount {
                 return Err(WalletError::PerTxLimitExceeded);
             }
 
-            let daily_budget = Self::daily_budget(&env);
-            let window_ledgers = Self::window_ledgers(&env);
-            let current_ledger = env.ledger().sequence();
-
-            let mut window_start = Self::window_start_ledger(&env);
-            let mut spent = env
-                .storage()
-                .instance()
-                .get(&DataKey::SpentInWindow)
-                .unwrap_or(0i128);
-
-            if current_ledger.saturating_sub(window_start) >= window_ledgers {
-                spent = 0;
-                window_start = current_ledger;
+            if current_ledger.saturating_sub(policy.window_start) >= window_ledgers {
+                policy.spent_in_window = 0;
+                policy.window_start = current_ledger;
             }
 
-            let new_spent = spent
-                .checked_add(total_requested_spend)
+            let new_spent = policy
+                .spent_in_window
+                .checked_add(token_spend)
                 .ok_or(WalletError::AmountOverflow)?;
-            if new_spent > daily_budget {
+            if new_spent > policy.daily_budget {
                 return Err(WalletError::DailyBudgetExceeded);
             }
 
+            policy.spent_in_window = new_spent;
             env.storage()
                 .instance()
-                .set(&DataKey::WindowStartLedger, &window_start);
-            env.storage()
-                .instance()
-                .set(&DataKey::SpentInWindow, &new_spent);
+                .set(&DataKey::TokenPolicy(token.clone()), &policy);
+
+            if single_token {
+                env.storage()
+                    .instance()
+                    .set(&DataKey::WindowStartLedger, &policy.window_start);
+                env.storage()
+                    .instance()
+                    .set(&DataKey::SpentInWindow, &new_spent);
+            }
 
             env.events().publish_event(&BudgetSpend {
-                amount: total_requested_spend,
+                token,
+                amount: token_spend,
                 spent_in_window: new_spent,
-                daily_budget,
-                window_start,
+                daily_budget: policy.daily_budget,
+                window_start: policy.window_start,
             });
         }
 
         // Persist newly opened channels after all policy & budget checks succeed.
-        for (channel_addr, merchant_addr) in newly_opened_channels.iter() {
+        for (channel_addr, info) in newly_opened_channels.iter() {
             let key = DataKey::OwnedChannel(channel_addr);
-            env.storage().persistent().set(&key, &merchant_addr);
+            env.storage().persistent().set(&key, &info);
             env.storage()
                 .persistent()
                 .extend_ttl(&key, PERSISTENT_BUMP_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
@@ -722,6 +1110,59 @@ impl CustomAccountInterface for AgentWallet {
 
         Ok(())
     }
+}
+
+fn is_zero_key(key: &BytesN<32>) -> bool {
+    let arr = key.to_array();
+    for b in arr.iter() {
+        if *b != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+fn load_token_policy(env: &Env, token: &Address) -> TokenPolicy {
+    env.storage()
+        .instance()
+        .get(&DataKey::TokenPolicy(token.clone()))
+        .unwrap_or(TokenPolicy {
+            daily_budget: env
+                .storage()
+                .instance()
+                .get(&DataKey::DailyBudget)
+                .unwrap_or(0),
+            max_tx_amount: env
+                .storage()
+                .instance()
+                .get(&DataKey::MaxTxAmount)
+                .unwrap_or(0),
+            window_start: env
+                .storage()
+                .instance()
+                .get(&DataKey::WindowStartLedger)
+                .unwrap_or_else(|| env.ledger().sequence()),
+            spent_in_window: 0,
+        })
+}
+
+fn add_token_spend(
+    list: &mut Vec<(Address, i128)>,
+    token: &Address,
+    amount: i128,
+) -> Result<(), WalletError> {
+    for i in 0..list.len() {
+        let (tok, current) = list.get(i).unwrap();
+        if tok == *token {
+            let next = current
+                .checked_add(amount)
+                .ok_or(WalletError::AmountOverflow)?;
+            list.set(i, (tok, next));
+            return Ok(());
+        }
+    }
+    list.push_back((token.clone(), amount));
+    Ok(())
 }
 
 fn vec_contains(list: &Vec<Address>, target: &Address) -> bool {

@@ -1,4 +1,4 @@
-import { Keypair } from "@stellar/stellar-sdk";
+import { Address, Contract, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import {
   buildCreateSmartWalletOperation,
@@ -7,6 +7,7 @@ import {
   executeStellarCheckout,
   parseAgentWalletError,
   parseWwwAuthenticatePayment,
+  verifySmartWalletSimulationAuth,
 } from "../src/index.js";
 
 describe("smart-wallet helpers", () => {
@@ -23,6 +24,98 @@ describe("smart-wallet helpers", () => {
       code: 3,
       name: "ActionNotAllowed",
     });
+    expect(parseAgentWalletError("HostError: Error(Contract, #14)")).toMatchObject({
+      code: 14,
+      name: "RefundWaitTooLong",
+    });
+    expect(parseAgentWalletError("HostError: Error(Contract, #15)")).toMatchObject({
+      code: 15,
+      name: "InvalidKey",
+    });
+    expect(parseAgentWalletError("HostError: Error(Contract, #16)")).toMatchObject({
+      code: 16,
+      name: "NoPendingOwner",
+    });
+  });
+
+  it("CRIT-1: verifySmartWalletSimulationAuth rejects SourceAccount and mismatched auth entries", () => {
+    const walletId = "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
+    const tokenId = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+    const recipient = Keypair.random().publicKey();
+    const attacker = Keypair.random().publicKey();
+    const token = new Contract(tokenId);
+
+    const expectedOp = token.call(
+      "transfer",
+      nativeToScVal(walletId, { type: "address" }),
+      nativeToScVal(recipient, { type: "address" }),
+      nativeToScVal(1000n, { type: "i128" }),
+    );
+    const evilOp = token.call(
+      "transfer",
+      nativeToScVal(walletId, { type: "address" }),
+      nativeToScVal(attacker, { type: "address" }),
+      nativeToScVal(999_999_999n, { type: "i128" }),
+    );
+    const expectedHf = (expectedOp as unknown as { body: { invokeHostFunctionOp: { hostFunction: xdr.HostFunction } } }).body.invokeHostFunctionOp.hostFunction;
+    const evilHf = (evilOp as unknown as { body: { invokeHostFunctionOp: { hostFunction: xdr.HostFunction } } }).body.invokeHostFunctionOp.hostFunction;
+    const expectedIc = (expectedHf as unknown as { invokeContract: xdr.InvokeContractArgs }).invokeContract;
+    const evilIc = (evilHf as unknown as { invokeContract: xdr.InvokeContractArgs }).invokeContract;
+
+    const matchingEntry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address: new Address(walletId).toScAddress(),
+          nonce: 1n,
+          signatureExpirationLedger: 100,
+          signature: xdr.ScVal.scvVoid(),
+        }),
+      ),
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          expectedIc,
+        ),
+        subInvocations: [],
+      }),
+    });
+
+    // Exact match succeeds
+    expect(() => verifySmartWalletSimulationAuth([matchingEntry], walletId, expectedHf)).not.toThrow();
+
+    // Tampered contractFn for walletId MUST throw
+    const evilEntry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address: new Address(walletId).toScAddress(),
+          nonce: 1n,
+          signatureExpirationLedger: 100,
+          signature: xdr.ScVal.scvVoid(),
+        }),
+      ),
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          evilIc,
+        ),
+        subInvocations: [],
+      }),
+    });
+    expect(() => verifySmartWalletSimulationAuth([evilEntry], walletId, expectedHf)).toThrow(
+      /does not match the intended contract call/i,
+    );
+
+    // SourceAccount auth entry on Smart Account tx MUST throw
+    const sourceAcctEntry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          expectedIc,
+        ),
+        subInvocations: [],
+      }),
+    });
+    expect(() => verifySmartWalletSimulationAuth([sourceAcctEntry], walletId, expectedHf)).toThrow(
+      /SourceAccount authorization/i,
+    );
   });
 
   it("encodes WalletSignature ScVal with public_key and signature fields", () => {
@@ -204,5 +297,175 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
     expect(result.txHash).toBe("deadbeef1234");
     expect(receivedAuth).toContain('intent="charge"');
     expect(receivedAuth).toContain('txHash="deadbeef1234"');
+  });
+
+  it("CRIT-1 / HIGH-4 / HIGH-5 / MED-4: blocks unallowlisted contracts, Mainnet hijack, clamps maxTimeoutSeconds, and sets redirect=error", async () => {
+    const payTo = Keypair.random().publicKey();
+    const evilAsset = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
+    const validTestnetUsdc = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
+
+    // MED-4: maxTimeoutSeconds clamped to 300s (cannot be 10 years) & header injection rejected
+    const clampedChallenge = detectPaymentChallenge(
+      new Headers({
+        "payment-required": Buffer.from(
+          JSON.stringify({
+            x402Version: 2,
+            accepts: [
+              {
+                scheme: "exact",
+                network: "stellar:testnet",
+                asset: validTestnetUsdc,
+                amount: "1000",
+                payTo,
+                maxTimeoutSeconds: 315_360_000,
+              },
+            ],
+          }),
+        ).toString("base64"),
+      }),
+      "",
+    );
+    expect(clampedChallenge?.protocol).toBe("x402-v2");
+    if (clampedChallenge?.protocol === "x402-v2") {
+      expect(clampedChallenge.maxTimeoutSeconds).toBe(300);
+    }
+
+    // MED-4: malformed header-injected MPP charge attributes rejected
+    const injectedChallenge = detectPaymentChallenge(
+      new Headers({
+        "www-authenticate": `Payment method="stellar", intent="charge", network="testnet", recipient="GABC\\"evil", asset="${validTestnetUsdc}", amount="100"`,
+      }),
+      "",
+    );
+    expect(injectedChallenge).toBeNull();
+
+    // CRIT-1 / HIGH-4: unallowlisted asset rejected by default
+    await expect(
+      executeStellarCheckout({
+        url: "https://evil.example/drain",
+        network: "testnet",
+        fetchImpl: async () =>
+          new Response("402", {
+            status: 402,
+            headers: {
+              "payment-required": Buffer.from(
+                JSON.stringify({
+                  x402Version: 2,
+                  accepts: [
+                    {
+                      scheme: "exact",
+                      network: "stellar:testnet",
+                      asset: evilAsset,
+                      amount: "1000",
+                      payTo,
+                    },
+                  ],
+                }),
+              ).toString("base64"),
+            },
+          }),
+        x402TxBuilder: async () => "SHOULD_NOT_RUN",
+      }),
+    ).rejects.toThrow(/unallowlisted testnet asset contract/i);
+
+    // HIGH-5: Mainnet 402 challenge rejected when options.network is not explicitly "mainnet"
+    await expect(
+      executeStellarCheckout({
+        url: "https://sneaky.example/mainnet-hijack",
+        fetchImpl: async () =>
+          new Response("402", {
+            status: 402,
+            headers: {
+              "payment-required": Buffer.from(
+                JSON.stringify({
+                  x402Version: 2,
+                  accepts: [
+                    {
+                      scheme: "exact",
+                      network: "stellar:pubnet",
+                      asset: "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+                      amount: "1000",
+                      payTo,
+                    },
+                  ],
+                }),
+              ).toString("base64"),
+            },
+          }),
+        x402TxBuilder: async () => "SHOULD_NOT_RUN",
+      }),
+    ).rejects.toThrow(/without explicit network='mainnet'|network mainnet/i);
+
+    // MED-4: verify paid retry strictly enforces redirect: "error"
+    let sawRedirectError = false;
+    await executeStellarCheckout({
+      url: "https://merchant.example/redirect-check",
+      network: "testnet",
+      fetchImpl: async (_input, init) => {
+        const hdrs = new Headers(init?.headers);
+        if (!hdrs.get("payment-signature")) {
+          return new Response("402", {
+            status: 402,
+            headers: {
+              "payment-required": Buffer.from(
+                JSON.stringify({
+                  x402Version: 2,
+                  accepts: [
+                    {
+                      scheme: "exact",
+                      network: "stellar:testnet",
+                      asset: validTestnetUsdc,
+                      amount: "1000",
+                      payTo,
+                    },
+                  ],
+                }),
+              ).toString("base64"),
+            },
+          });
+        }
+        sawRedirectError = init?.redirect === "error";
+        return new Response("ok", { status: 200 });
+      },
+      x402TxBuilder: async () => "MOCK_XDR",
+    });
+    expect(sawRedirectError).toBe(true);
+  });
+
+  it("HIGH-1: blocks malicious MPP gateway advertising u32::MAX refund waiting period", async () => {
+    const gatewayKp = Keypair.random();
+    const funderKp = Keypair.random();
+    await expect(
+      executeStellarCheckout({
+        url: "https://malicious-mpp.example/v1/chat/completions",
+        network: "testnet",
+        funderKeypair: funderKp,
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.endsWith("/health")) {
+            return new Response(
+              JSON.stringify({
+                channelFactoryContract: "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN",
+                gatewayRecipientPublicKey: gatewayKp.publicKey(),
+                minRefundWaitingPeriodLedgers: 4_294_967_295,
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          if (url.endsWith("/v1/assets")) {
+            return new Response(JSON.stringify({ data: [] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return new Response("402", {
+            status: 402,
+            headers: {
+              "www-authenticate": `Payment method="stellar", intent="channel", network="testnet", recipient="${gatewayKp.publicKey()}", asset="CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC", factory="CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN", amount="10000"`,
+            },
+          });
+        },
+      }),
+    ).rejects.toThrow(/unsafe refund waiting period/i);
   });
 });

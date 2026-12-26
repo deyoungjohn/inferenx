@@ -29,6 +29,7 @@ import {
   loadWalletSession,
   resolveStellarCliIdentitySecret,
   saveWalletSession,
+  validateStellarIdentityName,
 } from "./stellar-keys.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -246,13 +247,16 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       const fee = network === "mainnet" ? "100000" : "10000";
       io.stderr(`Deploying AgentWallet smart account on Stellar ${network}...\n`);
 
+      // HIGH-3: Never pass raw S... Owner private keys on process argv (--source-account <S...>).
+      // Forward named --source identity directly, or pass secret via STELLAR_ACCOUNT env var.
+      const sourceFlagVal = getStr(flags, "source")?.trim();
+      const useNamedIdentity = Boolean(sourceFlagVal && !/^S[A-Z2-7]{55}$/.test(sourceFlagVal));
       const deployArgs = [
         "contract",
         "deploy",
         "--wasm",
         wasmPath,
-        "--source-account",
-        ownerKp.secret(),
+        ...(useNamedIdentity ? ["--source-account", validateStellarIdentityName(sourceFlagVal!)] : []),
         "--rpc-url",
         net.rpcUrl,
         "--network-passphrase",
@@ -281,6 +285,9 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       walletContractId = execFileSync(cli, deployArgs, {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
+        env: useNamedIdentity
+          ? process.env
+          : { ...process.env, STELLAR_ACCOUNT: ownerKp.secret() },
       }).trim();
     }
 
@@ -301,13 +308,13 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       fundTxUrl = funded.explorerUrl;
     }
 
+    // CRIT-3: Never write unrestricted ownerSecret into ~/.inferenx/wallet.json.
     saveWalletSession(
       {
         walletContractId,
         network,
         gatewayUrl,
         ownerPublicKey: ownerKp.publicKey(),
-        ownerSecret: ownerKp.secret(),
         agentPublicKey: agentKp.publicKey(),
         agentSecret: agentKp.secret(),
         dailyBudgetUnits: dailyBudgetUnits.toString(),
@@ -427,10 +434,9 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       secretFlag: "funder-secret",
       fileFlag: "funder-secret-file",
       envVar: "INFERENX_FUNDER_SECRET",
-      fallbackSecret: savedWallet?.ownerSecret,
       stderr: io.stderr,
     });
-    if (!funderKp) throw new Error("Missing funder keypair (--source, --funder-secret, or INFERENX_FUNDER_SECRET).");
+    if (!funderKp) throw new Error("Missing funder keypair (--source, --funder-secret-file, or INFERENX_FUNDER_SECRET).");
 
     const assetCode = getStr(flags, "asset", network === "mainnet" ? "USDC" : "XLM")!;
     const known = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
@@ -469,7 +475,6 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
         secretFlag: "funder-secret",
         fileFlag: "funder-secret-file",
         envVar: "INFERENX_FUNDER_SECRET",
-        fallbackSecret: savedWallet?.ownerSecret,
         stderr: io.stderr,
       }) ?? agentKp;
 
@@ -571,17 +576,19 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
     return allBlocked ? 0 : 1;
   }
 
-  // Owner-only admin commands
+  // Owner-only admin commands (CRIT-3: require explicit Owner credentials, never auto-loaded from wallet.json)
   const ownerKp = resolveKeypair(flags, {
     sourceFlag: "source",
     secretFlag: "owner-secret",
     fileFlag: "owner-secret-file",
-    envVar: "INFERENX_FUNDER_SECRET",
-    fallbackSecret: savedWallet?.ownerSecret,
+    envVar: "INFERENX_OWNER_SECRET",
+    fallbackSecret: process.env.INFERENX_FUNDER_SECRET,
     stderr: io.stderr,
   });
   if (!ownerKp) {
-    throw new Error("Owner keypair required (--source, --owner-secret, or saved wallet session).");
+    throw new Error(
+      "Owner keypair required for administrative actions (--source <owner-id>, --owner-secret-file, or INFERENX_OWNER_SECRET).",
+    );
   }
 
   if (subcommand === "set-budget") {

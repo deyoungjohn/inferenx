@@ -10,7 +10,6 @@ export interface WalletSessionState {
   network: L1Network;
   gatewayUrl: string;
   ownerPublicKey: string;
-  ownerSecret?: string;
   agentPublicKey: string;
   agentSecret: string;
   dailyBudgetUnits: string;
@@ -38,16 +37,34 @@ export function saveWalletSession(
   state: WalletSessionState,
   walletPath: string = defaultWalletSessionPath(),
 ): void {
+  // CRIT-3: Never persist unrestricted ownerSecret alongside hot agentSecret on disk.
+  const sanitized = { ...state } as WalletSessionState & { ownerSecret?: unknown };
+  delete sanitized.ownerSecret;
   mkdirSync(dirname(walletPath), { recursive: true, mode: 0o700 });
-  writeFileSync(walletPath, JSON.stringify(state, null, 2) + "\n", {
+  writeFileSync(walletPath, JSON.stringify(sanitized, null, 2) + "\n", {
     encoding: "utf8",
     mode: 0o600,
   });
   chmodSync(walletPath, 0o600);
 }
 
+const STELLAR_IDENTITY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+export function validateStellarIdentityName(identityName: string): string {
+  const trimmed = identityName.trim();
+  if (!trimmed) {
+    throw new Error("Empty Stellar identity name passed to --source.");
+  }
+  if (!STELLAR_IDENTITY_RE.test(trimmed)) {
+    throw new Error(
+      `Invalid Stellar CLI identity name "${trimmed}": must match /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/ (cannot start with '-').`,
+    );
+  }
+  return trimmed;
+}
+
 /**
- * Resolves a Stellar secret key (`S...`) from a Stellar CLI identity name via `stellar keys show <name>`.
+ * Resolves a Stellar secret key (`S...`) from a Stellar CLI identity name via `stellar keys show -- <name>`.
  * Enables native `--source <identity>` ergonomics inside `stellar checkout` and `inferenx`.
  */
 export function resolveStellarCliIdentitySecret(identityName: string): Keypair {
@@ -58,20 +75,21 @@ export function resolveStellarCliIdentitySecret(identityName: string): Keypair {
   if (/^S[A-Z2-7]{55}$/.test(trimmed)) {
     return Keypair.fromSecret(trimmed);
   }
+  const safeName = validateStellarIdentityName(trimmed);
   const cli = process.env.CHAIN_CLI?.trim() || "stellar";
   try {
-    const secret = execFileSync(cli, ["keys", "show", trimmed], {
+    const secret = execFileSync(cli, ["keys", "show", "--", safeName], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
     if (!/^S[A-Z2-7]{55}$/.test(secret)) {
-      throw new Error(`stellar keys show ${trimmed} did not return a valid S... secret key.`);
+      throw new Error(`stellar keys show ${safeName} did not return a valid S... secret key.`);
     }
     return Keypair.fromSecret(secret);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(
-      `Failed to resolve Stellar CLI identity "${trimmed}" via \`${cli} keys show\`: ${msg}`,
+      `Failed to resolve Stellar CLI identity "${safeName}" via \`${cli} keys show\`: ${msg}`,
     );
   }
 }

@@ -110,6 +110,12 @@ export interface CheckoutOptions {
   maxAmountUnits?: bigint;
   /** Inspect the 402 payment challenge without paying or signing. */
   dryRun?: boolean;
+  /** Explicit allowlist of additional SEP-41 asset contract IDs (C...) permitted beyond known catalog tokens. */
+  allowedAssets?: string[];
+  /** Explicit allowlist of additional MPP channel factory contract IDs (C...) permitted beyond official factories. */
+  allowedFactories?: string[];
+  /** Escape hatch to bypass default asset/factory allowlists (NOT recommended on Mainnet). */
+  allowUntrustedContracts?: boolean;
   network?: L1Network;
   rpcUrl?: string;
   networkPassphrase?: string;
@@ -148,6 +154,132 @@ export interface CheckoutResult {
   receipt?: SignedMppReceipt | null;
   receiptVerified?: boolean;
   paymentResponse?: Record<string, unknown> | null;
+}
+
+const CONTRACT_ID_RE = /^C[A-Z2-7]{55}$/;
+const STELLAR_ADDRESS_RE = /^[GC][A-Z2-7]{55}$/;
+const MIN_X402_TIMEOUT_SECONDS = 15;
+const MAX_X402_TIMEOUT_SECONDS = 300;
+const MAX_REFUND_WAITING_PERIOD_LEDGERS: Record<L1Network, number> = {
+  mainnet: 120_960, // ~7 days
+  testnet: 17_280, // ~24 hours
+};
+
+export const TRUSTED_CHANNEL_FACTORIES: Record<L1Network, ReadonlySet<string>> = {
+  mainnet: new Set(["CB6EPALRD6YWCPQCY7DYP7VTTIHOH6ZT3E4OLZD3GD3XNLIUJ5LFBJUO"]),
+  testnet: new Set(["CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN"]),
+};
+
+function assertAllowedAssetContract(
+  network: L1Network,
+  assetContractId: string,
+  options: Pick<CheckoutOptions, "allowedAssets" | "allowUntrustedContracts">,
+): void {
+  if (!CONTRACT_ID_RE.test(assetContractId)) {
+    throw new Error(`Invalid Stellar asset contract ID in 402 challenge: "${assetContractId}"`);
+  }
+  if (options.allowUntrustedContracts) return;
+  const catalog = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
+  const inCatalog = catalog.some((a) => a.contractId === assetContractId);
+  const inUserAllowlist = (options.allowedAssets ?? []).includes(assetContractId);
+  if (!inCatalog && !inUserAllowlist) {
+    throw new Error(
+      `Security block: 402 challenge requested unallowlisted ${network} asset contract ${assetContractId}. Pass --allow-asset ${assetContractId} (or allowedAssets) if you explicitly trust this token.`,
+    );
+  }
+}
+
+function assertAllowedFactoryContract(
+  network: L1Network,
+  factoryContractId: string,
+  options: Pick<CheckoutOptions, "allowedFactories" | "allowUntrustedContracts">,
+): void {
+  if (!CONTRACT_ID_RE.test(factoryContractId)) {
+    throw new Error(`Invalid Stellar factory contract ID in 402 challenge: "${factoryContractId}"`);
+  }
+  if (options.allowUntrustedContracts) return;
+  const trusted = TRUSTED_CHANNEL_FACTORIES[network].has(factoryContractId);
+  const inUserAllowlist = (options.allowedFactories ?? []).includes(factoryContractId);
+  if (!trusted && !inUserAllowlist) {
+    throw new Error(
+      `Security block: 402 challenge requested unallowlisted ${network} channel factory ${factoryContractId}. Pass --allow-factory ${factoryContractId} (or allowedFactories) if you explicitly trust this factory.`,
+    );
+  }
+}
+
+function verifyX402TransferAuthEntries(
+  rawAuth: ReadonlyArray<import("@stellar/stellar-sdk").xdr.SorobanAuthorizationEntry>,
+  expectedHostFunction: import("@stellar/stellar-sdk").xdr.HostFunction,
+  requireExactlyOne: boolean,
+): void {
+  if (requireExactlyOne && rawAuth.length !== 1) {
+    throw new Error(
+      `Security violation: x402 simulation returned ${rawAuth.length} authorization entries (expected exactly 1 transfer entry).`,
+    );
+  }
+  if (!requireExactlyOne && rawAuth.length > 1) {
+    throw new Error(
+      `Security violation: x402 simulation returned ${rawAuth.length} authorization entries (expected at most 1 transfer entry).`,
+    );
+  }
+
+  const hfAny = expectedHostFunction as unknown as {
+    type?: string;
+    invokeContract?:
+      | import("@stellar/stellar-sdk").xdr.InvokeContractArgs
+      | (() => import("@stellar/stellar-sdk").xdr.InvokeContractArgs);
+    value?: () => import("@stellar/stellar-sdk").xdr.InvokeContractArgs;
+  };
+  const expectedArgs =
+    typeof hfAny.invokeContract === "function"
+      ? hfAny.invokeContract()
+      : hfAny.invokeContract ?? (typeof hfAny.value === "function" ? hfAny.value() : undefined);
+  if (!expectedArgs) {
+    throw new Error("Expected invokeContract host function for x402 authorization check.");
+  }
+  const expectedXdrB64 = expectedArgs.toXDR("base64");
+
+  for (const entry of rawAuth) {
+    const rootInv = (
+      typeof (entry as unknown as { rootInvocation?: () => unknown }).rootInvocation === "function"
+        ? (entry as unknown as { rootInvocation: () => unknown }).rootInvocation()
+        : (entry as unknown as { rootInvocation: unknown }).rootInvocation
+    ) as {
+      function?: (() => unknown) | unknown;
+      subInvocations?: (() => unknown[]) | unknown[];
+    };
+    const subInvocations =
+      typeof rootInv?.subInvocations === "function"
+        ? rootInv.subInvocations()
+        : (rootInv?.subInvocations ?? []);
+    if (Array.isArray(subInvocations) && subInvocations.length > 0) {
+      throw new Error(
+        `Security violation: x402 simulation contained ${subInvocations.length} unexpected nested sub-invocation(s).`,
+      );
+    }
+    const authFn = (
+      typeof rootInv?.function === "function" ? rootInv.function() : rootInv?.function
+    ) as {
+      type?: string;
+      switch?: () => { name?: string };
+      contractFn?:
+        | import("@stellar/stellar-sdk").xdr.InvokeContractArgs
+        | (() => import("@stellar/stellar-sdk").xdr.InvokeContractArgs);
+      value?: () => import("@stellar/stellar-sdk").xdr.InvokeContractArgs;
+    } | undefined;
+    const fnType = authFn?.type ?? authFn?.switch?.()?.name;
+    const actualArgs =
+      fnType === "sorobanAuthorizedFunctionTypeContractFn"
+        ? typeof authFn?.contractFn === "function"
+          ? authFn.contractFn()
+          : authFn?.contractFn ?? (typeof authFn?.value === "function" ? authFn.value() : undefined)
+        : undefined;
+    if (!actualArgs || actualArgs.toXDR("base64") !== expectedXdrB64) {
+      throw new Error(
+        "Security violation: x402 simulation authorization entry does not match the exact SEP-41 transfer(from, payTo, amount) call.",
+      );
+    }
+  }
 }
 
 export function normalizeStellarNetwork(raw?: string | null): L1Network {
@@ -214,12 +346,19 @@ function parseX402Requirement(
   const networkRaw = String(req.network ?? "");
   if (!isStellarX402Network(networkRaw)) return null;
   const amountRaw = String(req.amount ?? req.maxAmountRequired ?? "0");
-  const payTo = String(req.payTo ?? "");
-  const asset = String(req.asset ?? "");
-  if (!payTo || !asset || !/^\d+$/.test(amountRaw)) return null;
+  const payTo = String(req.payTo ?? "").trim();
+  const asset = String(req.asset ?? "").trim();
+  if (!STELLAR_ADDRESS_RE.test(payTo) || !CONTRACT_ID_RE.test(asset) || !/^\d+$/.test(amountRaw)) {
+    return null;
+  }
   const extra = (req.extra && typeof req.extra === "object" ? req.extra : {}) as Record<string, unknown>;
-  const feePayer = typeof extra.feePayer === "string" && extra.feePayer ? extra.feePayer : undefined;
-  const maxTimeoutSeconds = Number(req.maxTimeoutSeconds ?? 60);
+  const rawFeePayer = typeof extra.feePayer === "string" ? extra.feePayer.trim() : "";
+  const feePayer = rawFeePayer && STELLAR_ADDRESS_RE.test(rawFeePayer) ? rawFeePayer : undefined;
+  const rawTimeout = Number(req.maxTimeoutSeconds ?? 60);
+  const clampedTimeout =
+    Number.isFinite(rawTimeout) && rawTimeout > 0
+      ? Math.min(MAX_X402_TIMEOUT_SECONDS, Math.max(MIN_X402_TIMEOUT_SECONDS, Math.floor(rawTimeout)))
+      : 60;
   const net = normalizeStellarNetwork(networkRaw);
 
   return {
@@ -230,7 +369,7 @@ function parseX402Requirement(
     recipient: payTo,
     asset,
     amountUnits: BigInt(amountRaw),
-    maxTimeoutSeconds: Number.isFinite(maxTimeoutSeconds) && maxTimeoutSeconds > 0 ? maxTimeoutSeconds : 60,
+    maxTimeoutSeconds: clampedTimeout,
     feePayer,
     requirement: {
       scheme: String(req.scheme ?? "exact"),
@@ -238,7 +377,7 @@ function parseX402Requirement(
       asset,
       amount: amountRaw,
       payTo,
-      maxTimeoutSeconds: Number.isFinite(maxTimeoutSeconds) ? maxTimeoutSeconds : 60,
+      maxTimeoutSeconds: clampedTimeout,
       extra,
     },
     resource,
@@ -297,12 +436,20 @@ export function detectPaymentChallenge(
           ? BigInt(requiredCumulativeStr)
           : undefined;
 
+      const recipientAttr = (attrs.recipient ?? "").trim();
+      const assetAttr = (attrs.asset ?? "").trim();
+      const factoryAttr = attrs.factory?.trim();
+      if (recipientAttr && !STELLAR_ADDRESS_RE.test(recipientAttr)) return null;
+      if (assetAttr && !CONTRACT_ID_RE.test(assetAttr)) return null;
+      if (factoryAttr && !CONTRACT_ID_RE.test(factoryAttr)) return null;
+
       if (intent === "charge") {
+        if (!recipientAttr || !assetAttr) return null;
         return {
           protocol: "mpp-charge",
           network,
-          recipient: attrs.recipient ?? "",
-          asset: attrs.asset ?? "",
+          recipient: recipientAttr,
+          asset: assetAttr,
           currency: attrs.currency ?? "USDC",
           amountUnits,
           description: attrs.description,
@@ -313,12 +460,12 @@ export function detectPaymentChallenge(
       return {
         protocol: "mpp-channel",
         network,
-        recipient: attrs.recipient ?? "",
-        asset: attrs.asset ?? "",
+        recipient: recipientAttr,
+        asset: assetAttr,
         currency: attrs.currency ?? "USDC",
         amountUnits,
         requiredCumulativeUnits,
-        factory: attrs.factory,
+        factory: factoryAttr,
         channelId: attrs.channel ?? (typeof bodyJson.channelId === "string" ? bodyJson.channelId : undefined),
         description: attrs.description,
         rawHeader: wwwAuth,
@@ -413,16 +560,19 @@ export async function buildSignedStellarX402Tx(params: {
     throw new Error(`x402 Soroban simulation failed: ${sim.error}`);
   }
 
+  const body = (op as unknown as { body: { invokeHostFunctionOp: { hostFunction: import("@stellar/stellar-sdk").xdr.HostFunction } } }).body;
+  const rawAuth = sim.result?.auth ?? [];
+
   if (params.challenge.feePayer) {
+    // CRIT-1: strictly verify simulation returned ONLY the expected single SEP-41 transfer auth entry
+    verifyX402TransferAuthEntries(rawAuth, body.invokeHostFunctionOp.hostFunction, true);
     // Gasless x402 facilitator mode: sign only the funder's SorobanAuthorizationEntry
     const validUntil = sim.latestLedger + expirationLedgers;
-    const rawAuth = sim.result?.auth ?? [];
     const signedAuth = await Promise.all(
       rawAuth.map((entry) =>
         authorizeEntry(entry, params.funderKeypair!, validUntil, params.net.networkPassphrase),
       ),
     );
-    const body = (op as unknown as { body: { invokeHostFunctionOp: { hostFunction: Parameters<typeof Operation.invokeHostFunction>[0]["func"] } } }).body;
     const txWithAuth = new TransactionBuilder(account, {
       fee: baseFee,
       networkPassphrase: params.net.networkPassphrase,
@@ -442,6 +592,8 @@ export async function buildSignedStellarX402Tx(params: {
     return rpc.assembleTransaction(txWithAuth, sim2).build().toXDR();
   }
 
+  // CRIT-1: verify direct EOA simulation has no unexpected sub-invocations before signing
+  verifyX402TransferAuthEntries(rawAuth, body.invokeHostFunctionOp.hostFunction, false);
   const assembled = rpc.assembleTransaction(rawTx, sim).build();
   assembled.sign(params.funderKeypair);
   return assembled.toXDR();
@@ -486,6 +638,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     streamCommitmentKp: Keypair | undefined,
     streamSdkClient: InferenxClient | undefined,
     maxUnits: bigint,
+    expectedGatewayPublicKey?: string,
   ): Promise<{
     bodyOut: string;
     checkpoints: MppCheckpointEvent[];
@@ -541,7 +694,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
               }
             } else if (currentEvent === "mpp_receipt") {
               receipt = parsed as unknown as SignedMppReceipt;
-              receiptVerified = verifyReceipt(receipt);
+              receiptVerified = verifyReceipt(receipt, expectedGatewayPublicKey);
             } else if (currentEvent === "error") {
               const errMsg =
                 typeof parsed.message === "string"
@@ -657,6 +810,19 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
   }
 
   const maxAmountUnits = options.maxAmountUnits ?? 10_000_000n; // default $1.00 / 1.0 unit safety cap
+
+  // HIGH-5: Never allow an untrusted 402 server to silently hijack a Testnet/unspecified run onto Mainnet.
+  if (challenge.network === "mainnet" && options.network !== "mainnet") {
+    throw new Error(
+      "Security block: endpoint returned a Stellar Mainnet 402 challenge, but --network mainnet was not explicitly specified. Re-run with --network mainnet to authorize Mainnet spend.",
+    );
+  }
+  if (options.network && options.network !== challenge.network) {
+    throw new Error(
+      `Network mismatch: requested --network ${options.network}, but endpoint returned a ${challenge.network} 402 challenge.`,
+    );
+  }
+
   const net = defaultRpcConfig(
     options.network ?? challenge.network,
     options.rpcUrl,
@@ -667,6 +833,8 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
   // RAIL 1: x402 (v2 PAYMENT-SIGNATURE & v1 X-PAYMENT)
   // =========================================================================
   if (challenge.protocol === "x402-v2" || challenge.protocol === "x402-v1") {
+    // CRIT-1 & HIGH-4: Enforce asset contract allowlist before applying maxAmountUnits or signing.
+    assertAllowedAssetContract(net.network, challenge.asset, options);
     if (challenge.amountUnits > maxAmountUnits) {
       throw new Error(
         `x402 price (${challenge.amountUnits.toString()} units) exceeds --max-amount cap (${maxAmountUnits.toString()} units).`,
@@ -720,6 +888,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
       method,
       headers: retryHeaders,
       body: method === "GET" || method === "HEAD" ? undefined : options.body,
+      redirect: "error",
     });
     const paidBody = await paidRes.text();
     const rawPayResp =
@@ -749,6 +918,8 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
   // RAIL 2: MPP Charge (one-shot SEP-41 transfer)
   // =========================================================================
   if (challenge.protocol === "mpp-charge") {
+    // CRIT-1 & HIGH-4: Enforce asset contract allowlist before applying maxAmountUnits or signing.
+    assertAllowedAssetContract(net.network, challenge.asset, options);
     if (challenge.amountUnits > maxAmountUnits) {
       throw new Error(
         `MPP charge price (${challenge.amountUnits.toString()} units) exceeds --max-amount cap (${maxAmountUnits.toString()} units).`,
@@ -802,6 +973,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
         Authorization: authCredential,
       },
       body: method === "GET" || method === "HEAD" ? undefined : options.body,
+      redirect: "error",
     });
     const paidBody = await paidRes.text();
     return {
@@ -920,6 +1092,12 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     if (!factoryId || !resolvedAssetContractId || !recipient) {
       throw new Error("MPP channel 402 challenge missing factory, asset, or recipient attributes.");
     }
+    if (!STELLAR_ADDRESS_RE.test(recipient)) {
+      throw new Error(`Invalid Stellar recipient address in MPP challenge: "${recipient}"`);
+    }
+    // CRIT-1 & HIGH-4: Enforce trusted factory and asset contract allowlists before signing Factory::open.
+    assertAllowedFactoryContract(net.network, factoryId, options);
+    assertAllowedAssetContract(net.network, resolvedAssetContractId, options);
 
     const minSponsoredUnits = gatewayHealth.minSponsoredDepositUnits
       ? BigInt(gatewayHealth.minSponsoredDepositUnits)
@@ -964,8 +1142,19 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     }
 
     const newCommitKp = Keypair.random();
-    const waitLedgers =
+    const rawWaitLedgers =
       gatewayHealth.minRefundWaitingPeriodLedgers ?? (net.network === "mainnet" ? 17_280 : 10);
+    const maxAllowedWait = MAX_REFUND_WAITING_PERIOD_LEDGERS[net.network];
+    if (
+      !Number.isInteger(rawWaitLedgers) ||
+      rawWaitLedgers < 1 ||
+      rawWaitLedgers > maxAllowedWait
+    ) {
+      throw new Error(
+        `Security block: gateway advertised unsafe refund waiting period (${String(rawWaitLedgers)} ledgers; max allowed on ${net.network} is ${maxAllowedWait} ledgers).`,
+      );
+    }
+    const waitLedgers = rawWaitLedgers;
 
     if (options.walletContractId) {
       if (!options.agentKeypair || !options.funderKeypair) {
@@ -1053,6 +1242,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     method,
     headers: buildAuthRetryHeaders(),
     body: method === "GET" || method === "HEAD" ? undefined : options.body,
+    redirect: "error",
   });
 
   if (retryRes.status === 402) {
@@ -1084,6 +1274,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
       method,
       headers: buildAuthRetryHeaders(),
       body: method === "GET" || method === "HEAD" ? undefined : options.body,
+      redirect: "error",
     });
   }
 
@@ -1092,6 +1283,8 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
   let receipt: SignedMppReceipt | null = null;
   let receiptVerified = false;
   let bodyOut = "";
+  const expectedGatewayPublicKey =
+    challenge.recipient || gatewayHealth.gatewayRecipientPublicKey || undefined;
 
   if (retryRes.ok && contentType.includes("text/event-stream") && retryRes.body) {
     const streamed = await consumeMppSseStream(
@@ -1100,6 +1293,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
       activeCommitmentKeypair,
       sdkClient,
       maxAmountUnits,
+      expectedGatewayPublicKey,
     );
     bodyOut = streamed.bodyOut;
     checkpoints.push(...streamed.checkpoints);
@@ -1111,7 +1305,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     if (receiptHeader) {
       try {
         receipt = JSON.parse(receiptHeader) as SignedMppReceipt;
-        receiptVerified = verifyReceipt(receipt);
+        receiptVerified = verifyReceipt(receipt, expectedGatewayPublicKey);
       } catch {
         // Ignore malformed receipt header
       }
@@ -1143,7 +1337,8 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     sponsored: usedSponsored,
     feeChargedUnits,
     channelId: activeChannelId,
-    commitmentSecret: activeCommitmentKeypair.secret(),
+    // LOW-3: Omit commitmentSecret when the channel was already cooperatively closed.
+    commitmentSecret: closedChannelTxHash ? undefined : activeCommitmentKeypair.secret(),
     openedNewChannel,
     closedChannelTxHash,
     closeExplorerUrl,

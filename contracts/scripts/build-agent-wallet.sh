@@ -9,6 +9,12 @@ WALLET_DIR="$ROOT_DIR/contracts/agent-wallet"
 FACTORY_DIR="$ROOT_DIR/contracts/agent-wallet-factory"
 CLI="${CHAIN_CLI:-stellar}"
 
+# LOW-1: Validate CHAIN_CLI against trusted binary basenames (stellar / soroban)
+CLI_BASE="$(basename -- "$CLI")"
+if [ "$CLI_BASE" != "stellar" ] && [ "$CLI_BASE" != "soroban" ]; then
+  echo "Error: CHAIN_CLI must refer to a 'stellar' or 'soroban' binary (got '$CLI')." >&2
+  exit 1
+fi
 if ! command -v "$CLI" >/dev/null 2>&1; then
   echo "Error: ${CLI} CLI not found. Install Stellar CLI 30.x first." >&2
   exit 1

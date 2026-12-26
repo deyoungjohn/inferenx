@@ -20,12 +20,25 @@ if [ -z "$BIN_DIR" ]; then
   fi
 fi
 
-if [ ! -f "$CLI_DIR/dist/stellar-checkout.js" ]; then
+# Rebuild if dist/ artifacts are missing or older than TypeScript sources
+if [ ! -f "$CLI_DIR/dist/stellar-checkout.js" ] || [ ! -f "$CLI_DIR/dist/bin.js" ] || \
+   [ -n "$(find "$CLI_DIR/src" -name '*.ts' -newer "$CLI_DIR/dist/stellar-checkout.js" 2>/dev/null | head -n 1)" ]; then
   echo "Building @inferenx/cli..."
   pnpm --dir "$ROOT_DIR" --filter @inferenx/shared --filter @inferenx/sdk-client --filter @inferenx/cli run build
 fi
 
-chmod +x "$CLI_DIR/dist/stellar-checkout.js" "$CLI_DIR/dist/bin.js"
+for target in "$CLI_DIR/dist/stellar-checkout.js" "$CLI_DIR/dist/bin.js"; do
+  if [ ! -f "$target" ] || [ -L "$target" ]; then
+    echo "Error: expected regular build artifact at $target" >&2
+    exit 1
+  fi
+  if [ ! -O "$target" ]; then
+    echo "Error: refusing to install artifact not owned by current user: $target" >&2
+    exit 1
+  fi
+  chmod 0755 "$target"
+done
+
 ln -sf "$CLI_DIR/dist/stellar-checkout.js" "$BIN_DIR/stellar-checkout"
 ln -sf "$CLI_DIR/dist/bin.js" "$BIN_DIR/stellar-inferenx"
 

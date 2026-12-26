@@ -46,3 +46,19 @@ export function createPalette(enabled?: boolean): ColorPalette {
     magenta: (s: string) => wrap("35", s),       // magenta (checkpoints / tools / protocol)
   };
 }
+
+/**
+ * LOW-2 defense: strips ANSI CSI/OSC escape sequences and unsafe control characters from
+ * untrusted remote text before rendering into a styled terminal session.
+ */
+export function sanitizeTerminalText(input: string): string {
+  return input
+    // OSC sequences: ESC ] ... (BEL | ST)
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    // CSI sequences: ESC [ ... final byte
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    // Other 2-byte ESC sequences
+    .replace(/\x1b[@-Z\\-_]/g, "")
+    // Strip remaining C0/C1 control chars except \t (0x09), \n (0x0a), \r (0x0d)
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
+}

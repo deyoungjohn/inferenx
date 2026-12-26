@@ -10,7 +10,7 @@ import {
   type MppCheckpointEvent,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
-import { createPalette } from "./colors.js";
+import { createPalette, sanitizeTerminalText } from "./colors.js";
 import { defaultSessionPath, loadSession, saveSession } from "./session.js";
 import {
   defaultWalletSessionPath,
@@ -125,7 +125,9 @@ export function printCheckoutHelp(io: CheckoutCliIo): void {
       "  --dry-run                    Inspect the 402 x402/MPP challenge without paying (JSON)",
       "  --raw                        Print raw response body only to stdout (for scripting/piping)",
       "  --faucet                     Auto-fund a fresh Testnet account via Friendbot",
-      "  --network <testnet|mainnet>  Target Stellar network (auto-detected from 402 challenge if omitted)",
+      "  --allow-asset <C...>         Allow additional SEP-41 asset contract(s) (comma-separated)",
+      "  --allow-factory <C...>       Allow additional MPP channel factory contract(s) (comma-separated)",
+      "  --network <testnet|mainnet>  Target Stellar network (defaults to testnet; pass --network mainnet for Mainnet spend)",
       "  --session <path>             Persist/reuse open MPP channel (default: ~/.inferenx/session.json)",
       "",
       c.step("Plugin subcommands:"),
@@ -177,13 +179,16 @@ export async function runCheckoutCommand(
     getStr(parsed.flags, "wallet") ??
     (parsed.flags["use-wallet"] ? savedWallet?.walletContractId : undefined);
 
-  // Resolve funder / submitter keypair
+  // Resolve funder / gas-submitter keypair (CRIT-3: NEVER auto-load ownerSecret from wallet.json)
   let funderKeypair: Keypair | undefined;
   const sourceIdentity = getStr(parsed.flags, "source");
+  const submitterFile = getStr(parsed.flags, "submitter-secret-file");
   const funderFile = getStr(parsed.flags, "funder-secret-file");
   const funderDirect = getStr(parsed.flags, "funder-secret");
   if (sourceIdentity) {
     funderKeypair = resolveStellarCliIdentitySecret(sourceIdentity);
+  } else if (submitterFile) {
+    funderKeypair = Keypair.fromSecret(readFileSync(submitterFile, "utf8").trim());
   } else if (funderFile) {
     funderKeypair = Keypair.fromSecret(readFileSync(funderFile, "utf8").trim());
   } else if (funderDirect) {
@@ -199,9 +204,9 @@ export async function runCheckoutCommand(
       );
     }
     await fundViaFriendbot(funderKeypair.publicKey());
-  } else if (savedWallet?.ownerSecret && walletContractId) {
-    funderKeypair = Keypair.fromSecret(savedWallet.ownerSecret);
-  } else if (savedSession?.funderSecret) {
+  } else if (process.env.INFERENX_SUBMITTER_SECRET && walletContractId) {
+    funderKeypair = Keypair.fromSecret(process.env.INFERENX_SUBMITTER_SECRET);
+  } else if (savedSession?.funderSecret && savedSession.network === (network ?? "testnet")) {
     funderKeypair = Keypair.fromSecret(savedSession.funderSecret);
   } else if (process.env.INFERENX_FUNDER_SECRET) {
     funderKeypair = Keypair.fromSecret(process.env.INFERENX_FUNDER_SECRET);
@@ -214,6 +219,9 @@ export async function runCheckoutCommand(
   if (agentFile) {
     agentKeypair = Keypair.fromSecret(readFileSync(agentFile, "utf8").trim());
   } else if (agentDirect) {
+    io.stderr(
+      `${c.warn("[security warning]")} ${c.label("Prefer --agent-secret-file or INFERENX_AGENT_SECRET over --agent-secret.")}\n`,
+    );
     agentKeypair = Keypair.fromSecret(agentDirect);
   } else if (walletContractId && savedWallet?.agentSecret) {
     agentKeypair = Keypair.fromSecret(savedWallet.agentSecret);
@@ -242,6 +250,14 @@ export async function runCheckoutCommand(
     : undefined;
   const assetCodeFlag = getStr(parsed.flags, "asset");
   const noSponsored = Boolean(parsed.flags["no-sponsored"] || parsed.flags["self-gas"]);
+  const allowedAssets = getStr(parsed.flags, "allow-asset")
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const allowedFactories = getStr(parsed.flags, "allow-factory")
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
 
   const bufferedCheckpoints: MppCheckpointEvent[] = [];
   let streamedAnyToken = false;
@@ -279,6 +295,8 @@ export async function runCheckoutCommand(
     autoClose: Boolean(parsed.flags["auto-close"]),
     maxAmountUnits,
     dryRun,
+    allowedAssets,
+    allowedFactories,
     network,
     rpcUrl: getStr(parsed.flags, "rpc-url"),
     fetchImpl: io.fetchImpl,
@@ -302,7 +320,7 @@ export async function runCheckoutCommand(
         io.stdout(`\n${c.responseHdr("--- Model Response ---")}\n`);
         responseHeaderPrinted = true;
       }
-      io.stdout(c.responseBody(tok));
+      io.stdout(c.responseBody(sanitizeTerminalText(tok)));
     },
     onCheckpoint: (cp) => {
       // Buffer mid-stream checkpoints so model prose streams cleanly uninterrupted
@@ -345,12 +363,13 @@ export async function runCheckoutCommand(
       io.stdout(result.body.endsWith("\n") ? result.body : `${result.body}\n`);
     } else {
       io.stdout(`\n${c.responseHdr("--- Response ---")}\n`);
-      io.stdout(`${c.responseBody(result.body.trim())}\n`);
+      io.stdout(`${c.responseBody(sanitizeTerminalText(result.body.trim()))}\n`);
       io.stdout(`${c.responseHdr("----------------")}\n`);
     }
   }
 
   // Persist opened MPP channel for reuse when --auto-close is not set
+  // HIGH-5: NEVER persist funderSecret on Mainnet or when resolved from a Stellar CLI --source identity.
   if (
     result.protocol === "mpp-channel" &&
     result.openedNewChannel &&
@@ -359,15 +378,17 @@ export async function runCheckoutCommand(
     result.commitmentSecret &&
     !walletContractId
   ) {
+    const resolvedNet = result.network ?? result.challenge?.network ?? network ?? "testnet";
+    const mayPersistFunderSecret = resolvedNet === "testnet" && !sourceIdentity;
     saveSession(
       {
         gatewayUrl: targetOrigin,
-        network: result.network ?? result.challenge?.network ?? network ?? "testnet",
+        network: resolvedNet,
         channelId: result.channelId,
         assetCode:
           result.assetCode ??
           (result.challenge && "currency" in result.challenge ? result.challenge.currency : "USDC"),
-        funderSecret: funderKeypair?.secret(),
+        ...(mayPersistFunderSecret && funderKeypair ? { funderSecret: funderKeypair.secret() } : {}),
         commitmentSecret: result.commitmentSecret,
         updatedAt: new Date().toISOString(),
       },

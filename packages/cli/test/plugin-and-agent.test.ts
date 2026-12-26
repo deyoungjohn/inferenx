@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,10 +12,24 @@ import {
 import { InferenxClient } from "@inferenx/sdk-client";
 import { Keypair } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
-import { extractPartialFinishMarkdown, parseAgentActionJson } from "../src/agent.js";
+import {
+  extractPartialFinishMarkdown,
+  jailPath,
+  parseAgentActionJson,
+  redactSensitiveSecrets,
+  toolListFiles,
+  toolReadFile,
+  toolSearchCode,
+} from "../src/agent.js";
 import { parseCheckoutArgv, runCheckoutCommand } from "../src/checkout-cmd.js";
 import { runCli } from "../src/cli.js";
+import { sanitizeTerminalText } from "../src/colors.js";
 import { saveSession } from "../src/session.js";
+import {
+  saveWalletSession,
+  validateStellarIdentityName,
+  type WalletSessionState,
+} from "../src/stellar-keys.js";
 
 const CHANNEL_ID = "CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL";
 const ASSET_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
@@ -421,6 +435,85 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
       expect(report).toContain("Cryptographic Payment & Metering Audit Ledger");
       expect(report).toContain("inferenx/pixel-canvas:free");
       expect(report).toContain("(verified)");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("CRIT-3 / HIGH-2 / MED-5 / LOW-2: enforces wallet.json isolation, agent symlink/secret sandbox, CLI identity validation, and ANSI stripping", () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "inferenx-sec-test-"));
+    const workspace = join(tmpDir, "workspace");
+    const outsideSecret = join(tmpDir, "outside-secret.txt");
+    const walletJsonPath = join(tmpDir, "wallet.json");
+    try {
+      mkdirSync(workspace, { recursive: true });
+      writeFileSync(outsideSecret, "TOP_SECRET_OUTSIDE_FILE\n");
+      symlinkSync(outsideSecret, join(workspace, "escape-link.txt"));
+      writeFileSync(join(workspace, ".env"), "OPENROUTER_API_KEY=sk-or-v1-abcdefghijklmnopqrstuvwxyz123456\n");
+      writeFileSync(join(workspace, "wallet.json"), '{"agentSecret":"SAAA"}\n');
+      const fakeSecret = Keypair.random().secret();
+      writeFileSync(
+        join(workspace, "notes.md"),
+        `Normal text\nLeaked seed: ${fakeSecret}\nKey: sk-or-v1-abcdefghijklmnopqrstuvwxyz123456\n`,
+      );
+
+      // CRIT-3: saveWalletSession strips any ownerSecret even if cast at runtime
+      const ownerKp = Keypair.random();
+      const agentKp = Keypair.random();
+      saveWalletSession(
+        {
+          walletContractId: CHANNEL_ID,
+          network: "testnet",
+          gatewayUrl: "https://testnet-api.inferenx.incepture.dev",
+          ownerPublicKey: ownerKp.publicKey(),
+          ownerSecret: ownerKp.secret(),
+          agentPublicKey: agentKp.publicKey(),
+          agentSecret: agentKp.secret(),
+          dailyBudgetUnits: "50000000",
+          maxTxAmountUnits: "0",
+          windowLedgers: 17280,
+          approvedMerchants: [],
+          approvedFactories: [],
+          approvedTokens: [],
+          updatedAt: new Date().toISOString(),
+        } as WalletSessionState,
+        walletJsonPath,
+      );
+      const savedRaw = readFileSync(walletJsonPath, "utf8");
+      expect(savedRaw).not.toContain("ownerSecret");
+      expect(savedRaw).not.toContain(ownerKp.secret());
+
+      // HIGH-2: symlink escape blocked
+      expect(() => jailPath(workspace, "escape-link.txt")).toThrow(/symlink/i);
+      // HIGH-2: .env and wallet.json blocked
+      expect(() => jailPath(workspace, ".env")).toThrow(/sensitive/i);
+      expect(() => jailPath(workspace, "wallet.json")).toThrow(/sensitive/i);
+      // HIGH-2: list_files hides symlinks and sensitive dotfiles
+      const listed = toolListFiles(workspace, ".");
+      expect(listed).toContain("notes.md");
+      expect(listed).not.toContain("escape-link.txt");
+      expect(listed).not.toContain(".env");
+      expect(listed).not.toContain("wallet.json");
+      // HIGH-2: read_file & search_code redact Stellar S... secrets & API keys
+      const readOut = toolReadFile(workspace, "notes.md");
+      expect(readOut).not.toContain(fakeSecret);
+      expect(readOut).toContain("[REDACTED_STELLAR_SECRET]");
+      expect(readOut).toContain("[REDACTED_API_KEY]");
+      const searchOut = toolSearchCode(workspace, "Leaked", ".");
+      expect(searchOut).not.toContain(fakeSecret);
+      expect(searchOut).toContain("[REDACTED_STELLAR_SECRET]");
+      expect(redactSensitiveSecrets(`Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc`)).toBe(
+        "Bearer [REDACTED_TOKEN]",
+      );
+
+      // MED-5: CLI identity validation blocks option injection
+      expect(validateStellarIdentityName("inferenx-agent_1.test")).toBe("inferenx-agent_1.test");
+      expect(() => validateStellarIdentityName("--global")).toThrow(/Invalid Stellar CLI identity/i);
+      expect(() => validateStellarIdentityName("-v")).toThrow(/Invalid Stellar CLI identity/i);
+
+      // LOW-2: ANSI CSI & OSC clipboard sequences stripped
+      const dirty = "Hello \x1b]52;c;ZXZpbA==\x07\x1b[31mWorld\x1b[0m\nLine 2";
+      expect(sanitizeTerminalText(dirty)).toBe("Hello World\nLine 2");
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

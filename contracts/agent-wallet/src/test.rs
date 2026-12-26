@@ -557,3 +557,246 @@ fn test_flattened_factory_open_with_constructor_and_transfer_subcontexts() {
         Err(Ok(WalletError::MerchantNotApproved))
     );
 }
+
+#[test]
+fn test_high1_refund_waiting_period_ceiling_and_ctor_matching() {
+    let f = setup(10_000_000, 6_000_000, 17_280);
+    let payload = BytesN::from_array(&f.env, &[31u8; 32]);
+    let agent_sig: Val = sign_payload(&f.env, &f.agent_sk, &payload).into_val(&f.env);
+    let salt = BytesN::from_array(&f.env, &[21u8; 32]);
+    let (_ck_sk, commit_pk) = make_key(&f.env, 15);
+    let (_ck_sk2, other_commit_pk) = make_key(&f.env, 16);
+
+    // 1. refund_waiting_period = u32::MAX (680 years) -> REJECTED (RefundWaitTooLong)
+    let freeze_ctx = Vec::from_array(
+        &f.env,
+        [make_open_ctx(
+            &f.env,
+            &f.factory_id,
+            &salt,
+            &f.token_id,
+            &f.wallet_id,
+            &commit_pk,
+            &f.merchant,
+            1_000_000,
+            u32::MAX,
+        )],
+    );
+    assert_eq!(
+        f.env.try_invoke_contract_check_auth::<WalletError>(&f.wallet_id, &payload, agent_sig, &freeze_ctx),
+        Err(Ok(WalletError::RefundWaitTooLong))
+    );
+
+    // 2. refund_waiting_period = 0 -> REJECTED (RefundWaitTooLong)
+    let zero_wait_ctx = Vec::from_array(
+        &f.env,
+        [make_open_ctx(
+            &f.env,
+            &f.factory_id,
+            &salt,
+            &f.token_id,
+            &f.wallet_id,
+            &commit_pk,
+            &f.merchant,
+            1_000_000,
+            0,
+        )],
+    );
+    assert_eq!(
+        f.env.try_invoke_contract_check_auth::<WalletError>(&f.wallet_id, &payload, agent_sig, &zero_wait_ctx),
+        Err(Ok(WalletError::RefundWaitTooLong))
+    );
+
+    // 3. Mismatched commitment_key or refund_waiting_period in __constructor -> REJECTED (ActionNotAllowed)
+    use soroban_sdk::xdr::ToXdr;
+    let dep_salt: BytesN<32> = f
+        .env
+        .crypto()
+        .sha256(&crate::DeploymentSaltPreimage(f.wallet_id.clone(), salt.clone()).to_xdr(&f.env))
+        .into();
+    let expected_channel = f
+        .env
+        .deployer()
+        .with_address(f.factory_id.clone(), dep_salt)
+        .deployed_address();
+
+    let tampered_ctor = Vec::from_array(
+        &f.env,
+        [
+            make_open_ctx(
+                &f.env,
+                &f.factory_id,
+                &salt,
+                &f.token_id,
+                &f.wallet_id,
+                &commit_pk,
+                &f.merchant,
+                1_000_000,
+                100,
+            ),
+            Context::Contract(ContractContext {
+                contract: expected_channel,
+                fn_name: Symbol::new(&f.env, "__constructor"),
+                args: (
+                    f.token_id.clone(),
+                    f.wallet_id.clone(),
+                    other_commit_pk, // tampered!
+                    f.merchant.clone(),
+                    1_000_000i128,
+                    100u32,
+                )
+                    .into_val(&f.env),
+            }),
+        ],
+    );
+    assert_eq!(
+        f.env.try_invoke_contract_check_auth::<WalletError>(&f.wallet_id, &payload, agent_sig, &tampered_ctor),
+        Err(Ok(WalletError::ActionNotAllowed))
+    );
+}
+
+#[test]
+fn test_high4_per_token_budget_isolation() {
+    let f = setup(10_000_000, 10_000_000, 17_280);
+    f.env.mock_all_auths();
+
+    // Add a second token (e.g. USDC with tight 2_000_000 daily budget vs token_id's 10_000_000)
+    let (token2_id, _, _) = create_token(&f.env);
+    f.wallet.approve_token(&token2_id);
+    f.wallet.set_token_budget(&token2_id, &2_000_000, &1_500_000);
+
+    let payload = BytesN::from_array(&f.env, &[44u8; 32]);
+    let agent_sig: Val = sign_payload(&f.env, &f.agent_sk, &payload).into_val(&f.env);
+
+    // 1. Spend 8_000_000 of token1 -> succeeds (within token1's 10_000_000 budget)
+    let t1_ctx = Vec::from_array(
+        &f.env,
+        [make_transfer_ctx(&f.env, &f.token_id, &f.wallet_id, &f.merchant, 8_000_000)],
+    );
+    assert!(f
+        .env
+        .try_invoke_contract_check_auth::<WalletError>(&f.wallet_id, &payload, agent_sig, &t1_ctx)
+        .is_ok());
+    assert_eq!(f.wallet.token_spent_in_window(&f.token_id), 8_000_000);
+    assert_eq!(f.wallet.token_spent_in_window(&token2_id), 0);
+
+    // 2. Spend 1_600_000 of token2 -> REJECTED (PerTxLimitExceeded for token2's 1_500_000 cap)
+    let t2_over_tx = Vec::from_array(
+        &f.env,
+        [make_transfer_ctx(&f.env, &token2_id, &f.wallet_id, &f.merchant, 1_600_000)],
+    );
+    assert_eq!(
+        f.env.try_invoke_contract_check_auth::<WalletError>(&f.wallet_id, &payload, agent_sig, &t2_over_tx),
+        Err(Ok(WalletError::PerTxLimitExceeded))
+    );
+
+    // 3. Spend 1_500_000 of token2 -> succeeds, then +600_000 -> DailyBudgetExceeded (2.1M > 2.0M)
+    let t2_ok = Vec::from_array(
+        &f.env,
+        [make_transfer_ctx(&f.env, &token2_id, &f.wallet_id, &f.merchant, 1_500_000)],
+    );
+    assert!(f
+        .env
+        .try_invoke_contract_check_auth::<WalletError>(&f.wallet_id, &payload, agent_sig, &t2_ok)
+        .is_ok());
+
+    let t2_over_daily = Vec::from_array(
+        &f.env,
+        [make_transfer_ctx(&f.env, &token2_id, &f.wallet_id, &f.merchant, 600_000)],
+    );
+    assert_eq!(
+        f.env.try_invoke_contract_check_auth::<WalletError>(&f.wallet_id, &payload, agent_sig, &t2_over_daily),
+        Err(Ok(WalletError::DailyBudgetExceeded))
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #15)")]
+fn test_med2_constructor_rejects_owner_eq_agent() {
+    let env = Env::default();
+    let (_owner_sk, owner_pk) = make_key(&env, 10);
+    let empty: Vec<Address> = Vec::new(&env);
+    env.register(
+        AgentWallet,
+        (&owner_pk, &owner_pk, &1000i128, &0i128, &100u32, &empty, &empty, &empty),
+    );
+}
+
+#[test]
+#[should_panic(expected = "Error(Contract, #15)")]
+fn test_med2_constructor_rejects_zero_key() {
+    let env = Env::default();
+    let (_agent_sk, agent_pk) = make_key(&env, 11);
+    let zero_pk = BytesN::from_array(&env, &[0u8; 32]);
+    let empty: Vec<Address> = Vec::new(&env);
+    env.register(
+        AgentWallet,
+        (&zero_pk, &agent_pk, &1000i128, &0i128, &100u32, &empty, &empty, &empty),
+    );
+}
+
+#[test]
+fn test_med2_set_agent_and_2step_owner_transfer() {
+    let env = Env::default();
+    let (owner_sk, owner_pk) = make_key(&env, 10);
+    let (agent_sk, agent_pk) = make_key(&env, 11);
+    let (new_owner_sk, new_owner_pk) = make_key(&env, 12);
+    let empty: Vec<Address> = Vec::new(&env);
+
+    // Valid wallet + 2-step owner transfer
+    let wallet_id = env.register(
+        AgentWallet,
+        (&owner_pk, &agent_pk, &1000i128, &0i128, &100u32, &empty, &empty, &empty),
+    );
+    let wallet = AgentWalletClient::new(&env, &wallet_id);
+    env.mock_all_auths();
+
+    // set_agent(owner) rejected
+    assert_eq!(wallet.try_set_agent(&owner_pk), Err(Ok(WalletError::InvalidKey)));
+    // propose_owner(agent) rejected
+    assert_eq!(wallet.try_propose_owner(&agent_pk), Err(Ok(WalletError::InvalidKey)));
+
+    // Valid propose_owner(new_owner_pk)
+    wallet.propose_owner(&new_owner_pk);
+    assert_eq!(wallet.pending_owner(), Some(new_owner_pk.clone()));
+
+    let payload = BytesN::from_array(&env, &[77u8; 32]);
+    let pending_sig: Val = sign_payload(&env, &new_owner_sk, &payload).into_val(&env);
+    let agent_sig: Val = sign_payload(&env, &agent_sk, &payload).into_val(&env);
+
+    // Pending owner CANNOT call set_paused (only accept_owner!)
+    let pause_ctx = Vec::from_array(
+        &env,
+        [Context::Contract(ContractContext {
+            contract: wallet_id.clone(),
+            fn_name: Symbol::new(&env, "set_paused"),
+            args: (true,).into_val(&env),
+        })],
+    );
+    assert_eq!(
+        env.try_invoke_contract_check_auth::<WalletError>(&wallet_id, &payload, pending_sig, &pause_ctx),
+        Err(Ok(WalletError::ActionNotAllowed))
+    );
+
+    // Pending owner CAN authorize accept_owner(), agent CANNOT
+    let accept_ctx = Vec::from_array(
+        &env,
+        [Context::Contract(ContractContext {
+            contract: wallet_id.clone(),
+            fn_name: Symbol::new(&env, "accept_owner"),
+            args: Vec::new(&env),
+        })],
+    );
+    assert_eq!(
+        env.try_invoke_contract_check_auth::<WalletError>(&wallet_id, &payload, agent_sig, &accept_ctx),
+        Err(Ok(WalletError::ActionNotAllowed))
+    );
+    assert!(env
+        .try_invoke_contract_check_auth::<WalletError>(&wallet_id, &payload, pending_sig, &accept_ctx)
+        .is_ok());
+
+    wallet.accept_owner();
+    assert_eq!(wallet.owner(), new_owner_pk);
+    assert_eq!(wallet.pending_owner(), None);
+    let _ = owner_sk;
+}

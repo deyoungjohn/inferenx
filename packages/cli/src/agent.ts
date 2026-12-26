@@ -1,5 +1,14 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import {
   InferenxClient,
   defaultRpcConfig,
@@ -18,7 +27,7 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
-import { createPalette } from "./colors.js";
+import { createPalette, sanitizeTerminalText } from "./colors.js";
 import { defaultSessionPath, loadSession } from "./session.js";
 import {
   defaultWalletSessionPath,
@@ -78,23 +87,82 @@ function getStr(flags: Record<string, string | boolean>, key: string, fallback?:
   return typeof v === "string" ? v : fallback;
 }
 
-function jailPath(workspaceRoot: string, userPath: string): string {
-  const root = resolve(workspaceRoot);
-  const candidate = resolve(root, userPath || ".");
-  if (candidate !== root && !candidate.startsWith(root + sep)) {
-    throw new Error(`Path "${userPath}" escapes sandbox workspace "${root}".`);
+const SENSITIVE_BASENAME_PATTERNS: ReadonlyArray<RegExp> = [
+  /^\.env(\..+)?$/i,
+  /\.env$/i,
+  /\.(pem|key|p12|pfx|jks|keystore)$/i,
+  /^(wallet|session)\.json$/i,
+  /^\.(npmrc|netrc|pypirc|htpasswd|pgpass)$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i,
+  /^secrets?\.(json|ya?ml|toml|txt|ini|cfg)$/i,
+  /credentials\.(json|ya?ml|toml|txt|ini)$/i,
+  /^\.cloud-mode\.env$/i,
+];
+
+const SENSITIVE_DIR_SEGMENTS = new Set([".ssh", ".aws", ".gnupg", ".inferenx", ".kube"]);
+
+export function isSensitiveWorkspacePath(relOrAbsPath: string): boolean {
+  const parts = relOrAbsPath.split(/[\\/]+/).filter(Boolean);
+  for (const part of parts) {
+    if (SENSITIVE_DIR_SEGMENTS.has(part.toLowerCase())) {
+      return true;
+    }
+  }
+  const base = basename(relOrAbsPath);
+  return SENSITIVE_BASENAME_PATTERNS.some((re) => re.test(base));
+}
+
+export function redactSensitiveSecrets(text: string): string {
+  return text
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]")
+    .replace(/\bS[A-Z2-7]{55}\b/g, "[REDACTED_STELLAR_SECRET]")
+    .replace(/\bsk-(?:or-v1-|proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_API_KEY]")
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[REDACTED_GITHUB_TOKEN]")
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED_AWS_KEY]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{20,}\b/gi, "Bearer [REDACTED_TOKEN]");
+}
+
+/**
+ * HIGH-2 defense: resolves canonical real paths via `realpathSync` to defeat symlink escapes
+ * and rejects sensitive dotfiles/credential files.
+ */
+export function jailPath(workspaceRoot: string, userPath: string): string {
+  const lexicalRoot = resolve(workspaceRoot);
+  const canonicalRoot = existsSync(lexicalRoot) ? realpathSync(lexicalRoot) : lexicalRoot;
+  const candidate = resolve(canonicalRoot, userPath || ".");
+  if (candidate !== canonicalRoot && !candidate.startsWith(canonicalRoot + sep)) {
+    throw new Error(`Path "${userPath}" escapes sandbox workspace "${canonicalRoot}".`);
+  }
+  if (existsSync(candidate)) {
+    const lst = lstatSync(candidate);
+    if (lst.isSymbolicLink()) {
+      throw new Error(`Security block: symlink "${userPath}" is not permitted inside agent sandbox.`);
+    }
+    const realCandidate = realpathSync(candidate);
+    if (realCandidate !== canonicalRoot && !realCandidate.startsWith(canonicalRoot + sep)) {
+      throw new Error(`Security block: canonical path of "${userPath}" escapes sandbox workspace.`);
+    }
+    const rel = relative(canonicalRoot, realCandidate);
+    if (rel && isSensitiveWorkspacePath(rel)) {
+      throw new Error(`Security block: reading sensitive file "${rel}" is prohibited in agent sandbox.`);
+    }
+    return realCandidate;
+  }
+  const relLex = relative(canonicalRoot, candidate);
+  if (relLex && isSensitiveWorkspacePath(relLex)) {
+    throw new Error(`Security block: accessing sensitive path "${relLex}" is prohibited in agent sandbox.`);
   }
   return candidate;
 }
 
-function toolListFiles(workspaceRoot: string, dirArg: string): string {
+export function toolListFiles(workspaceRoot: string, dirArg: string): string {
   const target = jailPath(workspaceRoot, dirArg || ".");
   if (!existsSync(target)) return `Directory not found: ${dirArg}`;
   const stat = statSync(target);
   if (!stat.isDirectory()) return `Not a directory: ${dirArg}`;
 
   const entries = readdirSync(target, { withFileTypes: true })
-    .filter((d) => !IGNORED_DIRS.has(d.name))
+    .filter((d) => !IGNORED_DIRS.has(d.name) && !d.isSymbolicLink() && !isSensitiveWorkspacePath(d.name))
     .sort((a, b) => a.name.localeCompare(b.name))
     .slice(0, 80);
 
@@ -106,7 +174,7 @@ function toolListFiles(workspaceRoot: string, dirArg: string): string {
     .join("\n") || "(empty directory)";
 }
 
-function toolReadFile(
+export function toolReadFile(
   workspaceRoot: string,
   fileArg: string,
   startLineRaw?: unknown,
@@ -116,7 +184,7 @@ function toolReadFile(
   if (!existsSync(target)) return `File not found: ${fileArg}`;
   const stat = statSync(target);
   if (!stat.isFile()) return `Not a regular file: ${fileArg}`;
-  const raw = readFileSync(target, "utf8");
+  const raw = redactSensitiveSecrets(readFileSync(target, "utf8"));
   const lines = raw.split("\n");
   const start = Math.max(1, Number(startLineRaw) || 1);
   const end = Math.min(lines.length, Math.max(start, Number(endLineRaw) || start + 260));
@@ -126,10 +194,11 @@ function toolReadFile(
   return `File: ${relative(workspaceRoot, target)} (lines ${start}-${start + slice.length - 1} of ${lines.length})\n${clipped}`;
 }
 
-function toolSearchCode(workspaceRoot: string, query: string, dirArg: string): string {
+export function toolSearchCode(workspaceRoot: string, query: string, dirArg: string): string {
   const needle = query.trim().toLowerCase();
   if (!needle) return "Empty search query.";
   const root = jailPath(workspaceRoot, dirArg || ".");
+  const canonicalRoot = existsSync(resolve(workspaceRoot)) ? realpathSync(resolve(workspaceRoot)) : resolve(workspaceRoot);
   const matches: string[] = [];
   const textExts = new Set([".ts", ".tsx", ".js", ".mjs", ".rs", ".toml", ".json", ".md", ".sh", ".yml", ".yaml"]);
 
@@ -143,18 +212,22 @@ function toolSearchCode(workspaceRoot: string, query: string, dirArg: string): s
     }
     for (const item of items) {
       if (matches.length >= 40) break;
-      if (IGNORED_DIRS.has(item.name)) continue;
+      if (IGNORED_DIRS.has(item.name) || item.isSymbolicLink() || isSensitiveWorkspacePath(item.name)) continue;
       const full = join(dir, item.name);
+      const rel = relative(canonicalRoot, full);
+      if (isSensitiveWorkspacePath(rel)) continue;
       if (item.isDirectory()) {
         walk(full, depth + 1);
       } else if (item.isFile() && textExts.has(extname(item.name).toLowerCase())) {
         try {
-          const st = statSync(full);
+          const realFile = realpathSync(full);
+          if (realFile !== canonicalRoot && !realFile.startsWith(canonicalRoot + sep)) continue;
+          const st = statSync(realFile);
           if (st.size > 256_000) continue;
-          const lines = readFileSync(full, "utf8").split("\n");
+          const lines = redactSensitiveSecrets(readFileSync(realFile, "utf8")).split("\n");
           for (let i = 0; i < lines.length; i += 1) {
             if (lines[i]!.toLowerCase().includes(needle)) {
-              matches.push(`${relative(workspaceRoot, full)}:${i + 1}: ${lines[i]!.trim().slice(0, 160)}`);
+              matches.push(`${rel}:${i + 1}: ${lines[i]!.trim().slice(0, 160)}`);
               if (matches.length >= 40) break;
             }
           }
@@ -503,13 +576,17 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       }
       const agentKp = Keypair.fromSecret(agentSecret);
 
+      // CRIT-3: Never auto-load Owner secret into the autonomous agent runtime.
+      // Use a dedicated gas-only submitter (--source, --submitter-secret-file, or --faucet on testnet).
       let submitterKp: Keypair | null = null;
       if (getStr(flags, "source")) {
         submitterKp = resolveStellarCliIdentitySecret(getStr(flags, "source")!);
+      } else if (getStr(flags, "submitter-secret-file")) {
+        submitterKp = Keypair.fromSecret(readFileSync(getStr(flags, "submitter-secret-file")!, "utf8").trim());
       } else if (getStr(flags, "funder-secret-file")) {
         submitterKp = Keypair.fromSecret(readFileSync(getStr(flags, "funder-secret-file")!, "utf8").trim());
-      } else if (savedWallet?.ownerSecret) {
-        submitterKp = Keypair.fromSecret(savedWallet.ownerSecret);
+      } else if (process.env.INFERENX_SUBMITTER_SECRET) {
+        submitterKp = Keypair.fromSecret(process.env.INFERENX_SUBMITTER_SECRET);
       } else if (process.env.INFERENX_FUNDER_SECRET) {
         submitterKp = Keypair.fromSecret(process.env.INFERENX_FUNDER_SECRET);
       } else if (flags.faucet && network === "testnet") {
@@ -520,7 +597,9 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
         await fundViaFriendbot(submitterKp.publicKey());
       }
       if (!submitterKp) {
-        throw new Error("Smart Account channel open requires a gas submitter (--source, saved wallet owner, or --faucet on testnet).");
+        throw new Error(
+          "Smart Account channel open requires a dedicated gas submitter (--source <id>, --submitter-secret-file, INFERENX_SUBMITTER_SECRET, or --faucet on testnet).",
+        );
       }
 
       // Optional live on-chain guardrail probe proof
@@ -731,6 +810,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
             temperature: 0.2,
             maxCostUnitsPerRequest: remainingCap,
             maxDeltaUnitsPerCheckpoint: remainingCap,
+            expectedGatewayPublicKey: recipientPublicKey || undefined,
           }),
         );
         if (result.content.trim().length === 0) {
@@ -740,8 +820,9 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       } catch (err) {
         lastErr = err;
         if (attempt + 1 < modelsToTry.length) {
+          const safeMsg = sanitizeTerminalText(err instanceof Error ? err.message : String(err));
           io.stderr(
-            `   ${c.warn(`[retry ${label}]`)} ${c.label(`${err instanceof Error ? err.message : String(err)}; retrying in 3s…`)}\n`,
+            `   ${c.warn(`[retry ${label}]`)} ${c.label(`${safeMsg}; retrying in 3s…`)}\n`,
           );
           await new Promise((r) => setTimeout(r, 3_000));
         }
@@ -783,7 +864,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       modelUsed = turn.modelUsed;
     } catch (err) {
       io.stderr(
-        `   ${c.warn(`[step ${step}/${maxSteps} warn]`)} ${c.label(`${err instanceof Error ? err.message : String(err)}; moving to final synthesis.`)}\n`,
+        `   ${c.warn(`[step ${step}/${maxSteps} warn]`)} ${c.label(`${sanitizeTerminalText(err instanceof Error ? err.message : String(err))}; moving to final synthesis.`)}\n`,
       );
       break;
     }
@@ -927,6 +1008,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
             prompt: imgPrompt || "Clean technical diagram of Stellar MPP payment channels",
             maxCostUnitsPerRequest: rem,
             maxDeltaUnitsPerCheckpoint: rem,
+            expectedGatewayPublicKey: recipientPublicKey || undefined,
           });
           const imgCost = BigInt(imgRes.usage.cost_units);
           totalSpentUnits += imgCost;
@@ -962,7 +1044,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
 
     messages.push({
       role: "user",
-      content: `Tool result (${action.tool}):\n${toolOutput.slice(0, 14_000)}`,
+      content: `Tool result (${action.tool}):\n${redactSensitiveSecrets(toolOutput).slice(0, 14_000)}`,
     });
   }
 
@@ -1014,7 +1096,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
         }
       } catch (err) {
         io.stderr(
-          `   ${c.warn("[synthesis warn]")} ${c.label(err instanceof Error ? err.message : String(err))}\n`,
+          `   ${c.warn("[synthesis warn]")} ${c.label(sanitizeTerminalText(err instanceof Error ? err.message : String(err)))}\n`,
         );
       }
     }

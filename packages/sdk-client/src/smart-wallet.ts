@@ -36,6 +36,9 @@ export const AGENT_WALLET_ERROR_CODES: Record<number, string> = {
   11: "AmountOverflow",
   12: "InvalidWindow",
   13: "ChannelNotOwned",
+  14: "RefundWaitTooLong",
+  15: "InvalidKey",
+  16: "NoPendingOwner",
 };
 
 export interface ParsedAgentWalletError {
@@ -102,19 +105,103 @@ export function parseAgentWalletError(
   return { raw: rawError };
 }
 
+function extractAuthCredentialType(entry: xdr.SorobanAuthorizationEntry): string {
+  const creds = (
+    typeof (entry as unknown as { credentials?: () => unknown }).credentials === "function"
+      ? (entry as unknown as { credentials: () => unknown }).credentials()
+      : entry.credentials
+  ) as { type?: string; switch?: () => { name?: string } } | undefined;
+  return creds?.type ?? creds?.switch?.()?.name ?? "";
+}
+
 function extractAuthCredentialAddress(entry: xdr.SorobanAuthorizationEntry): string | null {
-  const creds = entry.credentials as unknown as {
+  const creds = (
+    typeof (entry as unknown as { credentials?: () => unknown }).credentials === "function"
+      ? (entry as unknown as { credentials: () => unknown }).credentials()
+      : entry.credentials
+  ) as {
     type?: string;
     address?: { address?: xdr.ScAddress };
     addressV2?: { address?: xdr.ScAddress };
-  };
-  if (creds.type === "sorobanCredentialsAddress" && creds.address?.address) {
+  } | undefined;
+  if (creds?.type === "sorobanCredentialsAddress" && creds.address?.address) {
     return Address.fromScAddress(creds.address.address).toString();
   }
-  if (creds.type === "sorobanCredentialsAddressV2" && creds.addressV2?.address) {
+  if (creds?.type === "sorobanCredentialsAddressV2" && creds.addressV2?.address) {
     return Address.fromScAddress(creds.addressV2.address).toString();
   }
   return null;
+}
+
+/**
+ * CRIT-1 defense: verifies that RPC-returned `sim.result.auth` entries NEVER request
+ * `SourceAccount` authorization (protecting the outer gas submitter) and that every
+ * authorization entry for `walletContractId` matches the exact intended `InvokeContractArgs`
+ * of `expectedHostFunction` verbatim.
+ */
+export function verifySmartWalletSimulationAuth(
+  rawAuthEntries: ReadonlyArray<xdr.SorobanAuthorizationEntry>,
+  walletContractId: string,
+  expectedHostFunction: xdr.HostFunction,
+): void {
+  const hfAny = expectedHostFunction as unknown as {
+    type?: string;
+    invokeContract?: xdr.InvokeContractArgs | (() => xdr.InvokeContractArgs);
+    value?: () => xdr.InvokeContractArgs;
+  };
+  const expectedInvokeArgs =
+    typeof hfAny.invokeContract === "function"
+      ? hfAny.invokeContract()
+      : hfAny.invokeContract ?? (typeof hfAny.value === "function" ? hfAny.value() : undefined);
+  if (!expectedInvokeArgs) {
+    throw new Error("Expected invokeContract host function for Smart Account authorization check.");
+  }
+  const expectedXdrB64 = expectedInvokeArgs.toXDR("base64");
+
+  for (const entry of rawAuthEntries) {
+    const credType = extractAuthCredentialType(entry);
+    if (credType === "sorobanCredentialsSourceAccount") {
+      throw new Error(
+        "Security violation: RPC simulation requested SourceAccount authorization on a Smart Account transaction. Aborting to protect gas submitter.",
+      );
+    }
+
+    const entryAddr = extractAuthCredentialAddress(entry);
+    if (entryAddr !== walletContractId) {
+      continue;
+    }
+
+    const rootInv = (
+      typeof (entry as unknown as { rootInvocation?: () => xdr.SorobanAuthorizedInvocation }).rootInvocation === "function"
+        ? (entry as unknown as { rootInvocation: () => xdr.SorobanAuthorizedInvocation }).rootInvocation()
+        : (entry as unknown as { rootInvocation: xdr.SorobanAuthorizedInvocation }).rootInvocation
+    ) as unknown as {
+      function?: (() => unknown) | unknown;
+    };
+
+    const authFn = (
+      typeof rootInv?.function === "function" ? rootInv.function() : rootInv?.function
+    ) as {
+      type?: string;
+      switch?: () => { name?: string };
+      contractFn?: xdr.InvokeContractArgs | (() => xdr.InvokeContractArgs);
+      value?: () => xdr.InvokeContractArgs;
+    } | undefined;
+
+    const fnSwitch = authFn?.type ?? authFn?.switch?.()?.name;
+    const actualArgs =
+      fnSwitch === "sorobanAuthorizedFunctionTypeContractFn"
+        ? typeof authFn?.contractFn === "function"
+          ? authFn.contractFn()
+          : authFn?.contractFn ?? (typeof authFn?.value === "function" ? authFn.value() : undefined)
+        : undefined;
+
+    if (!actualArgs || actualArgs.toXDR("base64") !== expectedXdrB64) {
+      throw new Error(
+        "Security violation: RPC simulation returned a SorobanAuthorizationEntry for the Smart Account that does not match the intended contract call.",
+      );
+    }
+  }
 }
 
 export interface AgentWalletState {
@@ -300,6 +387,10 @@ export async function prepareSignedSmartWalletTransaction(params: {
   const latestLedger = sim1.latestLedger;
   const validUntilLedgerSeq = latestLedger + (params.expirationLedgers ?? 60);
   const rawAuthEntries = sim1.result?.auth ?? [];
+  const hostFunction = extractInvokeHostFunction(params.operation);
+
+  // CRIT-1: strictly verify RPC-returned auth entries match the intended operation before signing.
+  verifySmartWalletSimulationAuth(rawAuthEntries, params.walletContractId, hostFunction);
 
   const signedAuthEntries = await Promise.all(
     rawAuthEntries.map(async (entry) => {
@@ -319,7 +410,6 @@ export async function prepareSignedSmartWalletTransaction(params: {
     }),
   );
 
-  const hostFunction = extractInvokeHostFunction(params.operation);
   const freshAccount = await server.getAccount(params.submitterPublicKey);
   const txWithSignedAuth = new TransactionBuilder(freshAccount, {
     fee: baseFee,
@@ -751,18 +841,9 @@ export function buildCreateSmartWalletOperation(params: {
     nativeToScVal(params.dailyBudgetUnits, { type: "i128" }),
     nativeToScVal(params.maxTxAmountUnits ?? 0n, { type: "i128" }),
     nativeToScVal(params.windowLedgers ?? 17_280, { type: "u32" }),
-    nativeToScVal(
-      params.approvedMerchants.map((a) => new Address(a)),
-      { type: "vec" },
-    ),
-    nativeToScVal(
-      params.approvedFactories.map((a) => new Address(a)),
-      { type: "vec" },
-    ),
-    nativeToScVal(
-      params.approvedTokens.map((a) => new Address(a)),
-      { type: "vec" },
-    ),
+    xdr.ScVal.scvVec(params.approvedMerchants.map((a) => new Address(a).toScVal())),
+    xdr.ScVal.scvVec(params.approvedFactories.map((a) => new Address(a).toScVal())),
+    xdr.ScVal.scvVec(params.approvedTokens.map((a) => new Address(a).toScVal())),
   );
   return { operation, salt };
 }

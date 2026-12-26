@@ -1,0 +1,312 @@
+import {
+  MAINNET_STABLECOINS,
+  TESTNET_ASSETS,
+  parseDecimalToUnits,
+  type L1Network,
+} from "@inferenx/shared";
+import { Keypair } from "@stellar/stellar-sdk";
+import { InferenxClient, type InferenxClientOptions } from "./client.js";
+
+export interface InferenxAgentPluginConfig {
+  /** Inferenx gateway URL (defaults to Mainnet `https://api.inferenx.incepture.dev`). */
+  gatewayUrl?: string;
+  /** Stellar network (`mainnet` | `testnet`). Defaults to `mainnet`. */
+  network?: L1Network;
+  /** Optional pre-opened channel ID (`C...`). Can also be opened dynamically via `INFERENX_OPEN_CHANNEL`. */
+  channelId?: string;
+  /** Optional Stellar funder secret (`S...`) for opening, topping up, or disputing channels. */
+  funderSecret?: string;
+  /** Optional scoped commitment secret (`S...`) for signing inference checkpoints. */
+  commitmentSecret?: string;
+  /** Default model for `INFERENX_CHAT` (defaults to `openai/gpt-4o-mini`). */
+  defaultModel?: string;
+  /** Default image model for `INFERENX_GENERATE_IMAGE`. */
+  defaultImageModel?: string;
+  /** Use native Stellar Fee-Bumped `Factory::open` (0 XLM gas) when opening channels. */
+  sponsoredOpenByDefault?: boolean;
+  /** Optional pre-configured InferenxClient (useful for testing or custom RPCs). */
+  client?: InferenxClient;
+  clientOptions?: Omit<InferenxClientOptions, "gatewayUrl" | "network">;
+}
+
+export interface AgentToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  execute: (args: Record<string, unknown>) => Promise<Record<string, unknown>>;
+}
+
+/**
+ * ElizaOS-compatible Action shape (also directly adaptable to Daydreams,
+ * Stellar Agent Kit, Mastra, and LangChain JS DynamicStructuredTool).
+ */
+export interface ElizaCompatibleAction {
+  name: string;
+  similes: string[];
+  description: string;
+  validate: () => Promise<boolean>;
+  handler: (params: Record<string, unknown>) => Promise<{
+    success: boolean;
+    text: string;
+    data?: Record<string, unknown>;
+  }>;
+}
+
+export interface InferenxElizaPlugin {
+  name: string;
+  description: string;
+  actions: ElizaCompatibleAction[];
+  tools: AgentToolDefinition[];
+}
+
+/**
+ * Creates framework-agnostic tool definitions + ElizaOS-compatible actions
+ * that let Web3-native AI agents (ElizaOS, Daydreams, Rig, Stellar Agent Kit)
+ * fund and consume 480+ LLM & image models directly from their Stellar wallet.
+ */
+export function createInferenxAgentPlugin(
+  config: InferenxAgentPluginConfig = {},
+): InferenxElizaPlugin {
+  const gatewayUrl = (config.gatewayUrl ?? "https://api.inferenx.incepture.dev").replace(/\/+$/, "");
+  const network: L1Network = config.network ?? "mainnet";
+  const client =
+    config.client ??
+    new InferenxClient({
+      gatewayUrl,
+      network,
+      ...config.clientOptions,
+    });
+
+  let activeChannelId = config.channelId ?? "";
+  let activeCommitmentSecret = config.commitmentSecret ?? "";
+  const funderSecret = config.funderSecret ?? "";
+  const defaultModel = config.defaultModel ?? "openai/gpt-4o-mini";
+  const defaultImageModel =
+    config.defaultImageModel ??
+    (network === "mainnet" ? "recraft/recraft-v4.1-flash-v2" : "inferenx/pixel-canvas:free");
+
+  const openChannelTool: AgentToolDefinition = {
+    name: "INFERENX_OPEN_CHANNEL",
+    description:
+      "Open a hard-capped Stellar Soroban MPP payment channel for pay-per-token AI inference (supports zero-XLM-gas fee-bumped open on Mainnet).",
+    parameters: {
+      type: "object",
+      properties: {
+        asset: { type: "string", description: "Asset code: USDC, PYUSD, USDT0, USDe, EURC, or XLM" },
+        deposit: { type: "string", description: "Deposit amount in decimal units (e.g. '0.50')" },
+        sponsored: { type: "boolean", description: "Use native Stellar Fee-Bumped open (0 XLM gas)" },
+      },
+    },
+    async execute(args) {
+      if (!funderSecret) {
+        throw new Error("INFERENX_OPEN_CHANNEL requires funderSecret in plugin config.");
+      }
+      const assetCode = String(args.asset ?? (network === "mainnet" ? "USDC" : "XLM"));
+      const depositStr = String(args.deposit ?? (network === "mainnet" ? "0.50" : "1.0"));
+      const sponsored =
+        typeof args.sponsored === "boolean"
+          ? args.sponsored
+          : (config.sponsoredOpenByDefault ?? network === "mainnet");
+
+      const health = (await client.getHealth()) as {
+        channelFactoryContract?: string;
+        defaultAssetContract?: string;
+        gatewayRecipientPublicKey?: string;
+      };
+      const known = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
+      const matched = known.find((a) => a.code.toUpperCase() === assetCode.toUpperCase());
+      const assetContractId = matched?.contractId ?? health.defaultAssetContract ?? "";
+      if (!health.channelFactoryContract || !health.gatewayRecipientPublicKey || !assetContractId) {
+        throw new Error("Gateway /health missing factory, recipient, or asset contract metadata.");
+      }
+
+      const commitmentKeypair = activeCommitmentSecret
+        ? Keypair.fromSecret(activeCommitmentSecret)
+        : Keypair.random();
+      const opened = await client.openChannel({
+        factoryContractId: health.channelFactoryContract,
+        assetContractId,
+        assetCode: matched?.code ?? assetCode,
+        assetIssuer: matched?.issuer,
+        funderKeypair: Keypair.fromSecret(funderSecret),
+        commitmentKeypair,
+        recipientPublicKey: health.gatewayRecipientPublicKey,
+        initialDepositUnits: parseDecimalToUnits(depositStr),
+        sponsored,
+      });
+
+      activeChannelId = opened.channelId;
+      activeCommitmentSecret = commitmentKeypair.secret();
+      return {
+        channelId: opened.channelId,
+        txHash: opened.txHash,
+        explorerUrl: opened.explorerUrl,
+        contractUrl: opened.contractUrl,
+        assetCode: matched?.code ?? assetCode,
+        sponsored,
+      };
+    },
+  };
+
+  const chatTool: AgentToolDefinition = {
+    name: "INFERENX_CHAT",
+    description:
+      "Run pay-per-token AI chat inference over an active Inferenx Stellar MPP channel with verified Ed25519 receipts.",
+    parameters: {
+      type: "object",
+      required: ["prompt"],
+      properties: {
+        prompt: { type: "string", description: "User prompt to send to the model" },
+        model: { type: "string", description: "OpenRouter model ID (e.g. openai/gpt-4o-mini)" },
+        systemPrompt: { type: "string", description: "Optional system prompt" },
+        maxTokens: { type: "number", description: "Optional max output tokens" },
+        channelId: { type: "string", description: "Optional channel ID override" },
+      },
+    },
+    async execute(args) {
+      const channelId = String(args.channelId ?? activeChannelId);
+      if (!channelId || !activeCommitmentSecret) {
+        throw new Error("No active Inferenx channel. Call INFERENX_OPEN_CHANNEL or pass channelId + commitmentSecret.");
+      }
+      const prompt = String(args.prompt ?? "").trim();
+      if (!prompt) throw new Error("prompt is required.");
+      const model = String(args.model ?? defaultModel);
+      const messages: Array<{ role: "system" | "user"; content: string }> = [];
+      if (typeof args.systemPrompt === "string" && args.systemPrompt.trim()) {
+        messages.push({ role: "system", content: args.systemPrompt.trim() });
+      }
+      messages.push({ role: "user", content: prompt });
+
+      const res = await client.chatCompletionsStream({
+        channelId,
+        commitmentKeypair: Keypair.fromSecret(activeCommitmentSecret),
+        model,
+        messages,
+        maxTokens: typeof args.maxTokens === "number" ? args.maxTokens : undefined,
+      });
+
+      return {
+        content: res.content,
+        model,
+        channelId,
+        finishReason: res.finishReason,
+        checkpoints: res.checkpoints.length,
+        receipt: res.receipt,
+        receiptVerified: res.receiptVerified,
+      };
+    },
+  };
+
+  const imageTool: AgentToolDefinition = {
+    name: "INFERENX_GENERATE_IMAGE",
+    description:
+      "Generate an AI image metered over an active Inferenx Stellar MPP payment channel.",
+    parameters: {
+      type: "object",
+      required: ["prompt"],
+      properties: {
+        prompt: { type: "string", description: "Image generation prompt" },
+        model: { type: "string", description: "Image model ID (e.g. recraft/recraft-v4.1-flash-v2)" },
+        channelId: { type: "string", description: "Optional channel ID override" },
+      },
+    },
+    async execute(args) {
+      const channelId = String(args.channelId ?? activeChannelId);
+      if (!channelId || !activeCommitmentSecret) {
+        throw new Error("No active Inferenx channel. Call INFERENX_OPEN_CHANNEL or pass channelId + commitmentSecret.");
+      }
+      const prompt = String(args.prompt ?? "").trim();
+      if (!prompt) throw new Error("prompt is required.");
+      const model = String(args.model ?? defaultImageModel);
+      const res = await client.generateImage({
+        channelId,
+        commitmentKeypair: Keypair.fromSecret(activeCommitmentSecret),
+        model,
+        prompt,
+      });
+      return {
+        id: res.id,
+        model: res.model,
+        provider: res.provider,
+        images: res.data.length,
+        usage: res.usage,
+        receipt: res.receipt,
+        receiptVerified: res.receiptVerified,
+      };
+    },
+  };
+
+  const statusTool: AgentToolDefinition = {
+    name: "INFERENX_CHANNEL_STATUS",
+    description: "Inspect on-chain deposit and off-chain metered spend for an Inferenx channel.",
+    parameters: {
+      type: "object",
+      properties: {
+        channelId: { type: "string", description: "Channel ID (defaults to active channel)" },
+      },
+    },
+    async execute(args) {
+      const channelId = String(args.channelId ?? activeChannelId);
+      if (!channelId) throw new Error("channelId is required.");
+      return (await client.getChannelStatus(channelId)) as Record<string, unknown>;
+    },
+  };
+
+  const closeTool: AgentToolDefinition = {
+    name: "INFERENX_CLOSE_CHANNEL",
+    description:
+      "Cooperatively close an Inferenx Stellar MPP channel, settling metered spend and refunding unspent balance.",
+    parameters: {
+      type: "object",
+      properties: {
+        channelId: { type: "string", description: "Channel ID (defaults to active channel)" },
+      },
+    },
+    async execute(args) {
+      const channelId = String(args.channelId ?? activeChannelId);
+      if (!channelId) throw new Error("channelId is required.");
+      const kp = activeCommitmentSecret ? Keypair.fromSecret(activeCommitmentSecret) : undefined;
+      return (await client.closeChannel(channelId, kp)) as Record<string, unknown>;
+    },
+  };
+
+  const tools = [openChannelTool, chatTool, imageTool, statusTool, closeTool];
+
+  const similesMap: Record<string, string[]> = {
+    INFERENX_OPEN_CHANNEL: ["OPEN_INFERENCE_CHANNEL", "FUND_AI_CHANNEL", "CREATE_MPP_CHANNEL"],
+    INFERENX_CHAT: ["ASK_LLM", "INFERENX_INFERENCE", "PAY_PER_TOKEN_CHAT"],
+    INFERENX_GENERATE_IMAGE: ["GENERATE_IMAGE", "CREATE_IMAGE_MPP"],
+    INFERENX_CHANNEL_STATUS: ["CHECK_AI_BUDGET", "CHANNEL_BALANCE"],
+    INFERENX_CLOSE_CHANNEL: ["CLOSE_AI_CHANNEL", "REFUND_CHANNEL"],
+  };
+
+  const actions: ElizaCompatibleAction[] = tools.map((tool) => ({
+    name: tool.name,
+    similes: similesMap[tool.name] ?? [],
+    description: tool.description,
+    validate: async () => Boolean(activeChannelId || funderSecret),
+    handler: async (params) => {
+      try {
+        const data = await tool.execute(params);
+        const text =
+          typeof data.content === "string"
+            ? data.content
+            : `${tool.name} succeeded (${JSON.stringify(data)})`;
+        return { success: true, text, data };
+      } catch (err) {
+        return {
+          success: false,
+          text: err instanceof Error ? err.message : String(err),
+        };
+      }
+    },
+  }));
+
+  return {
+    name: "@inferenx/agent-plugin",
+    description:
+      "Pay-per-token AI inference (480+ text & image models) over Stellar Soroban MPP one-way payment channels.",
+    actions,
+    tools,
+  };
+}

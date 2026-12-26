@@ -1,0 +1,58 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.deyoungjohn/inferenx",
+  "title": "Inferenx — Pay-Per-Token AI Inference over Stellar MPP Channels",
+  "description": "Autonomous pay-per-token AI inference (480+ text, vision, audio, video, and image models) settled over non-custodial Stellar Soroban MPP one-way payment channels with zero credit cards or KYC API keys.",
+  "repository": {
+    "url": "https://github.com/deyoungjohn/inferenx",
+    "source": "github"
+  },
+  "websiteUrl": "https://inferenx.incepture.dev",
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@inferenx/mcp-server",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "INFERENX_GATEWAY_URL",
+          "description": "Inferenx gateway base URL (Mainnet: https://api.inferenx.incepture.dev, Testnet: https://testnet-api.inferenx.incepture.dev)",
+          "isRequired": false,
+          "default": "https://api.inferenx.incepture.dev"
+        },
+        {
+          "name": "CHAIN_NETWORK",
+          "description": "Stellar network: mainnet or testnet",
+          "isRequired": false,
+          "default": "mainnet"
+        },
+        {
+          "name": "INFERENX_FUNDER_SECRET",
+          "description": "Optional Stellar funder secret key (S...) for opening or topping up payment channels",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "INFERENX_COMMITMENT_SECRET",
+          "description": "Optional scoped channel commitment secret key (S...) for signing off-chain checkpoints",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.inferenx.incepture.dev/mcp"
+    },
+    {
+      "type": "streamable-http",
+      "url": "https://testnet-api.inferenx.incepture.dev/mcp"
+    }
+  ]
+}

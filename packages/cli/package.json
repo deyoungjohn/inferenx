@@ -1,6 +1,28 @@
 {
   "name": "@inferenx/cli",
   "version": "0.1.0",
+  "description": "CLI and local OpenAI-compatible HTTP proxy for pay-per-token AI inference over Stellar Soroban MPP payment channels.",
+  "license": "MIT",
+  "homepage": "https://inferenx.incepture.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/deyoungjohn/inferenx.git",
+    "directory": "packages/cli"
+  },
+  "keywords": [
+    "inferenx",
+    "cli",
+    "openai-proxy",
+    "stellar",
+    "soroban",
+    "mpp",
+    "cursor",
+    "cline",
+    "aider"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "bin": {

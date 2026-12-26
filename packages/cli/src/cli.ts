@@ -11,7 +11,7 @@ import {
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import { startInferenxProxy } from "./proxy.js";
-import { defaultSessionPath, loadSession, saveSession } from "./session.js";
+import { defaultSessionPath, loadSession, saveSession, type CliSessionState } from "./session.js";
 
 export interface CliIo {
   stdout: (chunk: string) => void;
@@ -169,7 +169,7 @@ export async function runCli(
   }
 
   const rawTokenInput = (getStringFlag(flags, "token") ?? process.env.INFERENX_AGENT_TOKEN ?? "").trim();
-  const tokenSession = rawTokenInput
+  const tokenSession: CliSessionState | null = rawTokenInput
     ? (() => {
         const d = decodeAgentToken(rawTokenInput);
         return {

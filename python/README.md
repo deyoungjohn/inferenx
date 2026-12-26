@@ -37,6 +37,10 @@ resp = client.chat.completions.create(
 print(resp.choices[0].message.content)
 ```
 
+## Spend caps
+
+By default a request may spend up to 16 times its quoted worst-case price (from the model's price and `max_tokens`), with a minimum of $0.05 and a maximum of $1.00. Channels in XLM always use the maximum. Set `max_cost_units_per_request` to choose your own limit.
+
 ## LangChain / LangGraph / CrewAI
 
 Pass the same `httpx.Client(transport=InferenxTransport(...))` into `ChatOpenAI(base_url="https://api.inferenx.incepture.dev/v1", api_key="inferenx-mpp-channel", http_client=...)` (or `http_async_client=httpx.AsyncClient(transport=AsyncInferenxTransport(...))`).

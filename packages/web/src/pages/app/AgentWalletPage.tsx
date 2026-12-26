@@ -371,8 +371,8 @@ export function AgentWalletPage() {
 
       {/* 1-Click Browser Smart Account Creation */}
       <SectionCard
-        title="Create Policy-Limited Agent Wallet"
-        subtitle={`Deploy an isolated smart account in one click via factory ${shortenAddress(factoryId, 6, 4)}. Your connected wallet stays the owner; your agent only receives a capped key.`}
+        title="Create Bounded Agent Wallet"
+        subtitle="Deploy an isolated smart account in one click via the agent wallet factory contract. Your connected wallet stays the owner; your agent only receives a capped key."
         action={
           <a
             href={`https://stellar.expert/explorer/${explorerSegment}/contract/${factoryId}`}

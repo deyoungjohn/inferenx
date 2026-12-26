@@ -132,9 +132,9 @@ export function formatContextWindow(tokens: number): string {
   if (!tokens || tokens <= 0) return "—";
   if (tokens >= 1_000_000) {
     const m = tokens / 1_000_000;
-    return `${Number.isInteger(m) ? m : m.toFixed(1)}M ctx`;
+    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
   }
-  return `${Math.round(tokens / 1000)}K ctx`;
+  return `${Math.round(tokens / 1000)}K`;
 }
 
 let cachedModels: OpenRouterModel[] | null = null;

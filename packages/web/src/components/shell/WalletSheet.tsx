@@ -140,18 +140,33 @@ export function WalletSheet({
   } | null>(null);
   const navigate = useNavigate();
   const modalRef = useRef<HTMLDivElement>(null);
-  const [wallets, setWallets] = useState<WalletOption[]>([
-    { id: "extension", name: "Extension Wallet", isAvailable: false, availability: "not-installed" },
-    { id: "webwallet", name: "Web Wallet", isAvailable: true, availability: "web-popup" },
-    { id: "signer", name: "Signer Wallet", isAvailable: true, availability: "web-popup" },
-    { id: "mobile", name: "Mobile Wallet", isAvailable: false, availability: "not-installed" },
-  ]);
+  const [wallets, setWallets] = useState<WalletOption[]>([]);
 
   useEffect(() => {
     setNetwork(activeNetwork);
     const defaults = FALLBACK_ASSETS_BY_NETWORK[activeNetwork];
     setGatewayAssets(defaults);
     setSelectedAsset(defaults[0]?.code ?? "USDC");
+  }, [activeNetwork]);
+
+  // Pre-load real Stellar wallets immediately on mount / network switch so Connect Wallet
+  // shows the real wallet grid right away without flashing placeholder cards.
+  useEffect(() => {
+    let active = true;
+    getSupportedChainWallets(activeNetwork)
+      .then((list) => {
+        if (!active || !list || list.length === 0) return;
+        const featured = FEATURED_WALLET_IDS.map((id) => list.find((w) => w.id === id)).filter(
+          (w): w is WalletOption => Boolean(w),
+        );
+        setWallets(featured.length > 0 ? featured : list.slice(0, 6));
+      })
+      .catch(() => {
+        // keep current wallet list if kit query fails
+      });
+    return () => {
+      active = false;
+    };
   }, [activeNetwork]);
 
   useEffect(() => {
@@ -195,7 +210,7 @@ export function WalletSheet({
         setWallets(featured.length > 0 ? featured : list.slice(0, 6));
       })
       .catch(() => {
-        // keep default wallet options
+        // keep current wallet options
       });
 
     if (session?.mode === "wallet") {
@@ -683,14 +698,6 @@ export function WalletSheet({
             <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
               Wallets
             </p>
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => void handleOpenWalletKitModal()}
-              className="inline-flex items-center rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
-            >
-              {busy === "kit-modal" ? "Opening…" : "All Wallets (Wallet Kit)"}
-            </button>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
@@ -725,6 +732,17 @@ export function WalletSheet({
                 </button>
               );
             })}
+          </div>
+
+          <div className="mt-3 flex justify-center">
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void handleOpenWalletKitModal()}
+              className="inline-flex items-center rounded-full bg-surface-3 px-4 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
+            >
+              {busy === "kit-modal" ? "Opening…" : "More Wallets"}
+            </button>
           </div>
         </div>
 

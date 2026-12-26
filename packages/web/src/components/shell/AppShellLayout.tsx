@@ -165,7 +165,7 @@ export function AppShellLayout() {
                   <span>
                     {network === "mainnet"
                       ? "Unaudited mainnet contract — deposits are capped."
-                      : "Testnet sandbox — free models and faucet enabled."}
+                      : "Testnet mode — only free models are enabled."}
                   </span>
                 </div>
                 <div className="flex items-center gap-3">

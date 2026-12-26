@@ -1,6 +1,7 @@
 import {
   MppCheckpointEventSchema,
   SignedMppReceiptSchema,
+  calculateTokenCostUnits,
   signChannelAuthHeaders,
   verifyReceipt,
   type ChatContentPart,
@@ -126,6 +127,37 @@ export interface GenerateImageResult {
 const DEFAULT_MAX_COST_UNITS_PER_REQUEST = 10_000_000n;
 const DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT = 2_000_000n;
 
+// Default per-request cap: a multiple of the request's quoted worst-case price, within these bounds.
+// The margin is wide because one signature covers the whole channel: when separate signers share it,
+// a signer can end up authorizing its siblings' usage too, and cannot tell that from overcharging.
+const DEFAULT_COST_CAP_MULTIPLIER = 16n;
+const MIN_DEFAULT_COST_CAP_UNITS = 500_000n; // $0.05
+const GATEWAY_DEFAULT_OUTPUT_TOKENS = 2048;
+const MODEL_PRICE_CACHE_MS = 10 * 60 * 1000;
+/** Assets worth at least about $1, where USD prices are a safe upper bound in asset units. */
+const USD_PRICED_ASSETS = new Set(["USDC", "PYUSD", "USDT0", "USDE", "EURC"]);
+const MAX_402_ATTEMPTS = 12;
+
+interface CatalogEntry {
+  id?: string;
+  inputPriceUnitsPer1M?: string;
+  outputPriceUnitsPer1M?: string;
+  priceUnitsPerImage?: string;
+}
+
+/** Tracks what a single request may authorize. */
+interface SpendGuard {
+  channelId: string;
+  commitmentKeypair: Keypair;
+  /** Verified cumulative total when the request started. */
+  baselineUnits: bigint;
+  maxCostUnits: bigint;
+  maxDeltaUnits: bigint;
+  /** True when the caller set `maxCostUnitsPerRequest`. */
+  explicitCap: boolean;
+  release: () => void;
+}
+
 export class InferenxClient {
   private readonly gatewayUrl: string;
   private readonly net: RpcNetworkConfig;
@@ -136,6 +168,13 @@ export class InferenxClient {
   private readonly lastSignedUnits = new Map<string, bigint>();
   private readonly commitChains = new Map<string, Promise<unknown>>();
   private readonly inFlightStreams = new Map<string, number>();
+  /**
+   * Highest cumulative total the default caps of requests now in flight allow. Pooling them
+   * per channel keeps parallel calls from counting each other's spend against their own cap.
+   */
+  private readonly defaultSpendCeilings = new Map<string, bigint>();
+  private readonly channelAssets = new Map<string, string>();
+  private readonly catalogs = new Map<string, { at: number; data: Promise<CatalogEntry[]> }>();
 
   /**
    * Cryptographically verifies that this commitment keypair previously signed `claimedUnits`
@@ -171,6 +210,9 @@ export class InferenxClient {
     if (existing !== undefined) return existing;
     try {
       const status = await this.getChannelStatus(channelId);
+      if (typeof status.assetCode === "string") {
+        this.channelAssets.set(channelId, status.assetCode);
+      }
       const claimed = BigInt(String(status.latestCommittedUnits ?? "0"));
       const sig = typeof status.latestSignatureHex === "string" ? status.latestSignatureHex : undefined;
       if (claimed > 0n && (await this.verifyOwnedCommitmentProof(channelId, claimed, sig, commitmentKeypair))) {
@@ -217,30 +259,260 @@ export class InferenxClient {
         }));
   }
 
-  private assertWithinSpendCap(
-    channelId: string,
-    requestedCumulative: bigint,
-    requestBaselineUnits: bigint,
-    maxCostUnitsPerRequest: bigint,
-    maxDeltaUnitsPerCheckpoint: bigint,
-  ): void {
+  private assertWithinSpendCap(guard: SpendGuard, requestedCumulative: bigint): void {
     if (requestedCumulative <= 0n) {
       throw new Error(`Refusing to sign non-positive commitment (${requestedCumulative.toString()})`);
     }
-    const prevSigned = this.lastSignedUnits.get(channelId) ?? requestBaselineUnits;
+    const prevSigned = this.lastSignedUnits.get(guard.channelId) ?? guard.baselineUnits;
     const stepDelta = requestedCumulative > prevSigned ? requestedCumulative - prevSigned : 0n;
-    if (stepDelta > maxDeltaUnitsPerCheckpoint) {
+    if (stepDelta > guard.maxDeltaUnits) {
       throw new Error(
-        `Refusing to auto-sign commitment delta ${stepDelta.toString()} units (exceeds maxDeltaUnitsPerCheckpoint=${maxDeltaUnitsPerCheckpoint.toString()})`,
+        `Refusing to auto-sign commitment delta ${stepDelta.toString()} units (exceeds maxDeltaUnitsPerCheckpoint=${guard.maxDeltaUnits.toString()})`,
       );
     }
-    const requestSpend =
-      requestedCumulative > requestBaselineUnits ? requestedCumulative - requestBaselineUnits : 0n;
-    if (requestSpend > maxCostUnitsPerRequest) {
+    if (requestedCumulative > this.spendCeiling(guard)) {
+      const requestSpend = requestedCumulative - guard.baselineUnits;
       throw new Error(
-        `Refusing to auto-sign total request spend ${requestSpend.toString()} units (exceeds maxCostUnitsPerRequest=${maxCostUnitsPerRequest.toString()})`,
+        `Refusing to auto-sign total request spend ${requestSpend.toString()} units (exceeds maxCostUnitsPerRequest=${guard.maxCostUnits.toString()}${guard.explicitCap ? "" : ", the default for this model and maxTokens; set maxCostUnitsPerRequest to change it"})`,
       );
     }
+  }
+
+  private spendCeiling(guard: SpendGuard): bigint {
+    const own = guard.baselineUnits + guard.maxCostUnits;
+    if (guard.explicitCap) return own;
+    return this.defaultSpendCeilings.get(guard.channelId) ?? own;
+  }
+
+  /** Starts accounting for one request. Always call `release()` when it ends. */
+  private async openSpendGuard(params: {
+    channelId: string;
+    commitmentKeypair: Keypair;
+    path: string;
+    body: string | undefined;
+    maxCostUnitsPerRequest?: bigint;
+    maxDeltaUnitsPerCheckpoint?: bigint;
+  }): Promise<SpendGuard> {
+    const { channelId } = params;
+    this.knownCommitmentKeys.set(channelId, params.commitmentKeypair);
+    this.inFlightStreams.set(channelId, (this.inFlightStreams.get(channelId) ?? 0) + 1);
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      const remaining = (this.inFlightStreams.get(channelId) ?? 1) - 1;
+      if (remaining > 0) {
+        this.inFlightStreams.set(channelId, remaining);
+      } else {
+        this.inFlightStreams.delete(channelId);
+        this.defaultSpendCeilings.delete(channelId);
+      }
+    };
+
+    try {
+      const explicitCap = params.maxCostUnitsPerRequest !== undefined;
+      await this.hydrateVerifiedBaseline(channelId, params.commitmentKeypair);
+      const maxCostUnits =
+        params.maxCostUnitsPerRequest ??
+        (await this.estimateDefaultCostCap(channelId, params.path, params.body));
+      // Read after every await: a sibling may have signed in the meantime.
+      const baselineUnits = this.lastSignedUnits.get(channelId) ?? 0n;
+      const pooled = this.defaultSpendCeilings.get(channelId) ?? baselineUnits;
+      this.defaultSpendCeilings.set(channelId, pooled + maxCostUnits);
+      return {
+        channelId,
+        commitmentKeypair: params.commitmentKeypair,
+        baselineUnits,
+        maxCostUnits,
+        maxDeltaUnits: params.maxDeltaUnitsPerCheckpoint ?? DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT,
+        explicitCap,
+        release,
+      };
+    } catch (err) {
+      release();
+      throw err;
+    }
+  }
+
+  /**
+   * Bounds a request by its own worst-case price instead of a flat amount. Falls back to the flat
+   * ceiling when the price is unknown or the channel's asset is not worth about a dollar.
+   */
+  private async estimateDefaultCostCap(
+    channelId: string,
+    path: string,
+    body: string | undefined,
+  ): Promise<bigint> {
+    try {
+      if (!body || !(await this.hasUsdPricedUnits(channelId))) {
+        return DEFAULT_MAX_COST_UNITS_PER_REQUEST;
+      }
+      const request = JSON.parse(body) as { model?: string; max_tokens?: number; n?: number };
+      const isImage = path.endsWith("/images/generations");
+      const entry = (await this.loadCatalog(isImage)).find((m) => m.id === request.model);
+      let quoted: bigint;
+      if (isImage) {
+        if (!entry?.priceUnitsPerImage) return DEFAULT_MAX_COST_UNITS_PER_REQUEST;
+        quoted = BigInt(entry.priceUnitsPerImage) * BigInt(request.n ?? 1);
+      } else {
+        if (!entry?.inputPriceUnitsPer1M || !entry.outputPriceUnitsPer1M) {
+          return DEFAULT_MAX_COST_UNITS_PER_REQUEST;
+        }
+        // Two bytes per token over-counts prompts in practice; the multiplier absorbs the rest.
+        quoted = calculateTokenCostUnits(
+          Math.ceil(new TextEncoder().encode(body).length / 2),
+          request.max_tokens ?? GATEWAY_DEFAULT_OUTPUT_TOKENS,
+          BigInt(entry.inputPriceUnitsPer1M),
+          BigInt(entry.outputPriceUnitsPer1M),
+        );
+      }
+      const cap = quoted * DEFAULT_COST_CAP_MULTIPLIER;
+      if (cap < MIN_DEFAULT_COST_CAP_UNITS) return MIN_DEFAULT_COST_CAP_UNITS;
+      return cap < DEFAULT_MAX_COST_UNITS_PER_REQUEST ? cap : DEFAULT_MAX_COST_UNITS_PER_REQUEST;
+    } catch {
+      return DEFAULT_MAX_COST_UNITS_PER_REQUEST;
+    }
+  }
+
+  private async hasUsdPricedUnits(channelId: string): Promise<boolean> {
+    // The gateway pegs every Testnet asset to $1.
+    if (this.net.network === "testnet") return true;
+    if (!this.channelAssets.has(channelId)) {
+      const status = await this.getChannelStatus(channelId);
+      this.channelAssets.set(channelId, String(status.assetCode ?? ""));
+    }
+    return USD_PRICED_ASSETS.has((this.channelAssets.get(channelId) ?? "").toUpperCase());
+  }
+
+  private loadCatalog(images: boolean): Promise<CatalogEntry[]> {
+    const key = images ? "images" : "chat";
+    const cached = this.catalogs.get(key);
+    if (cached && Date.now() - cached.at < MODEL_PRICE_CACHE_MS) return cached.data;
+    const data = (images ? this.listImageModels() : this.listModels()).then((res) =>
+      Array.isArray(res.data) ? (res.data as CatalogEntry[]) : [],
+    );
+    this.catalogs.set(key, { at: Date.now(), data });
+    data.catch(() => this.catalogs.delete(key));
+    return data;
+  }
+
+  /**
+   * Accepts a higher signed total from another signer of this channel, but only with our own
+   * signature as proof. Raises this request's limits by exactly what was already signed elsewhere.
+   */
+  private async acceptProvenTotal(
+    guard: SpendGuard,
+    claimedUnits: bigint,
+    signatureHex: string | undefined,
+  ): Promise<boolean> {
+    if (claimedUnits <= (this.lastSignedUnits.get(guard.channelId) ?? 0n)) return false;
+    const proven = await this.verifyOwnedCommitmentProof(
+      guard.channelId,
+      claimedUnits,
+      signatureHex,
+      guard.commitmentKeypair,
+    );
+    const current = this.lastSignedUnits.get(guard.channelId) ?? 0n;
+    if (!proven || claimedUnits <= current) return false;
+    const raisedBy = claimedUnits - current;
+    this.lastSignedUnits.set(guard.channelId, claimedUnits);
+    guard.baselineUnits += raisedBy;
+    const pooled = this.defaultSpendCeilings.get(guard.channelId);
+    if (pooled !== undefined) {
+      this.defaultSpendCeilings.set(guard.channelId, pooled + raisedBy);
+    }
+    return true;
+  }
+
+  /** Signs and submits a mid-stream checkpoint within the request's spend caps. */
+  private async payCheckpoint(guard: SpendGuard, cp: MppCheckpointEvent): Promise<void> {
+    if (cp.channelId !== guard.channelId) {
+      throw new Error(
+        `Refusing to sign checkpoint for mismatched channelId (${cp.channelId} !== ${guard.channelId})`,
+      );
+    }
+    const requiredUnits = BigInt(cp.requiredCumulativeUnits);
+    try {
+      this.assertWithinSpendCap(guard, requiredUnits);
+    } catch (err) {
+      // Another signer on this channel may have moved the total on; check before refusing.
+      const status = await this.getChannelStatus(guard.channelId).catch(() => null);
+      const raised =
+        status !== null &&
+        (await this.acceptProvenTotal(
+          guard,
+          BigInt(String(status.latestCommittedUnits ?? "0")),
+          typeof status.latestSignatureHex === "string" ? status.latestSignatureHex : undefined,
+        ));
+      if (!raised) throw err;
+      this.assertWithinSpendCap(guard, requiredUnits);
+    }
+    await this.submitCommitment(guard.channelId, requiredUnits, guard.commitmentKeypair);
+  }
+
+  /**
+   * Sends a request and pays HTTP 402 challenges until it is accepted, so parallel callers
+   * sharing one channel converge. Returns the last response, which is still a 402 when the
+   * attempts run out.
+   */
+  private async sendPaying402(guard: SpendGuard, send: () => Promise<Response>): Promise<Response> {
+    let res = await send();
+    const maxAttempts = Math.max(
+      MAX_402_ATTEMPTS,
+      (this.inFlightStreams.get(guard.channelId) ?? 1) + 2,
+    );
+    for (let attempt = 0; attempt < maxAttempts && res.status === 402; attempt += 1) {
+      const challengeText = await res.text();
+      const challenge = JSON.parse(challengeText) as {
+        requiredCumulativeUnits?: string;
+        currentCommittedUnits?: string;
+        currentCommittedSignatureHex?: string;
+        requiredDeltaUnits?: string;
+      };
+      if (!challenge.requiredCumulativeUnits) {
+        return new Response(challengeText, { status: 402, headers: res.headers });
+      }
+      if (attempt > 0) {
+        // Jitter so separate signer processes sharing a channel do not retry in lockstep.
+        await new Promise((r) => setTimeout(r, Math.random() * Math.min(1000, 50 * 2 ** attempt)));
+      }
+
+      if (challenge.currentCommittedUnits) {
+        await this.acceptProvenTotal(
+          guard,
+          BigInt(challenge.currentCommittedUnits),
+          challenge.currentCommittedSignatureHex,
+        );
+      }
+
+      const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
+      const localCommitted = this.lastSignedUnits.get(guard.channelId) ?? guard.baselineUnits;
+      let targetUnits = requiredUnits;
+
+      // Pre-commit headroom for sibling calls, within spend caps. Losing a race means other
+      // signers are active too, so widen headroom on each retry.
+      const contenders = (this.inFlightStreams.get(guard.channelId) ?? 1) - 1 + attempt;
+      if (contenders > 0) {
+        const singleDelta =
+          challenge.requiredDeltaUnits && BigInt(challenge.requiredDeltaUnits) > 0n
+            ? BigInt(challenge.requiredDeltaUnits)
+            : requiredUnits > localCommitted
+              ? requiredUnits - localCommitted
+              : 0n;
+        const desired = requiredUnits + singleDelta * BigInt(contenders);
+        const capByDelta = localCommitted + guard.maxDeltaUnits;
+        const capByRequest = this.spendCeiling(guard);
+        const maxSafe = capByDelta < capByRequest ? capByDelta : capByRequest;
+        if (desired > targetUnits && maxSafe > targetUnits) {
+          targetUnits = desired < maxSafe ? desired : maxSafe;
+        }
+      }
+
+      this.assertWithinSpendCap(guard, targetUnits);
+      await this.submitCommitment(guard.channelId, targetUnits, guard.commitmentKeypair);
+      res = await send();
+    }
+    return res;
   }
 
   async getHealth(): Promise<Record<string, unknown>> {
@@ -644,129 +916,42 @@ export class InferenxClient {
    *  - Verifies the final `mpp_receipt` ed25519 signature
    */
   async chatCompletionsStream(params: StreamChatParams): Promise<StreamChatResult> {
-    this.knownCommitmentKeys.set(params.channelId, params.commitmentKeypair);
     const mode = params.mode ?? "stream-checkpoint";
-    const maxCostUnitsPerRequest =
-      params.maxCostUnitsPerRequest ?? DEFAULT_MAX_COST_UNITS_PER_REQUEST;
-    const maxDeltaUnitsPerCheckpoint =
-      params.maxDeltaUnitsPerCheckpoint ?? DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT;
-    const prevInFlight = this.inFlightStreams.get(params.channelId) ?? 0;
-    this.inFlightStreams.set(params.channelId, prevInFlight + 1);
+    const payload = JSON.stringify({
+      model: params.model,
+      messages: params.messages,
+      max_tokens: params.maxTokens,
+      temperature: params.temperature,
+      stream: true,
+    });
+    const guard = await this.openSpendGuard({
+      channelId: params.channelId,
+      commitmentKeypair: params.commitmentKeypair,
+      path: "/v1/chat/completions",
+      body: payload,
+      maxCostUnitsPerRequest: params.maxCostUnitsPerRequest,
+      maxDeltaUnitsPerCheckpoint: params.maxDeltaUnitsPerCheckpoint,
+    });
 
     try {
-      let requestBaselineUnits = await this.hydrateVerifiedBaseline(
-        params.channelId,
-        params.commitmentKeypair,
-      );
-
-      const payload = JSON.stringify({
-        model: params.model,
-        messages: params.messages,
-        max_tokens: params.maxTokens,
-        temperature: params.temperature,
-        stream: true,
-      });
-
-      const buildHeaders = (): Record<string, string> => ({
-        "content-type": "application/json",
-        "x-inferenx-channel-id": params.channelId,
-        "x-mpp-mode": mode,
-        ...signChannelAuthHeaders({
+      const res = await this.sendPaying402(guard, () =>
+        this.fetchImpl(`${this.gatewayUrl}/v1/chat/completions`, {
           method: "POST",
-          path: "/v1/chat/completions",
-          channelId: params.channelId,
-          commitmentKeypair: params.commitmentKeypair,
+          headers: {
+            "content-type": "application/json",
+            "x-inferenx-channel-id": params.channelId,
+            "x-mpp-mode": mode,
+            ...signChannelAuthHeaders({
+              method: "POST",
+              path: "/v1/chat/completions",
+              channelId: params.channelId,
+              commitmentKeypair: params.commitmentKeypair,
+              body: payload,
+            }),
+          },
           body: payload,
         }),
-      });
-
-      let res = await this.fetchImpl(`${this.gatewayUrl}/v1/chat/completions`, {
-        method: "POST",
-        headers: buildHeaders(),
-        body: payload,
-      });
-
-      // Retry 402 with concurrent-call headroom so parallel requests sharing one channel
-      // converge cleanly without exhausting retries or cutting off mid-answer.
-      const maxAttempts = Math.max(12, (this.inFlightStreams.get(params.channelId) ?? 1) + 2);
-      for (let attempt = 0; attempt < maxAttempts && res.status === 402; attempt += 1) {
-        if (attempt > 0) {
-          // Jitter so separate signer processes sharing a channel do not retry in lockstep.
-          await new Promise((r) => setTimeout(r, Math.random() * Math.min(1000, 50 * 2 ** attempt)));
-        }
-        const challenge = (await res.json()) as {
-          requiredCumulativeUnits?: string;
-          currentCommittedUnits?: string;
-          currentCommittedSignatureHex?: string;
-          requiredDeltaUnits?: string;
-        };
-        if (!challenge.requiredCumulativeUnits) {
-          throw new Error(`Received 402 without requiredCumulativeUnits: ${JSON.stringify(challenge)}`);
-        }
-
-        // Only hydrate baseline after a process restart when the gateway proves we actually
-        // signed `currentCommittedUnits` (prevents malicious-gateway spend-cap bypass).
-        if (challenge.currentCommittedUnits) {
-          const claimedCurrent = BigInt(challenge.currentCommittedUnits);
-          if (claimedCurrent > (this.lastSignedUnits.get(params.channelId) ?? 0n)) {
-            const proven = await this.verifyOwnedCommitmentProof(
-              params.channelId,
-              claimedCurrent,
-              challenge.currentCommittedSignatureHex,
-              params.commitmentKeypair,
-            );
-            if (proven) {
-              this.lastSignedUnits.set(params.channelId, claimedCurrent);
-              requestBaselineUnits = claimedCurrent;
-            }
-          }
-        }
-
-        const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
-        const activeCount = this.inFlightStreams.get(params.channelId) ?? 1;
-        const localCommitted = this.lastSignedUnits.get(params.channelId) ?? requestBaselineUnits;
-        let targetCommitUnits = requiredUnits;
-
-        // When multiple requests are in flight on the same channel, pre-commit headroom
-        // for sibling calls while strictly respecting per-checkpoint and per-request spend caps.
-        // Losing a race means other signers are active too, so widen headroom on each retry.
-        const contenders = activeCount - 1 + attempt;
-        if (contenders > 0) {
-          const singleDelta =
-            challenge.requiredDeltaUnits && BigInt(challenge.requiredDeltaUnits) > 0n
-              ? BigInt(challenge.requiredDeltaUnits)
-              : requiredUnits > localCommitted
-                ? requiredUnits - localCommitted
-                : 0n;
-          const desired = requiredUnits + singleDelta * BigInt(contenders);
-          const capByDelta = localCommitted + maxDeltaUnitsPerCheckpoint;
-          const capByReq = requestBaselineUnits + maxCostUnitsPerRequest;
-          const maxSafe = capByDelta < capByReq ? capByDelta : capByReq;
-          if (desired > targetCommitUnits && maxSafe > targetCommitUnits) {
-            targetCommitUnits = desired < maxSafe ? desired : maxSafe;
-          }
-        }
-
-        this.assertWithinSpendCap(
-          params.channelId,
-          targetCommitUnits,
-          requestBaselineUnits,
-          maxCostUnitsPerRequest,
-          maxDeltaUnitsPerCheckpoint,
-        );
-
-        await this.submitCommitment(
-          params.channelId,
-          targetCommitUnits,
-          params.commitmentKeypair,
-        );
-
-        res = await this.fetchImpl(`${this.gatewayUrl}/v1/chat/completions`, {
-          method: "POST",
-          headers: buildHeaders(),
-          body: payload,
-        });
-      }
+      );
 
       if (!res.ok || !res.body) {
         throw new Error(`chatCompletionsStream failed (${res.status}): ${await res.text()}`);
@@ -812,26 +997,9 @@ export class InferenxClient {
 
               if (currentEvent === "mpp_checkpoint") {
                 const cp = MppCheckpointEventSchema.parse(parsed);
-                if (cp.channelId !== params.channelId) {
-                  throw new Error(
-                    `Refusing to sign checkpoint for mismatched channelId (${cp.channelId} !== ${params.channelId})`,
-                  );
-                }
-                const requiredUnits = BigInt(cp.requiredCumulativeUnits);
-                this.assertWithinSpendCap(
-                  params.channelId,
-                  requiredUnits,
-                  requestBaselineUnits,
-                  maxCostUnitsPerRequest,
-                  maxDeltaUnitsPerCheckpoint,
-                );
                 checkpoints.push(cp);
                 params.onCheckpoint?.(cp);
-                await this.submitCommitment(
-                  params.channelId,
-                  requiredUnits,
-                  params.commitmentKeypair,
-                );
+                await this.payCheckpoint(guard, cp);
               } else if (currentEvent === "mpp_receipt") {
                 receipt = parsed as unknown as SignedMppReceipt;
                 receiptVerified = verifyReceipt(receipt, params.expectedGatewayPublicKey);
@@ -878,12 +1046,7 @@ export class InferenxClient {
         receiptVerified,
       };
     } finally {
-      const cur = this.inFlightStreams.get(params.channelId) ?? 1;
-      if (cur <= 1) {
-        this.inFlightStreams.delete(params.channelId);
-      } else {
-        this.inFlightStreams.set(params.channelId, cur - 1);
-      }
+      guard.release();
     }
   }
 
@@ -893,12 +1056,6 @@ export class InferenxClient {
    * and verifying the gateway's Ed25519 receipt.
    */
   async generateImage(params: GenerateImageParams): Promise<GenerateImageResult> {
-    this.knownCommitmentKeys.set(params.channelId, params.commitmentKeypair);
-    const maxCostUnitsPerRequest =
-      params.maxCostUnitsPerRequest ?? DEFAULT_MAX_COST_UNITS_PER_REQUEST;
-    const maxDeltaUnitsPerCheckpoint =
-      params.maxDeltaUnitsPerCheckpoint ?? DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT;
-
     const requestBody: Record<string, unknown> = {
       model: params.model,
       prompt: params.prompt,
@@ -910,57 +1067,35 @@ export class InferenxClient {
     if (params.size) requestBody.size = params.size;
     const payload = JSON.stringify(requestBody);
 
-    const buildHeaders = (): Record<string, string> => ({
-      "content-type": "application/json",
-      "x-inferenx-channel-id": params.channelId,
-      ...signChannelAuthHeaders({
-        method: "POST",
-        path: "/v1/images/generations",
-        channelId: params.channelId,
-        commitmentKeypair: params.commitmentKeypair,
-        body: payload,
-      }),
-    });
-
-    const requestBaselineUnits = await this.hydrateVerifiedBaseline(
-      params.channelId,
-      params.commitmentKeypair,
-    );
-
-    let res = await this.fetchImpl(`${this.gatewayUrl}/v1/images/generations`, {
-      method: "POST",
-      headers: buildHeaders(),
+    const guard = await this.openSpendGuard({
+      channelId: params.channelId,
+      commitmentKeypair: params.commitmentKeypair,
+      path: "/v1/images/generations",
       body: payload,
+      maxCostUnitsPerRequest: params.maxCostUnitsPerRequest,
+      maxDeltaUnitsPerCheckpoint: params.maxDeltaUnitsPerCheckpoint,
     });
-
-    if (res.status === 402) {
-      const challenge = (await res.json()) as {
-        requiredCumulativeUnits?: string;
-        currentCommittedUnits?: string;
-      };
-      if (!challenge.requiredCumulativeUnits) {
-        throw new Error(`HTTP 402 without requiredCumulativeUnits: ${JSON.stringify(challenge)}`);
-      }
-      const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
-      this.assertWithinSpendCap(
-        params.channelId,
-        requiredUnits,
-        requestBaselineUnits,
-        maxCostUnitsPerRequest,
-        maxDeltaUnitsPerCheckpoint,
+    let res: Response;
+    try {
+      res = await this.sendPaying402(guard, () =>
+        this.fetchImpl(`${this.gatewayUrl}/v1/images/generations`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-inferenx-channel-id": params.channelId,
+            ...signChannelAuthHeaders({
+              method: "POST",
+              path: "/v1/images/generations",
+              channelId: params.channelId,
+              commitmentKeypair: params.commitmentKeypair,
+              body: payload,
+            }),
+          },
+          body: payload,
+        }),
       );
-
-      await this.submitCommitment(
-        params.channelId,
-        requiredUnits,
-        params.commitmentKeypair,
-      );
-
-      res = await this.fetchImpl(`${this.gatewayUrl}/v1/images/generations`, {
-        method: "POST",
-        headers: buildHeaders(),
-        body: payload,
-      });
+    } finally {
+      guard.release();
     }
 
     if (!res.ok) {
@@ -995,6 +1130,8 @@ export class InferenxClient {
   /**
    * Drop-in OpenAI SDK-compatible `fetch` wrapper that attaches channel & PoP auth headers
    * and transparently signs & retries HTTP 402 Payment Required responses within spend caps.
+   * Streaming responses also have their `mpp_checkpoint` events paid, so long answers are not cut
+   * off, and `mpp_*` events are removed unless `passthroughMpp` is set.
    */
   createMeteredFetch(params: {
     channelId: string;
@@ -1003,13 +1140,11 @@ export class InferenxClient {
     expectedGatewayPublicKey?: string;
     maxCostUnitsPerRequest?: bigint;
     maxDeltaUnitsPerCheckpoint?: bigint;
+    /** Forward `mpp_*` SSE events to the caller after handling them (default false). */
+    passthroughMpp?: boolean;
   }): typeof fetch {
     this.knownCommitmentKeys.set(params.channelId, params.commitmentKeypair);
     const mode = params.mode ?? "stream-checkpoint";
-    const maxCostUnitsPerRequest =
-      params.maxCostUnitsPerRequest ?? DEFAULT_MAX_COST_UNITS_PER_REQUEST;
-    const maxDeltaUnitsPerCheckpoint =
-      params.maxDeltaUnitsPerCheckpoint ?? DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT;
 
     return async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
       const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -1057,42 +1192,98 @@ export class InferenxClient {
         return res;
       };
 
-      const firstRes = await this.fetchImpl(input, buildInit());
-      if (firstRes.status !== 402) {
-        return verifyReceiptHeader(firstRes);
+      if (method !== "POST") {
+        return verifyReceiptHeader(await this.fetchImpl(input, buildInit()));
       }
 
-      const challenge = (await firstRes.json()) as {
-        requiredCumulativeUnits?: string;
-        currentCommittedUnits?: string;
-      };
-      if (!challenge.requiredCumulativeUnits) {
-        return new Response(JSON.stringify(challenge), {
-          status: 402,
-          headers: firstRes.headers,
-        });
+      const guard = await this.openSpendGuard({
+        channelId: params.channelId,
+        commitmentKeypair: params.commitmentKeypair,
+        path,
+        body: typeof init?.body === "string" ? init.body : undefined,
+        maxCostUnitsPerRequest: params.maxCostUnitsPerRequest,
+        maxDeltaUnitsPerCheckpoint: params.maxDeltaUnitsPerCheckpoint,
+      });
+      let streaming = false;
+      try {
+        const res = verifyReceiptHeader(
+          await this.sendPaying402(guard, () => this.fetchImpl(input, buildInit())),
+        );
+        const isSse = (res.headers.get("content-type") ?? "").includes("text/event-stream");
+        if (!res.ok || !res.body || !isSse) return res;
+        streaming = true;
+        return new Response(
+          this.payStreamCheckpoints(res.body, guard, {
+            passthroughMpp: params.passthroughMpp ?? false,
+            expectedGatewayPublicKey: params.expectedGatewayPublicKey,
+          }),
+          { status: res.status, statusText: res.statusText, headers: res.headers },
+        );
+      } finally {
+        if (!streaming) guard.release();
       }
-
-      const requestBaselineUnits = await this.hydrateVerifiedBaseline(
-      params.channelId,
-      params.commitmentKeypair,
-    );
-      const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
-      this.assertWithinSpendCap(
-        params.channelId,
-        requiredUnits,
-        requestBaselineUnits,
-        maxCostUnitsPerRequest,
-        maxDeltaUnitsPerCheckpoint,
-      );
-
-      await this.submitCommitment(
-        params.channelId,
-        requiredUnits,
-        params.commitmentKeypair,
-      );
-
-      return verifyReceiptHeader(await this.fetchImpl(input, buildInit()));
     };
+  }
+
+  /** Forwards an SSE body while paying its checkpoints; errors the stream if one is refused. */
+  private payStreamCheckpoints(
+    body: ReadableStream<Uint8Array>,
+    guard: SpendGuard,
+    options: { passthroughMpp: boolean; expectedGatewayPublicKey?: string },
+  ): ReadableStream<Uint8Array> {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    const encoder = new TextEncoder();
+    let buffer = "";
+
+    const handleFrame = async (frame: string): Promise<string> => {
+      const lines = frame.split("\n").map((line) => line.trim());
+      const event = lines.find((l) => l.startsWith("event:"))?.slice(6).trim() ?? "message";
+      const data = lines
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trim())
+        .join("\n");
+      if (event === "mpp_checkpoint") {
+        await this.payCheckpoint(guard, MppCheckpointEventSchema.parse(JSON.parse(data)));
+      } else if (event === "mpp_receipt" && options.expectedGatewayPublicKey) {
+        const receipt = SignedMppReceiptSchema.safeParse(JSON.parse(data));
+        if (!receipt.success || !verifyReceipt(receipt.data, options.expectedGatewayPublicKey)) {
+          throw new Error(
+            `Gateway mpp_receipt signature failed verification against pinned key ${options.expectedGatewayPublicKey}.`,
+          );
+        }
+      }
+      return event.startsWith("mpp_") && !options.passthroughMpp ? "" : `${frame}\n\n`;
+    };
+
+    return new ReadableStream<Uint8Array>({
+      // Read eagerly: a checkpoint must be paid on time even when the caller reads slowly.
+      start: async (controller) => {
+        try {
+          let finished = false;
+          while (!finished) {
+            const { done, value } = await reader.read();
+            finished = done;
+            buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+            const frames = buffer.split("\n\n");
+            buffer = done ? "" : (frames.pop() ?? "");
+            for (const frame of frames) {
+              const out = frame.trim() ? await handleFrame(frame) : "";
+              if (out) controller.enqueue(encoder.encode(out));
+            }
+          }
+          controller.close();
+        } catch (err) {
+          controller.error(err);
+          await reader.cancel(err).catch(() => {});
+        } finally {
+          guard.release();
+        }
+      },
+      cancel: async (reason) => {
+        guard.release();
+        await reader.cancel(reason);
+      },
+    });
   }
 }

@@ -8,7 +8,8 @@ import {
 import { Keypair } from "@stellar/stellar-sdk";
 import { convertUsdUnitsToAssetUnits } from "./fx.js";
 import type { InternalModelConfig } from "./models.js";
-import type { ChannelStore } from "./store.js";
+import type { GatewayDrain } from "./drain.js";
+import { keepReservationAlive, type ChannelStore } from "./store.js";
 import type { UpstreamChatRequest, UpstreamProvider } from "./upstream.js";
 
 /**
@@ -89,6 +90,9 @@ export interface StreamMeterContext {
   commitNotifier: CommitNotifier;
   receiptSigner: Keypair;
   metering: MeteringOptions;
+  /** Lease ID the initial budget was reserved under. */
+  reservationId?: string;
+  drain?: GatewayDrain;
 }
 
 function formatOpenAiChunk(
@@ -142,6 +146,7 @@ async function waitForCommitmentThreshold(
   channelId: string,
   requiredCumulativeUnits: bigint,
   deadlineMs: number,
+  signal: AbortSignal,
 ): Promise<{ ok: boolean; committedUnits: bigint; status: string }> {
   const deadline = Date.now() + deadlineMs;
 
@@ -159,11 +164,26 @@ async function waitForCommitmentThreshold(
     }
 
     const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) {
+    if (remainingMs <= 0 || signal.aborted) {
       return { ok: false, committedUnits: committed, status: ch.status };
     }
 
     await notifier.waitForUpdate(channelId, Math.min(remainingMs, 250));
+  }
+}
+
+/**
+ * Turns the abort error a provider throws on shutdown into a normal end of stream, so the
+ * caller still gets a receipt for the partial answer it is billed for.
+ */
+async function* endOnShutdown<T>(
+  source: AsyncIterable<T>,
+  shutdown: AbortSignal | undefined,
+): AsyncGenerator<T> {
+  try {
+    yield* source;
+  } catch (err) {
+    if (!shutdown?.aborted) throw err;
   }
 }
 
@@ -202,6 +222,11 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         }
       };
 
+      const inFlight = ctx.drain?.begin();
+      const onShutdown = () => abortController.abort();
+      inFlight?.signal.addEventListener("abort", onShutdown, { once: true });
+      const stopRenewing = keepReservationAlive(ctx.store, ctx.channelId, ctx.reservationId);
+
       let emittedTokens = 0;
       let finalPromptTokens = ctx.promptTokensEstimate;
       let finalCompletionTokens = 0;
@@ -211,9 +236,9 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
       let nextCheckpointAt = ctx.metering.checkpointIntervalTokens;
 
       try {
-        for await (const chunk of ctx.upstream.streamChatCompletion(
-          ctx.request,
-          abortController.signal,
+        for await (const chunk of endOnShutdown(
+          ctx.upstream.streamChatCompletion(ctx.request, abortController.signal),
+          inFlight?.signal,
         )) {
           if (chunk.type === "delta") {
             emittedTokens += chunk.tokensDelta;
@@ -254,6 +279,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                 let stepReservation = await ctx.store.reserveBudget(
                   ctx.channelId,
                   additionalReserveNeeded,
+                  ctx.reservationId,
                 );
 
                 // Siblings can consume freshly committed credit first: ask again until the deadline.
@@ -290,6 +316,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                     ctx.channelId,
                     requiredCumulative,
                     Math.max(1, checkpointDeadline - Date.now()),
+                    abortController.signal,
                   );
 
                   if (!waited.ok) {
@@ -302,6 +329,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                   stepReservation = await ctx.store.reserveBudget(
                     ctx.channelId,
                     additionalReserveNeeded,
+                    ctx.reservationId,
                   );
                 }
 
@@ -324,12 +352,15 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
           }
         }
 
-        if (paymentAborted) {
+        if (paymentAborted && !inFlight?.signal.aborted) {
           finalCompletionTokens = Math.max(finalCompletionTokens, emittedTokens);
           enqueue(formatOpenAiChunk(requestId, ctx.model.id, null, "payment_required"));
         } else if (!receivedDone) {
           // R4-1: Client disconnected/cancelled before [DONE] — bill all emitted output tokens
           finalCompletionTokens = Math.max(finalCompletionTokens, emittedTokens);
+          if (inFlight?.signal.aborted) {
+            enqueue(formatOpenAiChunk(requestId, ctx.model.id, null, "gateway_shutdown"));
+          }
         }
 
         // Exact BigInt reconciliation
@@ -349,6 +380,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
           exactCostUnits,
           finalPromptTokens,
           finalCompletionTokens,
+          ctx.reservationId,
         );
         reconciled = true;
 
@@ -394,6 +426,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
               partialCost,
               billedCompletion > 0 ? finalPromptTokens : 0,
               billedCompletion,
+              ctx.reservationId,
             )
             .catch(() => {});
           reconciled = true;
@@ -429,9 +462,13 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
               partialCost,
               billedCompletion > 0 ? finalPromptTokens : 0,
               billedCompletion,
+              ctx.reservationId,
             )
             .catch(() => {});
         }
+        stopRenewing();
+        inFlight?.signal.removeEventListener("abort", onShutdown);
+        inFlight?.end();
         safeClose();
       }
     },
@@ -456,6 +493,8 @@ export async function runNonStreamingCompletion(ctx: {
   store: ChannelStore;
   upstream: UpstreamProvider;
   receiptSigner: Keypair;
+  reservationId?: string;
+  drain?: GatewayDrain;
 }): Promise<{
   body: Record<string, unknown>;
   receipt: SignedMppReceipt;
@@ -471,9 +510,12 @@ export async function runNonStreamingCompletion(ctx: {
   let promptTokens = ctx.promptTokensEstimate;
   let completionTokens = 0;
   let reconciled = false;
+  let receivedDone = false;
+  const inFlight = ctx.drain?.begin();
+  const stopRenewing = keepReservationAlive(ctx.store, ctx.channelId, ctx.reservationId);
 
   try {
-    for await (const chunk of ctx.upstream.streamChatCompletion(ctx.request)) {
+    for await (const chunk of ctx.upstream.streamChatCompletion(ctx.request, inFlight?.signal)) {
       if (chunk.type === "delta") {
         content += chunk.content;
         if (chunk.toolCalls) {
@@ -494,10 +536,14 @@ export async function runNonStreamingCompletion(ctx: {
         }
         completionTokens += chunk.tokensDelta;
       } else if (chunk.type === "done") {
+        receivedDone = true;
         finishReason = chunk.finishReason;
         promptTokens = chunk.promptTokens;
         completionTokens = chunk.completionTokens;
       }
+    }
+    if (inFlight?.signal.aborted && !receivedDone) {
+      throw new Error("Upstream request stopped: gateway is restarting (503). Please retry.");
     }
 
     const exactCostUnits = convertUsdUnitsToAssetUnits(
@@ -516,6 +562,7 @@ export async function runNonStreamingCompletion(ctx: {
       exactCostUnits,
       promptTokens,
       completionTokens,
+      ctx.reservationId,
     );
     reconciled = true;
 
@@ -568,7 +615,11 @@ export async function runNonStreamingCompletion(ctx: {
     };
   } finally {
     if (!reconciled && reservedUnits > 0n) {
-      await ctx.store.reconcileBudget(ctx.channelId, reservedUnits, 0n, 0, 0).catch(() => {});
+      await ctx.store
+        .reconcileBudget(ctx.channelId, reservedUnits, 0n, 0, 0, ctx.reservationId)
+        .catch(() => {});
     }
+    stopRenewing();
+    inFlight?.end();
   }
 }

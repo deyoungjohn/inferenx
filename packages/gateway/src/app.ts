@@ -16,7 +16,7 @@ import {
   verifyChannelAuthHeaders,
 } from "@inferenx/shared";
 import { Address, FeeBumpTransaction, Keypair, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
@@ -52,7 +52,12 @@ import {
   runNonStreamingCompletion,
   type MeteringOptions,
 } from "./sse-meter.js";
-import type { ChannelStore } from "./store.js";
+import type { GatewayDrain } from "./drain.js";
+import {
+  STREAM_IN_FLIGHT_MESSAGE,
+  keepReservationAlive,
+  type ChannelStore,
+} from "./store.js";
 import {
   createUpstreamProvider,
   estimateMessagesPromptTokens,
@@ -88,6 +93,8 @@ export interface GatewayDependencies {
   metering?: Partial<MeteringOptions>;
   rpcProxyFetch?: typeof fetch;
   fxService?: FxRateService;
+  /** Lets the process settle in-flight inference before exiting. */
+  drain?: GatewayDrain;
 }
 
 function deriveReceiptSigner(config: GatewayConfig): Keypair {
@@ -149,6 +156,21 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       onError: (c) => c.json({ error: "PAYLOAD_TOO_LARGE" }, 413),
     }),
   );
+
+  // Refuse new inference while shutting down; commits stay open so active streams can be paid for.
+  const refuseWhileDraining: MiddlewareHandler = async (c, next) => {
+    if (c.req.method === "POST" && deps.drain?.draining) {
+      c.header("Retry-After", "10");
+      return c.json(
+        { error: "GATEWAY_RESTARTING", message: "Gateway is restarting. Please retry shortly." },
+        503,
+      );
+    }
+    await next();
+  };
+  app.use("/v1/chat/completions", refuseWhileDraining);
+  app.use("/v1/images/generations", refuseWhileDraining);
+  app.use("/mcp", refuseWhileDraining);
 
   // Configurable CORS allowlist (defaults to * in dev if CORS_ALLOWED_ORIGINS is unset)
   app.use(
@@ -1403,13 +1425,13 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    if (BigInt(existing.reservedUnits ?? "0") > 0n) {
+    const reservedNow = (await store.releaseExpiredReservations(channelId))?.reservedUnits ?? "0";
+    if (BigInt(reservedNow) > 0n) {
       return c.json(
         {
           error: "STREAM_IN_FLIGHT",
-          message:
-            "Cannot close channel while an active inference stream has reserved budget in flight. Wait for the stream to complete and retry.",
-          reservedUnits: existing.reservedUnits,
+          message: STREAM_IN_FLIGHT_MESSAGE,
+          reservedUnits: reservedNow,
         },
         409,
       );
@@ -1632,7 +1654,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     );
 
     // Atomic budget reservation prevents concurrent TOCTOU overdrafts
-    const reservation = await store.reserveBudget(channelId, effectiveInitialTurnCostUnits);
+    const reservationId = randomUUID();
+    const reservation = await store.reserveBudget(
+      channelId,
+      effectiveInitialTurnCostUnits,
+      reservationId,
+    );
     if (!reservation.ok) {
       if (reservation.reason === "CHANNEL_NOT_OPEN") {
         return c.json(
@@ -1703,6 +1730,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         commitNotifier,
         receiptSigner,
         metering,
+        reservationId,
+        drain: deps.drain,
       });
 
       return new Response(stream, {
@@ -1727,6 +1756,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       store,
       upstream,
       receiptSigner,
+      reservationId,
+      drain: deps.drain,
     });
 
     c.header("X-Inferenx-Channel-Id", channelId);
@@ -1864,7 +1895,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       imgUsdPerAsset,
     );
 
-    const reservation = await store.reserveBudget(channelId, effectiveEstimatedCostUnits);
+    const reservationId = randomUUID();
+    const reservation = await store.reserveBudget(
+      channelId,
+      effectiveEstimatedCostUnits,
+      reservationId,
+    );
     if (!reservation.ok) {
       if (reservation.reason === "CHANNEL_NOT_OPEN") {
         return c.json(
@@ -1913,6 +1949,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
     const requestId = `img_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
     let reconciled = false;
+    const inFlight = deps.drain?.begin();
+    const stopRenewing = keepReservationAlive(store, channelId, reservationId);
 
     try {
       const generated = await imageGenerator(body, model);
@@ -1930,6 +1968,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         actualCostUnits,
         promptUnits,
         generated.data.length,
+        reservationId,
       );
       reconciled = true;
 
@@ -1980,9 +2019,11 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     } finally {
       if (!reconciled && effectiveEstimatedCostUnits > 0n) {
         await store
-          .reconcileBudget(channelId, effectiveEstimatedCostUnits, 0n, 0, 0)
+          .reconcileBudget(channelId, effectiveEstimatedCostUnits, 0n, 0, 0, reservationId)
           .catch(() => {});
       }
+      stopRenewing();
+      inFlight?.end();
     }
   });
 
@@ -2074,6 +2115,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     modelCatalog,
     receiptSigner,
     fxService,
+    drain: deps.drain,
   });
 
   return app;

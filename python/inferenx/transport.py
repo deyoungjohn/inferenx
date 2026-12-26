@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import inspect
 import json
+import random
+import threading
+import time
+from dataclasses import dataclass
 from typing import Awaitable, Callable, Iterator, AsyncIterator, Optional, Union
 
+import anyio
 import httpx
 
 from urllib.parse import urlparse
@@ -13,6 +18,16 @@ from .auth import decode_agent_token, is_allowed_gateway_url, private_key_from_s
 
 DEFAULT_MAX_COST_UNITS_PER_REQUEST = 10_000_000   # 1.00 USD (7 decimals)
 DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT = 2_000_000  # 0.20 USD per checkpoint
+# When max_cost_units_per_request is not set, a request may spend this multiple of its quoted
+# worst-case price, within these bounds. The margin is wide because one signature covers the whole
+# channel: with several signers, one can end up authorizing its siblings' usage too.
+DEFAULT_COST_CAP_MULTIPLIER = 16
+MIN_DEFAULT_COST_CAP_UNITS = 500_000  # 0.05 USD
+GATEWAY_DEFAULT_OUTPUT_TOKENS = 2048
+MODEL_PRICE_CACHE_SECONDS = 600
+# Assets worth at least about 1 USD, where USD prices are a safe upper bound in asset units.
+USD_PRICED_ASSETS = {"USDC", "PYUSD", "USDT0", "USDE", "EURC"}
+MAX_402_ATTEMPTS = 12
 DEFAULT_MAINNET_RPC = "https://mainnet.sorobanrpc.com"
 DEFAULT_TESTNET_RPC = "https://soroban-testnet.stellar.org"
 MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015"
@@ -134,38 +149,187 @@ def _strip_mpp_and_extract_events(
     return checkpoints, receipts, [frame_bytes]
 
 
+@dataclass
+class _SpendGuard:
+    """What a single in-flight request may authorize."""
+
+    baseline: int
+    max_cost: int
+    explicit: bool
+    released: bool = False
+
+
 class _SpendTracker:
+    """Signed totals and spend caps for one channel. Thread-safe."""
+
     def __init__(
         self,
         *,
         channel_id: str,
-        max_cost_units_per_request: int,
+        max_cost_units_per_request: Optional[int],
         max_delta_units_per_checkpoint: int,
     ) -> None:
         self.channel_id = channel_id
         self.max_cost_units_per_request = max_cost_units_per_request
         self.max_delta_units_per_checkpoint = max_delta_units_per_checkpoint
         self.last_signed_units = 0
+        self.hydrated = False
+        self.asset_code = ""
+        self._in_flight = 0
+        # Highest total the default caps of requests now in flight allow. Pooled, so parallel
+        # requests do not count each other's spend against their own cap.
+        self._default_ceiling: Optional[int] = None
+        self._catalogs: dict[str, tuple[float, list]] = {}
+        self._lock = threading.RLock()
 
-    def assert_within_cap(self, required_units: int, request_baseline_units: int) -> None:
-        if required_units <= 0:
-            raise InferenxSpendCapError(f"Invalid required cumulative units: {required_units}")
-        delta = required_units - self.last_signed_units
-        if delta > self.max_delta_units_per_checkpoint:
-            raise InferenxSpendCapError(
-                f"Checkpoint delta {delta} exceeds max_delta_units_per_checkpoint "
-                f"({self.max_delta_units_per_checkpoint})"
-            )
-        request_total = required_units - request_baseline_units
-        if request_total > self.max_cost_units_per_request:
-            raise InferenxSpendCapError(
-                f"Request spend {request_total} exceeds max_cost_units_per_request "
-                f"({self.max_cost_units_per_request})"
-            )
+    def begin(self, default_cap: int) -> _SpendGuard:
+        explicit = self.max_cost_units_per_request is not None
+        max_cost = default_cap if self.max_cost_units_per_request is None else self.max_cost_units_per_request
+        with self._lock:
+            self._in_flight += 1
+            baseline = self.last_signed_units
+            pooled = baseline if self._default_ceiling is None else self._default_ceiling
+            self._default_ceiling = pooled + max_cost
+            return _SpendGuard(baseline=baseline, max_cost=max_cost, explicit=explicit)
+
+    def end(self, guard: _SpendGuard) -> None:
+        with self._lock:
+            if guard.released:
+                return
+            guard.released = True
+            self._in_flight -= 1
+            if self._in_flight == 0:
+                self._default_ceiling = None
+
+    def _ceiling(self, guard: _SpendGuard) -> int:
+        own = guard.baseline + guard.max_cost
+        if guard.explicit or self._default_ceiling is None:
+            return own
+        return self._default_ceiling
+
+    def assert_within_cap(self, required_units: int, guard: _SpendGuard) -> None:
+        with self._lock:
+            if required_units <= 0:
+                raise InferenxSpendCapError(f"Invalid required cumulative units: {required_units}")
+            delta = required_units - self.last_signed_units
+            if delta > self.max_delta_units_per_checkpoint:
+                raise InferenxSpendCapError(
+                    f"Checkpoint delta {delta} exceeds max_delta_units_per_checkpoint "
+                    f"({self.max_delta_units_per_checkpoint})"
+                )
+            if required_units > self._ceiling(guard):
+                hint = (
+                    ""
+                    if guard.explicit
+                    else ", the default for this model and max_tokens; "
+                    "set max_cost_units_per_request to change it"
+                )
+                raise InferenxSpendCapError(
+                    f"Request spend {required_units - guard.baseline} exceeds "
+                    f"max_cost_units_per_request ({guard.max_cost}{hint})"
+                )
 
     def record_signed(self, cumulative_units: int) -> None:
-        if cumulative_units > self.last_signed_units:
+        with self._lock:
+            if cumulative_units > self.last_signed_units:
+                self.last_signed_units = cumulative_units
+
+    def accept_proven(self, cumulative_units: int, guard: Optional[_SpendGuard] = None) -> bool:
+        """Adopts a total this key already signed elsewhere. Callers must have verified the proof."""
+        with self._lock:
+            raised_by = cumulative_units - self.last_signed_units
+            if raised_by <= 0:
+                return False
             self.last_signed_units = cumulative_units
+            if guard is not None:
+                guard.baseline += raised_by
+                if self._default_ceiling is not None:
+                    self._default_ceiling += raised_by
+            return True
+
+    def commitment_target(self, challenge: dict, guard: _SpendGuard, attempt: int) -> int:
+        """The total to sign for a 402, with headroom for sibling requests, within the caps."""
+        required = int(challenge["requiredCumulativeUnits"])
+        with self._lock:
+            # Losing a race means other signers are active too, so widen headroom on each retry.
+            contenders = self._in_flight - 1 + attempt
+            if contenders > 0:
+                single = int(challenge.get("requiredDeltaUnits") or 0)
+                if single <= 0:
+                    single = max(0, required - self.last_signed_units)
+                limit = min(
+                    self.last_signed_units + self.max_delta_units_per_checkpoint,
+                    self._ceiling(guard),
+                )
+                required = max(required, min(required + single * contenders, limit))
+        self.assert_within_cap(required, guard)
+        return required
+
+    def cached_catalog(self, path: str) -> Optional[list]:
+        with self._lock:
+            cached = self._catalogs.get(path)
+        if cached and time.monotonic() - cached[0] < MODEL_PRICE_CACHE_SECONDS:
+            return cached[1]
+        return None
+
+    def store_catalog(self, path: str, payload: object) -> list:
+        data = payload.get("data") if isinstance(payload, dict) else None
+        entries = data if isinstance(data, list) else []
+        with self._lock:
+            self._catalogs[path] = (time.monotonic(), entries)
+        return entries
+
+    def note_status(self, payload: object) -> Optional[tuple[int, str]]:
+        """Reads a channel status and returns the total and signature it claims for this key."""
+        if not isinstance(payload, dict):
+            return None
+        self.asset_code = str(payload.get("assetCode") or self.asset_code)
+        return _claimed_total(payload.get("latestCommittedUnits"), payload.get("latestSignatureHex"))
+
+    def default_cap(self, catalog: list, body: bytes, *, network: str, images: bool) -> int:
+        """Bounds a request by its own quoted price; the flat ceiling applies when that is unknown."""
+        if network != "testnet" and self.asset_code.upper() not in USD_PRICED_ASSETS:
+            return DEFAULT_MAX_COST_UNITS_PER_REQUEST
+        try:
+            request = json.loads(body)
+            entry = next(m for m in catalog if m.get("id") == request.get("model"))
+            if images:
+                quoted = int(entry["priceUnitsPerImage"]) * int(request.get("n") or 1)
+            else:
+                # Two bytes per token over-counts prompts in practice; the multiplier absorbs the rest.
+                prompt_tokens = -(-len(body) // 2)
+                output_tokens = int(request.get("max_tokens") or GATEWAY_DEFAULT_OUTPUT_TOKENS)
+                quoted = -(-prompt_tokens * int(entry["inputPriceUnitsPer1M"]) // 1_000_000) + -(
+                    -output_tokens * int(entry["outputPriceUnitsPer1M"]) // 1_000_000
+                )
+        except (AttributeError, KeyError, StopIteration, TypeError, ValueError):
+            return DEFAULT_MAX_COST_UNITS_PER_REQUEST
+        cap = max(MIN_DEFAULT_COST_CAP_UNITS, quoted * DEFAULT_COST_CAP_MULTIPLIER)
+        return min(cap, DEFAULT_MAX_COST_UNITS_PER_REQUEST)
+
+
+def _claimed_total(units: object, signature: object) -> Optional[tuple[int, str]]:
+    try:
+        total = int(str(units))
+    except ValueError:
+        return None
+    if total <= 0 or not isinstance(signature, str) or len(signature) != 128:
+        return None
+    return total, signature.lower()
+
+
+def _json_or_none(res: httpx.Response) -> object:
+    if res.status_code != 200:
+        return None
+    try:
+        return res.json()
+    except ValueError:
+        return None
+
+
+def _retry_delay(attempt: int) -> float:
+    """Jitter so separate signers sharing a channel do not retry in lockstep."""
+    return random.random() * min(1.0, 0.05 * 2**attempt)
 
 
 class _SyncMppSseStream(httpx.SyncByteStream):
@@ -177,12 +341,14 @@ class _SyncMppSseStream(httpx.SyncByteStream):
         passthrough_mpp: bool,
         on_checkpoint: Callable[[int], None],
         on_receipt: Optional[Callable[[object], None]] = None,
+        on_close: Optional[Callable[[], None]] = None,
     ) -> None:
         self._upstream = upstream
         self._channel_id = channel_id
         self._passthrough_mpp = passthrough_mpp
         self._on_checkpoint = on_checkpoint
         self._on_receipt = on_receipt
+        self._on_close = on_close
 
     def __iter__(self) -> Iterator[bytes]:
         buf = ""
@@ -221,6 +387,8 @@ class _SyncMppSseStream(httpx.SyncByteStream):
                 yield b
 
     def close(self) -> None:
+        if self._on_close is not None:
+            self._on_close()
         self._upstream.close()
 
 
@@ -233,12 +401,14 @@ class _AsyncMppSseStream(httpx.AsyncByteStream):
         passthrough_mpp: bool,
         on_checkpoint: Callable[[int], Awaitable[None]],
         on_receipt: Optional[Callable[[object], None]] = None,
+        on_close: Optional[Callable[[], None]] = None,
     ) -> None:
         self._upstream = upstream
         self._channel_id = channel_id
         self._passthrough_mpp = passthrough_mpp
         self._on_checkpoint = on_checkpoint
         self._on_receipt = on_receipt
+        self._on_close = on_close
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         buf = ""
@@ -277,6 +447,8 @@ class _AsyncMppSseStream(httpx.AsyncByteStream):
                 yield b
 
     async def aclose(self) -> None:
+        if self._on_close is not None:
+            self._on_close()
         await self._upstream.aclose()
 
 
@@ -292,7 +464,7 @@ class InferenxTransport(httpx.BaseTransport):
         mode: str = "stream-checkpoint",
         rpc_url: Optional[str] = None,
         network_passphrase: Optional[str] = None,
-        max_cost_units_per_request: int = DEFAULT_MAX_COST_UNITS_PER_REQUEST,
+        max_cost_units_per_request: Optional[int] = None,
         max_delta_units_per_checkpoint: int = DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT,
         allowed_origin: Optional[str] = None,
         expected_gateway_public_key: Optional[str] = None,
@@ -363,14 +535,57 @@ class InferenxTransport(httpx.BaseTransport):
             extensions=request.extensions,
         )
 
-    def _submit_commitment(self, origin: str, required_units: int, request_baseline: int) -> None:
-        self._tracker.assert_within_cap(required_units, request_baseline)
-        sig_hex = self._signer(self.channel_id, required_units, self.commitment_secret)
+    def _sign(self, units: int) -> str:
+        return self._signer(self.channel_id, units, self.commitment_secret)
+
+    def _get_json(self, url: str) -> object:
+        """Best-effort read of a public gateway endpoint."""
+        try:
+            res = self._inner.handle_request(httpx.Request("GET", url))
+            try:
+                res.read()
+                return _json_or_none(res)
+            finally:
+                res.close()
+        except httpx.HTTPError:
+            return None
+
+    def _accept_if_proven(
+        self, claim: Optional[tuple[int, str]], guard: Optional[_SpendGuard] = None
+    ) -> bool:
+        """Trusts a gateway-reported total only if it carries our own signature over it."""
+        if claim is None or claim[0] <= self._tracker.last_signed_units:
+            return False
+        if (self._sign(claim[0])).lower() != claim[1]:
+            return False
+        return self._tracker.accept_proven(claim[0], guard)
+
+    def _refresh_status(self, origin: str, guard: Optional[_SpendGuard] = None) -> bool:
+        status = self._get_json(f"{origin}/v1/channels/{self.channel_id}")
+        return self._accept_if_proven(self._tracker.note_status(status), guard)
+
+    def _open_guard(self, origin: str, path: str, body: bytes) -> _SpendGuard:
+        if not self._tracker.hydrated:
+            # Recover the signed total after a restart, so long-lived channels are not refused.
+            self._refresh_status(origin)
+            self._tracker.hydrated = True
+        cap = DEFAULT_MAX_COST_UNITS_PER_REQUEST
+        if self._tracker.max_cost_units_per_request is None:
+            images = path.endswith("/images/generations")
+            catalog_path = "/v1/images/models" if images else "/v1/models"
+            catalog = self._tracker.cached_catalog(catalog_path)
+            if catalog is None:
+                catalog = self._tracker.store_catalog(
+                    catalog_path, self._get_json(f"{origin}{catalog_path}")
+                )
+            cap = self._tracker.default_cap(catalog, body, network=self.network, images=images)
+        return self._tracker.begin(cap)
+
+    def _submit_commitment(self, origin: str, units: int) -> None:
+        if units <= self._tracker.last_signed_units:
+            return
         commit_body = json.dumps(
-            {
-                "cumulativeAmountUnits": str(required_units),
-                "signatureHex": sig_hex,
-            }
+            {"cumulativeAmountUnits": str(units), "signatureHex": self._sign(units)}
         ).encode("utf-8")
         commit_req = httpx.Request(
             method="POST",
@@ -387,11 +602,49 @@ class InferenxTransport(httpx.BaseTransport):
                 )
         finally:
             commit_res.close()
-        self._tracker.record_signed(required_units)
+        self._tracker.record_signed(units)
+
+    def _pay_checkpoint(self, origin: str, units: int, guard: _SpendGuard) -> None:
+        try:
+            self._tracker.assert_within_cap(units, guard)
+        except InferenxSpendCapError:
+            # Another signer on this channel may have moved the total on; check before refusing.
+            if not self._refresh_status(origin, guard):
+                raise
+            self._tracker.assert_within_cap(units, guard)
+        self._submit_commitment(origin, units)
+
+    def _send_paying_402(
+        self, request: httpx.Request, body: bytes, origin: str, guard: _SpendGuard
+    ) -> httpx.Response:
+        """Pays 402 challenges until the request is accepted, so parallel callers converge."""
+        res = self._inner.handle_request(self._build_signed_request(request, body))
+        for attempt in range(MAX_402_ATTEMPTS):
+            if res.status_code != 402:
+                break
+            try:
+                res.read()
+                challenge = res.json()
+            finally:
+                res.close()
+            if not challenge.get("requiredCumulativeUnits"):
+                raise RuntimeError(f"Received 402 without requiredCumulativeUnits: {challenge}")
+            if attempt > 0:
+                time.sleep(_retry_delay(attempt))
+            self._accept_if_proven(
+                _claimed_total(
+                    challenge.get("currentCommittedUnits"),
+                    challenge.get("currentCommittedSignatureHex"),
+                ),
+                guard,
+            )
+            target = self._tracker.commitment_target(challenge, guard, attempt)
+            self._submit_commitment(origin, target)
+            res = self._inner.handle_request(self._build_signed_request(request, body))
+        return res
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         body = request.read()
-        baseline = self._tracker.last_signed_units
         origin = f"{request.url.scheme}://{request.url.netloc.decode('ascii')}"
         if self.allowed_origin and _normalize_origin(origin) != self.allowed_origin:
             raise InferenxOriginMismatchError(
@@ -402,40 +655,36 @@ class InferenxTransport(httpx.BaseTransport):
                 f"Refusing to send Inferenx credentials over non-HTTPS origin {origin}"
             )
 
-        signed_req = self._build_signed_request(request, body)
-        res = self._inner.handle_request(signed_req)
+        if request.method != "POST" or not _should_attach_channel_auth(request.url.path):
+            return self._inner.handle_request(self._build_signed_request(request, body))
 
-        if res.status_code == 402:
-            try:
-                res.read()
-                challenge = res.json()
-            finally:
-                res.close()
-            req_units_raw = challenge.get("requiredCumulativeUnits")
-            if not req_units_raw:
-                raise RuntimeError(f"Received 402 without requiredCumulativeUnits: {challenge}")
-            self._submit_commitment(origin, int(req_units_raw), baseline)
-            retry_req = self._build_signed_request(request, body)
-            res = self._inner.handle_request(retry_req)
+        guard = self._open_guard(origin, request.url.path, body)
+        streaming = False
+        try:
+            res = self._send_paying_402(request, body, origin, guard)
+            content_type = res.headers.get("content-type", "")
+            if res.status_code == 200 and "text/event-stream" in content_type.lower():
+                stream = _SyncMppSseStream(
+                    res,
+                    channel_id=self.channel_id,
+                    passthrough_mpp=self.passthrough_mpp,
+                    on_checkpoint=lambda units: self._pay_checkpoint(origin, units, guard),
+                    on_receipt=self._verify_receipt_payload,
+                    on_close=lambda: self._tracker.end(guard),
+                )
+                streaming = True
+                return httpx.Response(
+                    status_code=res.status_code,
+                    headers=res.headers,
+                    stream=stream,
+                    extensions=res.extensions,
+                )
 
-        content_type = res.headers.get("content-type", "")
-        if res.status_code == 200 and "text/event-stream" in content_type.lower():
-            stream = _SyncMppSseStream(
-                res,
-                channel_id=self.channel_id,
-                passthrough_mpp=self.passthrough_mpp,
-                on_checkpoint=lambda units: self._submit_commitment(origin, units, baseline),
-                on_receipt=self._verify_receipt_payload,
-            )
-            return httpx.Response(
-                status_code=res.status_code,
-                headers=res.headers,
-                stream=stream,
-                extensions=res.extensions,
-            )
-
-        self._verify_response_receipt_header(res)
-        return res
+            self._verify_response_receipt_header(res)
+            return res
+        finally:
+            if not streaming:
+                self._tracker.end(guard)
 
     def _verify_receipt_payload(self, receipt_obj: object) -> None:
         verified = isinstance(receipt_obj, dict) and verify_receipt(
@@ -474,7 +723,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
         mode: str = "stream-checkpoint",
         rpc_url: Optional[str] = None,
         network_passphrase: Optional[str] = None,
-        max_cost_units_per_request: int = DEFAULT_MAX_COST_UNITS_PER_REQUEST,
+        max_cost_units_per_request: Optional[int] = None,
         max_delta_units_per_checkpoint: int = DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT,
         allowed_origin: Optional[str] = None,
         expected_gateway_public_key: Optional[str] = None,
@@ -545,17 +794,58 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
             extensions=request.extensions,
         )
 
-    async def _submit_commitment(
-        self, origin: str, required_units: int, request_baseline: int
-    ) -> None:
-        self._tracker.assert_within_cap(required_units, request_baseline)
-        maybe_sig = self._signer(self.channel_id, required_units, self.commitment_secret)
-        sig_hex = await maybe_sig if inspect.isawaitable(maybe_sig) else maybe_sig
+    async def _sign(self, units: int) -> str:
+        maybe_sig = self._signer(self.channel_id, units, self.commitment_secret)
+        return await maybe_sig if inspect.isawaitable(maybe_sig) else maybe_sig
+
+    async def _get_json(self, url: str) -> object:
+        """Best-effort read of a public gateway endpoint."""
+        try:
+            res = await self._inner.handle_async_request(httpx.Request("GET", url))
+            try:
+                await res.aread()
+                return _json_or_none(res)
+            finally:
+                await res.aclose()
+        except httpx.HTTPError:
+            return None
+
+    async def _accept_if_proven(
+        self, claim: Optional[tuple[int, str]], guard: Optional[_SpendGuard] = None
+    ) -> bool:
+        """Trusts a gateway-reported total only if it carries our own signature over it."""
+        if claim is None or claim[0] <= self._tracker.last_signed_units:
+            return False
+        if (await self._sign(claim[0])).lower() != claim[1]:
+            return False
+        return self._tracker.accept_proven(claim[0], guard)
+
+    async def _refresh_status(self, origin: str, guard: Optional[_SpendGuard] = None) -> bool:
+        status = await self._get_json(f"{origin}/v1/channels/{self.channel_id}")
+        return await self._accept_if_proven(self._tracker.note_status(status), guard)
+
+    async def _open_guard(self, origin: str, path: str, body: bytes) -> _SpendGuard:
+        if not self._tracker.hydrated:
+            # Recover the signed total after a restart, so long-lived channels are not refused.
+            await self._refresh_status(origin)
+            self._tracker.hydrated = True
+        cap = DEFAULT_MAX_COST_UNITS_PER_REQUEST
+        if self._tracker.max_cost_units_per_request is None:
+            images = path.endswith("/images/generations")
+            catalog_path = "/v1/images/models" if images else "/v1/models"
+            catalog = self._tracker.cached_catalog(catalog_path)
+            if catalog is None:
+                catalog = self._tracker.store_catalog(
+                    catalog_path, await self._get_json(f"{origin}{catalog_path}")
+                )
+            cap = self._tracker.default_cap(catalog, body, network=self.network, images=images)
+        return self._tracker.begin(cap)
+
+    async def _submit_commitment(self, origin: str, units: int) -> None:
+        if units <= self._tracker.last_signed_units:
+            return
         commit_body = json.dumps(
-            {
-                "cumulativeAmountUnits": str(required_units),
-                "signatureHex": sig_hex,
-            }
+            {"cumulativeAmountUnits": str(units), "signatureHex": await self._sign(units)}
         ).encode("utf-8")
         commit_req = httpx.Request(
             method="POST",
@@ -572,11 +862,49 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
                 )
         finally:
             await commit_res.aclose()
-        self._tracker.record_signed(required_units)
+        self._tracker.record_signed(units)
+
+    async def _pay_checkpoint(self, origin: str, units: int, guard: _SpendGuard) -> None:
+        try:
+            self._tracker.assert_within_cap(units, guard)
+        except InferenxSpendCapError:
+            # Another signer on this channel may have moved the total on; check before refusing.
+            if not await self._refresh_status(origin, guard):
+                raise
+            self._tracker.assert_within_cap(units, guard)
+        await self._submit_commitment(origin, units)
+
+    async def _send_paying_402(
+        self, request: httpx.Request, body: bytes, origin: str, guard: _SpendGuard
+    ) -> httpx.Response:
+        """Pays 402 challenges until the request is accepted, so parallel callers converge."""
+        res = await self._inner.handle_async_request(self._build_signed_request(request, body))
+        for attempt in range(MAX_402_ATTEMPTS):
+            if res.status_code != 402:
+                break
+            try:
+                await res.aread()
+                challenge = res.json()
+            finally:
+                await res.aclose()
+            if not challenge.get("requiredCumulativeUnits"):
+                raise RuntimeError(f"Received 402 without requiredCumulativeUnits: {challenge}")
+            if attempt > 0:
+                await anyio.sleep(_retry_delay(attempt))
+            await self._accept_if_proven(
+                _claimed_total(
+                    challenge.get("currentCommittedUnits"),
+                    challenge.get("currentCommittedSignatureHex"),
+                ),
+                guard,
+            )
+            target = self._tracker.commitment_target(challenge, guard, attempt)
+            await self._submit_commitment(origin, target)
+            res = await self._inner.handle_async_request(self._build_signed_request(request, body))
+        return res
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         body = await request.aread()
-        baseline = self._tracker.last_signed_units
         origin = f"{request.url.scheme}://{request.url.netloc.decode('ascii')}"
         if self.allowed_origin and _normalize_origin(origin) != self.allowed_origin:
             raise InferenxOriginMismatchError(
@@ -587,40 +915,36 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
                 f"Refusing to send Inferenx credentials over non-HTTPS origin {origin}"
             )
 
-        signed_req = self._build_signed_request(request, body)
-        res = await self._inner.handle_async_request(signed_req)
+        if request.method != "POST" or not _should_attach_channel_auth(request.url.path):
+            return await self._inner.handle_async_request(self._build_signed_request(request, body))
 
-        if res.status_code == 402:
-            try:
-                await res.aread()
-                challenge = res.json()
-            finally:
-                await res.aclose()
-            req_units_raw = challenge.get("requiredCumulativeUnits")
-            if not req_units_raw:
-                raise RuntimeError(f"Received 402 without requiredCumulativeUnits: {challenge}")
-            await self._submit_commitment(origin, int(req_units_raw), baseline)
-            retry_req = self._build_signed_request(request, body)
-            res = await self._inner.handle_async_request(retry_req)
+        guard = await self._open_guard(origin, request.url.path, body)
+        streaming = False
+        try:
+            res = await self._send_paying_402(request, body, origin, guard)
+            content_type = res.headers.get("content-type", "")
+            if res.status_code == 200 and "text/event-stream" in content_type.lower():
+                stream = _AsyncMppSseStream(
+                    res,
+                    channel_id=self.channel_id,
+                    passthrough_mpp=self.passthrough_mpp,
+                    on_checkpoint=lambda units: self._pay_checkpoint(origin, units, guard),
+                    on_receipt=self._verify_receipt_payload,
+                    on_close=lambda: self._tracker.end(guard),
+                )
+                streaming = True
+                return httpx.Response(
+                    status_code=res.status_code,
+                    headers=res.headers,
+                    stream=stream,
+                    extensions=res.extensions,
+                )
 
-        content_type = res.headers.get("content-type", "")
-        if res.status_code == 200 and "text/event-stream" in content_type.lower():
-            stream = _AsyncMppSseStream(
-                res,
-                channel_id=self.channel_id,
-                passthrough_mpp=self.passthrough_mpp,
-                on_checkpoint=lambda units: self._submit_commitment(origin, units, baseline),
-                on_receipt=self._verify_receipt_payload,
-            )
-            return httpx.Response(
-                status_code=res.status_code,
-                headers=res.headers,
-                stream=stream,
-                extensions=res.extensions,
-            )
-
-        self._verify_response_receipt_header(res)
-        return res
+            self._verify_response_receipt_header(res)
+            return res
+        finally:
+            if not streaming:
+                self._tracker.end(guard)
 
     def _verify_receipt_payload(self, receipt_obj: object) -> None:
         verified = isinstance(receipt_obj, dict) and verify_receipt(

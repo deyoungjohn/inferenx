@@ -8,7 +8,23 @@ const ASSET_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const sign = async (ch: string, a: bigint, kp: Keypair) => Buffer.from(kp.sign(Buffer.from(`${ch}:${a}`))).toString("hex");
 
-async function parallel(sharedClient: boolean, calls = 5) {
+type Call = { client: InferenxClient; kp: Keypair; index: number };
+type Caller = (call: Call) => Promise<string>;
+
+const viaStreamApi = (model: string): Caller => async ({ client, kp, index }) => {
+  const r = await client.chatCompletionsStream({ channelId: CHANNEL_ID, commitmentKeypair: kp, model, maxTokens: 300 + 100 * index, messages: [{ role: "user", content: `#${index}` }] });
+  return r.finishReason;
+};
+const viaMeteredFetch = (model: string): Caller => async ({ client, kp, index }) => {
+  const metered = client.createMeteredFetch({ channelId: CHANNEL_ID, commitmentKeypair: kp });
+  const res = await metered("http://inferenx.local/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, stream: true, max_tokens: 300 + 100 * index, messages: [{ role: "user", content: `#${index}` }] }) });
+  const text = await res.text();
+  if (!res.ok) return `status ${res.status}`;
+  if (text.includes("mpp_")) return "leaked an mpp_ event";
+  return /"finish_reason":"(\w+)"/.exec(text)?.[1] ?? "no finish reason";
+};
+
+async function parallel(sharedClient: boolean, call: Caller = viaStreamApi("openai/gpt-4o-mini"), calls = 5) {
   const gw = Keypair.random(), funder = Keypair.random(), kp = Keypair.random();
   const chain: ChainChannelService = {
     async getOnChainState() {
@@ -19,7 +35,7 @@ async function parallel(sharedClient: boolean, calls = 5) {
     async closeChannel() { return { txHash: "b".repeat(64), explorerUrl: "https://x/b" }; },
   };
   const app = createGatewayApp({
-    config: loadGatewayConfig({ NODE_ENV: "development", CHAIN_NETWORK: "testnet", GATEWAY_RECIPIENT_PUBLIC_KEY: gw.publicKey(), GATEWAY_SIGNER_SECRET_KEY: gw.secret(), UPSTREAM_PROVIDER: "mock" }),
+    config: loadGatewayConfig({ NODE_ENV: "development", CHAIN_NETWORK: "testnet", GATEWAY_RECIPIENT_PUBLIC_KEY: gw.publicKey(), GATEWAY_SIGNER_SECRET_KEY: gw.secret(), UPSTREAM_PROVIDER: "mock", RATE_LIMIT_MAX_PER_MINUTE: "100000" }),
     store: new InMemoryChannelStore(), chain, receiptSigner: gw,
     upstream: new MockUpstreamProvider({ chunkDelayMs: 1, promptTokens: 20, tokens: Array.from({ length: 400 }, (_, i) => `t${i} `) }),
     metering: { checkpointIntervalTokens: 64, checkpointDeadlineMs: 12000, graceTokens: 16 }, // production defaults
@@ -32,22 +48,31 @@ async function parallel(sharedClient: boolean, calls = 5) {
   await first.registerChannel({ channelId: CHANNEL_ID, commitmentKey: kp.publicKey(), assetCode: "XLM" });
   return Promise.all(Array.from({ length: calls }, async (_, i) => {
     try {
-      const r = await (sharedClient ? first : mk()).chatCompletionsStream({ channelId: CHANNEL_ID, commitmentKeypair: kp, model: "openai/gpt-4o-mini", maxTokens: 300 + 100 * i, messages: [{ role: "user", content: `#${i}` }] });
-      return r.finishReason;
-    } catch (e) { return `threw: ${(e as Error).message.slice(0, 40)}`; }
+      return await call({ client: sharedClient ? first : mk(), kp, index: i });
+    } catch (e) { return `threw: ${(e as Error).message.slice(0, 220)}`; }
   }));
 }
 const okReason = (r: string) => r === "stop" || r === "length";
 
-describe("parallel calls under realistic latency", () => {
-  for (const shared of [true, false])
-    it(`${shared ? "one signer" : "separate signers"}: every call completes`, async () => {
-      const all: string[] = [];
-      for (let k = 0; k < 4; k++) all.push(...(await parallel(shared)));
-      console.log(shared ? "one signer" : "separate", JSON.stringify(all.reduce<Record<string, number>>((a, r) => ((a[r] = (a[r] ?? 0) + 1), a), {})));
-      expect(all.filter((r) => !okReason(r))).toEqual([]);
-    }, 120_000);
+const callers: Array<[string, Caller]> = [
+  ["stream API", viaStreamApi("openai/gpt-4o-mini")],
+  ["metered fetch", viaMeteredFetch("openai/gpt-4o-mini")],
+  ["stream API, expensive model", viaStreamApi("anthropic/claude-sonnet-4")],
+  ["metered fetch, expensive model", viaMeteredFetch("anthropic/claude-sonnet-4")],
+];
+
+describe.each(callers)("parallel calls under realistic latency: %s", (_name, caller) => {
+  it.each([["one signer", true], ["separate signers", false]] as const)("%s: every call completes", async (_signers, shared) => {
+    const all: string[] = [];
+    for (let k = 0; k < 2; k++) all.push(...(await parallel(shared, caller)));
+    expect(all.filter((r) => !okReason(r)).join("\n")).toBe("");
+  }, 60_000);
 });
+
+it("ten separate signers on an expensive model stay within their default caps", async () => {
+  const all = await parallel(false, viaStreamApi("anthropic/claude-sonnet-4"), 10);
+  expect(all.filter((r) => !okReason(r)).join("\n")).toBe("");
+}, 60_000);
 
 describe("signer never trusts gateway-reported totals", () => {
   const J = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s });
@@ -69,4 +94,50 @@ describe("signer never trusts gateway-reported totals", () => {
     it(`inflated commit reply, then ${second}`, async () => { expect(await attack(J({ ok: true, latestCommittedUnits: "9000000" }), second)).toEqual([]); });
     it(`inflated AMOUNT_NOT_INCREASING reply, then ${second}`, async () => { expect(await attack(J({ error: "AMOUNT_NOT_INCREASING", currentCommittedUnits: "9000000" }, 400), second)).toEqual([]); });
   }
+});
+
+describe("default spend cap follows the request's own price", () => {
+  const cheap = { id: "cheap", inputPriceUnitsPer1M: "1500000", outputPriceUnitsPer1M: "6000000" };
+
+  /** A gateway that quotes `cheap`, then demands ever larger commitments mid-stream. */
+  function greedyGateway(assetCode = "USDC") {
+    const kp = Keypair.random();
+    const signed: bigint[] = [];
+    const checkpoints = Array.from({ length: 8 }, (_, i) => ({ streamId: "s", channelId: CHANNEL_ID, tokensEmitted: 64 * (i + 1), requiredCumulativeUnits: String(1_200_000 * (i + 1)), deadlineMs: 1000 }));
+    const client = new InferenxClient({ gatewayUrl: "http://greedy", network: "mainnet", commitmentSigner: sign, fetchImpl: async (u, i) => {
+      const url = String(u);
+      if (url.endsWith("/v1/models")) return Response.json({ data: [cheap] });
+      if (url.endsWith("/commit")) { signed.push(BigInt(JSON.parse(String(i?.body)).cumulativeAmountUnits)); return Response.json({ ok: true }); }
+      if (url.includes("/chat/")) return new Response(`${checkpoints.map((c) => `event: mpp_checkpoint\ndata: ${JSON.stringify(c)}\n\n`).join("")}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+      return Response.json({ assetCode, latestCommittedUnits: "0" });
+    } });
+    const chat = (extra: { maxCostUnitsPerRequest?: bigint } = {}) => client.chatCompletionsStream({ channelId: CHANNEL_ID, commitmentKeypair: kp, model: "cheap", maxTokens: 1000, messages: [{ role: "user", content: "hi" }], ...extra });
+    return { client, kp, signed, chat };
+  }
+
+  it("stops a gateway that asks far more than the quoted price", async () => {
+    const { signed, chat } = greedyGateway();
+    await expect(chat()).rejects.toThrow(/default for this model and maxTokens/);
+    expect(signed).toEqual([]);
+  });
+
+  it("errors a metered stream instead of overpaying", async () => {
+    const { client, kp, signed } = greedyGateway();
+    const metered = client.createMeteredFetch({ channelId: CHANNEL_ID, commitmentKeypair: kp });
+    const res = await metered("http://greedy/v1/chat/completions", { method: "POST", body: JSON.stringify({ model: "cheap", max_tokens: 1000, stream: true, messages: [] }) });
+    await expect(res.text()).rejects.toThrow(/default for this model and maxTokens/);
+    expect(signed).toEqual([]);
+  });
+
+  it("still honours an explicit cap", async () => {
+    const { signed, chat } = greedyGateway();
+    await expect(chat({ maxCostUnitsPerRequest: 5_000_000n })).rejects.toThrow(/maxCostUnitsPerRequest=5000000\)/);
+    expect(signed.at(-1)).toBe(4_800_000n);
+  });
+
+  it("keeps the flat ceiling for assets not worth about a dollar", async () => {
+    const { signed, chat } = greedyGateway("XLM");
+    await chat();
+    expect(signed.at(-1)).toBe(9_600_000n);
+  });
 });

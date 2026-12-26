@@ -23,10 +23,30 @@ export interface StoredChannelRecord {
   closeEffectiveAtLedger: number | null;
   closeSends: number;
   billedUnits?: string;
+  /** Total reserved units, including every entry in `reservations`. */
   reservedUnits?: string;
+  /** Leases backing `reservedUnits`, keyed by reservation ID. */
+  reservations?: Record<string, ReservationLease>;
+  /** When reserved units without a lease (written by older gateways) were first noticed. */
+  untrackedReservedSince?: number | null;
   tokensMetered: number;
   updatedAt: string;
 }
+
+export interface ReservationLease {
+  units: string;
+  /** Unix epoch milliseconds after which an unrenewed reservation is abandoned. */
+  expiresAt: number;
+}
+
+/** An abandoned reservation is released this long after its last renewal. */
+export const RESERVATION_TTL_MS = 120_000;
+export const RESERVATION_RENEW_INTERVAL_MS = 30_000;
+/** Grace for reservations written before leases existed, so a rolling deploy cannot drop live ones. */
+export const UNTRACKED_RESERVATION_GRACE_MS = 15 * 60_000;
+
+export const STREAM_IN_FLIGHT_MESSAGE =
+  "Cannot close channel while an active inference stream has reserved budget in flight. Wait for the stream to complete and retry; an abandoned stream is released automatically within about 2 minutes.";
 
 export interface RecentTxRecord {
   type: "open" | "top_up" | "settle" | "close" | "dispute";
@@ -90,13 +110,23 @@ export interface ChannelStore {
     signatureHex: string,
     tokensDelta?: number,
   ): Promise<CasCommitResult>;
-  reserveBudget(channelId: string, amountUnits: bigint): Promise<ReserveBudgetResult>;
+  /** Reserves budget under `reservationId`; repeated calls with the same ID add to that reservation. */
+  reserveBudget(
+    channelId: string,
+    amountUnits: bigint,
+    reservationId?: string,
+  ): Promise<ReserveBudgetResult>;
+  /** Extends a live reservation's lease. */
+  renewReservation(channelId: string, reservationId: string): Promise<void>;
+  /** Releases reservations whose lease ran out and returns the up-to-date record. */
+  releaseExpiredReservations(channelId: string): Promise<StoredChannelRecord | null>;
   reconcileBudget(
     channelId: string,
     reservedUnits: bigint,
     actualCostUnits: bigint,
     promptTokens: number,
     completionTokens: number,
+    reservationId?: string,
   ): Promise<StoredChannelRecord | null>;
   markClosing(channelId: string): Promise<StoredChannelRecord | null>;
   restoreOpen(channelId: string): Promise<StoredChannelRecord | null>;
@@ -127,6 +157,56 @@ export interface ChannelStore {
   getRecentTxs(limit?: number): Promise<RecentTxRecord[]>;
   appendTx(tx: RecentTxRecord): Promise<void>;
   closeConnection?(): Promise<void>;
+}
+
+function releaseExpired(rec: StoredChannelRecord, now: number): boolean {
+  const leases = rec.reservations ?? {};
+  const total = BigInt(rec.reservedUnits ?? "0");
+  let tracked = 0n;
+  let live = 0n;
+  const kept: Record<string, ReservationLease> = {};
+  for (const [id, lease] of Object.entries(leases)) {
+    tracked += BigInt(lease.units);
+    if (lease.expiresAt > now) {
+      kept[id] = lease;
+      live += BigInt(lease.units);
+    }
+  }
+  let untracked = total > tracked ? total - tracked : 0n;
+  let since = rec.untrackedReservedSince ?? null;
+  if (untracked === 0n) {
+    since = null;
+  } else if (since === null) {
+    since = now;
+  } else if (now - since >= UNTRACKED_RESERVATION_GRACE_MS) {
+    untracked = 0n;
+    since = null;
+  }
+  const next = (live + untracked).toString();
+  const changed =
+    next !== total.toString() ||
+    since !== (rec.untrackedReservedSince ?? null) ||
+    Object.keys(kept).length !== Object.keys(leases).length;
+  rec.reservations = kept;
+  rec.untrackedReservedSince = since;
+  rec.reservedUnits = next;
+  return changed;
+}
+
+/**
+ * Keeps a reservation alive while its request runs. Returns a function that stops renewing.
+ */
+export function keepReservationAlive(
+  store: ChannelStore,
+  channelId: string,
+  reservationId: string | undefined,
+): () => void {
+  if (!reservationId) return () => {};
+  const timer = setInterval(() => {
+    void store.renewReservation(channelId, reservationId).catch(() => {});
+  }, RESERVATION_RENEW_INTERVAL_MS);
+  timer.unref?.();
+  return () => clearInterval(timer);
 }
 
 /**
@@ -245,9 +325,28 @@ export class InMemoryChannelStore implements ChannelStore {
     return { ok: true, record: { ...updated } };
   }
 
-  async reserveBudget(channelId: string, amountUnits: bigint): Promise<ReserveBudgetResult> {
+  async renewReservation(channelId: string, reservationId: string): Promise<void> {
+    const lease = this.channels.get(channelId)?.reservations?.[reservationId];
+    if (!lease) return;
+    lease.expiresAt = Date.now() + RESERVATION_TTL_MS;
+    this.persist();
+  }
+
+  async releaseExpiredReservations(channelId: string): Promise<StoredChannelRecord | null> {
+    const rec = this.channels.get(channelId);
+    if (!rec) return null;
+    if (releaseExpired(rec, Date.now())) this.persist();
+    return { ...rec };
+  }
+
+  async reserveBudget(
+    channelId: string,
+    amountUnits: bigint,
+    reservationId?: string,
+  ): Promise<ReserveBudgetResult> {
     const rec = this.channels.get(channelId);
     if (!rec) return { ok: false, reason: "CHANNEL_NOT_FOUND" };
+    releaseExpired(rec, Date.now());
     if (rec.status !== "OPEN" || rec.closeEffectiveAtLedger !== null) {
       return { ok: false, reason: "CHANNEL_NOT_OPEN", record: { ...rec } };
     }
@@ -258,6 +357,16 @@ export class InMemoryChannelStore implements ChannelStore {
       return { ok: false, reason: "INSUFFICIENT_COMMITTED_CREDIT", record: { ...rec } };
     }
     rec.reservedUnits = (reserved + amountUnits).toString();
+    if (reservationId) {
+      const previous = BigInt(rec.reservations?.[reservationId]?.units ?? "0");
+      rec.reservations = {
+        ...rec.reservations,
+        [reservationId]: {
+          units: (previous + amountUnits).toString(),
+          expiresAt: Date.now() + RESERVATION_TTL_MS,
+        },
+      };
+    }
     rec.updatedAt = new Date().toISOString();
     this.persist();
     return { ok: true, record: { ...rec } };
@@ -269,6 +378,7 @@ export class InMemoryChannelStore implements ChannelStore {
     actualCostUnits: bigint,
     promptTokens: number,
     completionTokens: number,
+    reservationId?: string,
   ): Promise<StoredChannelRecord | null> {
     if (promptTokens > 0 || completionTokens > 0) {
       await this.recordRequestMetrics(promptTokens, completionTokens);
@@ -276,7 +386,15 @@ export class InMemoryChannelStore implements ChannelStore {
     const rec = this.channels.get(channelId);
     if (!rec) return null;
     const prevReserved = BigInt(rec.reservedUnits ?? "0");
-    const nextReserved = prevReserved > reservedUnits ? prevReserved - reservedUnits : 0n;
+    // A lease that already expired has been released, so there is nothing left to subtract.
+    const release = reservationId
+      ? BigInt(rec.reservations?.[reservationId]?.units ?? "0")
+      : reservedUnits;
+    if (reservationId && rec.reservations) {
+      const { [reservationId]: _released, ...remaining } = rec.reservations;
+      rec.reservations = remaining;
+    }
+    const nextReserved = prevReserved > release ? prevReserved - release : 0n;
     const prevBilled = BigInt(rec.billedUnits ?? "0");
     rec.reservedUnits = nextReserved.toString();
     rec.billedUnits = (prevBilled + actualCostUnits).toString();
@@ -649,15 +767,90 @@ end
 return {"OK", newAmount}
 `;
 
-const LUA_RESERVE_BUDGET = `
+/**
+ * Mirrors `releaseExpired` above. Leases live in the `reservations` hash field as JSON.
+ */
+const LUA_RESERVATION_HELPERS = `
 ${LUA_BIGINT_HELPERS}
+local function loadLeases(key)
+  local raw = redis.call("HGET", key, "reservations")
+  if not raw or raw == "" then return {} end
+  return cjson.decode(raw)
+end
+
+local function saveLeases(key, leases)
+  if next(leases) == nil then
+    redis.call("HDEL", key, "reservations")
+  else
+    redis.call("HSET", key, "reservations", cjson.encode(leases))
+  end
+end
+
+local function releaseExpired(key, now)
+  local leases = loadLeases(key)
+  local total = redis.call("HGET", key, "reservedUnits") or "0"
+  local tracked, live, kept = "0", "0", {}
+  for id, lease in pairs(leases) do
+    tracked = addIntStr(tracked, lease.units)
+    if tonumber(lease.expiresAt) > now then
+      kept[id] = lease
+      live = addIntStr(live, lease.units)
+    end
+  end
+  local untracked = subIntStrClamped(total, tracked)
+  local since = tonumber(redis.call("HGET", key, "untrackedReservedSince") or "")
+  if untracked == "0" then
+    since = nil
+  elseif not since then
+    since = now
+  elseif now - since >= ${UNTRACKED_RESERVATION_GRACE_MS} then
+    untracked = "0"
+    since = nil
+  end
+  if since then
+    redis.call("HSET", key, "untrackedReservedSince", string.format("%.0f", since))
+  else
+    redis.call("HDEL", key, "untrackedReservedSince")
+  end
+  saveLeases(key, kept)
+  local reserved = addIntStr(live, untracked)
+  redis.call("HSET", key, "reservedUnits", reserved)
+  return kept, reserved
+end
+`;
+
+const LUA_RELEASE_EXPIRED = `
+${LUA_RESERVATION_HELPERS}
+if redis.call("EXISTS", KEYS[1]) == 0 then return "0" end
+local _, reserved = releaseExpired(KEYS[1], tonumber(ARGV[1]))
+return reserved
+`;
+
+const LUA_RENEW_RESERVATION = `
+${LUA_RESERVATION_HELPERS}
+local leases = loadLeases(KEYS[1])
+local lease = leases[ARGV[1]]
+if lease then
+  lease.expiresAt = ARGV[2]
+  saveLeases(KEYS[1], leases)
+end
+return 1
+`;
+
+const LUA_RESERVE_BUDGET = `
+${LUA_RESERVATION_HELPERS}
 local key = KEYS[1]
 local amount = ARGV[1]
 local updatedAt = ARGV[2]
+local reservationId = ARGV[3]
+local now = tonumber(ARGV[4])
+local expiresAt = ARGV[5]
 
 if redis.call("EXISTS", key) == 0 then
   return {"ERR", "CHANNEL_NOT_FOUND"}
 end
+
+local leases, reserved = releaseExpired(key, now)
 
 local status = redis.call("HGET", key, "status")
 local closeLedger = redis.call("HGET", key, "closeEffectiveAtLedger") or ""
@@ -667,11 +860,16 @@ end
 
 local committed = redis.call("HGET", key, "latestCommittedUnits") or "0"
 local billed = redis.call("HGET", key, "billedUnits") or "0"
-local reserved = redis.call("HGET", key, "reservedUnits") or "0"
 local projected = addIntStr(addIntStr(billed, reserved), amount)
 
 if cmpIntStr(projected, committed) > 0 then
   return {"ERR", "INSUFFICIENT_COMMITTED_CREDIT"}
+end
+
+if reservationId ~= "" then
+  local previous = leases[reservationId] and leases[reservationId].units or "0"
+  leases[reservationId] = { units = addIntStr(previous, amount), expiresAt = expiresAt }
+  saveLeases(key, leases)
 end
 
 local nextReserved = addIntStr(reserved, amount)
@@ -680,20 +878,29 @@ return {"OK", nextReserved}
 `;
 
 const LUA_RECONCILE_BUDGET = `
-${LUA_BIGINT_HELPERS}
+${LUA_RESERVATION_HELPERS}
 local key = KEYS[1]
-local reservedDelta = ARGV[1]
+local release = ARGV[1]
 local actualCost = ARGV[2]
 local tokensDelta = tonumber(ARGV[3]) or 0
 local updatedAt = ARGV[4]
+local reservationId = ARGV[5]
 
 if redis.call("EXISTS", key) == 0 then
   return {"ERR", "CHANNEL_NOT_FOUND"}
 end
 
+if reservationId ~= "" then
+  -- A lease that already expired has been released, so there is nothing left to subtract.
+  local leases = loadLeases(key)
+  release = leases[reservationId] and leases[reservationId].units or "0"
+  leases[reservationId] = nil
+  saveLeases(key, leases)
+end
+
 local prevReserved = redis.call("HGET", key, "reservedUnits") or "0"
 local prevBilled = redis.call("HGET", key, "billedUnits") or "0"
-local nextReserved = subIntStrClamped(prevReserved, reservedDelta)
+local nextReserved = subIntStrClamped(prevReserved, release)
 local nextBilled = addIntStr(prevBilled, actualCost)
 
 redis.call("HSET", key,
@@ -877,13 +1084,41 @@ export class RedisChannelStore implements ChannelStore {
     };
   }
 
-  async reserveBudget(channelId: string, amountUnits: bigint): Promise<ReserveBudgetResult> {
+  async renewReservation(channelId: string, reservationId: string): Promise<void> {
+    await this.redis.eval(
+      LUA_RENEW_RESERVATION,
+      1,
+      this.channelKey(channelId),
+      reservationId,
+      String(Date.now() + RESERVATION_TTL_MS),
+    );
+  }
+
+  async releaseExpiredReservations(channelId: string): Promise<StoredChannelRecord | null> {
+    await this.redis.eval(
+      LUA_RELEASE_EXPIRED,
+      1,
+      this.channelKey(channelId),
+      String(Date.now()),
+    );
+    return this.getChannel(channelId);
+  }
+
+  async reserveBudget(
+    channelId: string,
+    amountUnits: bigint,
+    reservationId?: string,
+  ): Promise<ReserveBudgetResult> {
+    const now = Date.now();
     const res = (await this.redis.eval(
       LUA_RESERVE_BUDGET,
       1,
       this.channelKey(channelId),
       amountUnits.toString(),
-      new Date().toISOString(),
+      new Date(now).toISOString(),
+      reservationId ?? "",
+      String(now),
+      String(now + RESERVATION_TTL_MS),
     )) as [string, string];
 
     const record = await this.getChannel(channelId);
@@ -903,6 +1138,7 @@ export class RedisChannelStore implements ChannelStore {
     actualCostUnits: bigint,
     promptTokens: number,
     completionTokens: number,
+    reservationId?: string,
   ): Promise<StoredChannelRecord | null> {
     if (promptTokens > 0 || completionTokens > 0) {
       await this.recordRequestMetrics(promptTokens, completionTokens);
@@ -915,6 +1151,7 @@ export class RedisChannelStore implements ChannelStore {
       actualCostUnits.toString(),
       String(promptTokens + completionTokens),
       new Date().toISOString(),
+      reservationId ?? "",
     )) as [string, string];
     if (res[0] !== "OK") return null;
     return this.getChannel(channelId);

@@ -1,0 +1,177 @@
+"""Spend caps and 402 handling when a channel is resumed or shared."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+
+import httpx
+
+from inferenx import AsyncInferenxTransport, InferenxSpendCapError, InferenxTransport
+from test_transport import CHANNEL_ID, make_test_stellar_seed
+
+GATEWAY = "https://api.inferenx.incepture.dev"
+CHAT_URL = f"{GATEWAY}/v1/chat/completions"
+
+
+def sign(_channel: str, units: int, _secret: str) -> str:
+    return hashlib.sha512(str(units).encode()).hexdigest()
+
+
+class FakeGateway:
+    """Reserves budget per request like the real gateway, so parallel callers race for credit."""
+
+    def __init__(self, *, committed: int = 0, cost: int = 100, asset: str = "USDC") -> None:
+        self.committed = committed
+        self.signature = sign("", committed, "")
+        self.reserved = 0
+        self.billed = committed
+        self.cost = cost
+        self.asset = asset
+        self.commits: list[int] = []
+        self.lock = threading.Lock()
+
+    def _start(self, request: httpx.Request) -> httpx.Response | None:
+        """Returns a finished response, or None once budget is reserved."""
+        path = request.url.path
+        with self.lock:
+            if path == "/v1/models":
+                price = {"inputPriceUnitsPer1M": "1500000", "outputPriceUnitsPer1M": "6000000"}
+                return httpx.Response(200, json={"data": [{"id": "cheap", **price}]})
+            if path == f"/v1/channels/{CHANNEL_ID}":
+                return httpx.Response(
+                    200,
+                    json={
+                        "assetCode": self.asset,
+                        "latestCommittedUnits": str(self.committed),
+                        "latestSignatureHex": self.signature,
+                    },
+                )
+            if path.endswith("/commit"):
+                body = json.loads(request.content)
+                units = int(body["cumulativeAmountUnits"])
+                self.commits.append(units)
+                if units > self.committed:
+                    self.committed, self.signature = units, body["signatureHex"]
+                return httpx.Response(200, json={"ok": True})
+            required = self.billed + self.reserved + self.cost
+            if required > self.committed:
+                return httpx.Response(
+                    402,
+                    json={
+                        "requiredCumulativeUnits": str(required),
+                        "requiredDeltaUnits": str(required - self.committed),
+                        "currentCommittedUnits": str(self.committed),
+                        "currentCommittedSignatureHex": self.signature,
+                    },
+                )
+            self.reserved += self.cost
+            return None
+
+    def _finish(self) -> httpx.Response:
+        with self.lock:
+            self.reserved -= self.cost
+            self.billed += self.cost
+        return httpx.Response(200, json={"ok": True})
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        time.sleep(0.002)
+        return self._start(request) or (time.sleep(0.02), self._finish())[1]
+
+    async def handle_async(self, request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.002)
+        early = self._start(request)
+        if early is not None:
+            return early
+        await asyncio.sleep(0.02)
+        return self._finish()
+
+    def transport(self, **kwargs) -> InferenxTransport:
+        return InferenxTransport(inner=httpx.MockTransport(self.handle), **_options(kwargs))
+
+    def async_transport(self, **kwargs) -> AsyncInferenxTransport:
+        return AsyncInferenxTransport(
+            inner=httpx.MockTransport(self.handle_async), **_options(kwargs)
+        )
+
+
+def _options(overrides: dict) -> dict:
+    seed, _ = make_test_stellar_seed()
+    return {
+        "channel_id": CHANNEL_ID,
+        "commitment_secret": seed,
+        "commitment_signer": sign,
+        **overrides,
+    }
+
+
+def chat(transport: InferenxTransport) -> int:
+    with httpx.Client(transport=transport) as client:
+        return client.post(CHAT_URL, json={"model": "cheap", "max_tokens": 100}).status_code
+
+
+async def chat_async(transport: AsyncInferenxTransport) -> int:
+    async with httpx.AsyncClient(transport=transport) as client:
+        return (await client.post(CHAT_URL, json={"model": "cheap", "max_tokens": 100})).status_code
+
+
+class SharedChannelTests(unittest.TestCase):
+    def test_resumes_a_channel_past_the_delta_cap_after_a_restart(self) -> None:
+        gateway = FakeGateway(committed=5_000_000)
+        self.assertEqual(chat(gateway.transport()), 200)
+        self.assertEqual(gateway.commits, [5_000_100])
+
+        gateway = FakeGateway(committed=5_000_000)
+        self.assertEqual(asyncio.run(chat_async(gateway.async_transport())), 200)
+
+    def test_rejects_a_claimed_total_without_our_signature(self) -> None:
+        gateway = FakeGateway(committed=5_000_000)
+        gateway.signature = "ab" * 64
+        with self.assertRaises(InferenxSpendCapError):
+            chat(gateway.transport())
+        with self.assertRaises(InferenxSpendCapError):
+            asyncio.run(chat_async(gateway.async_transport()))
+        self.assertEqual(gateway.commits, [])
+
+    def test_parallel_sync_requests_all_complete(self) -> None:
+        for shared in (True, False):
+            with self.subTest(shared_transport=shared):
+                gateway = FakeGateway()
+                one = gateway.transport()
+                transports = [one if shared else gateway.transport() for _ in range(6)]
+                with ThreadPoolExecutor(6) as pool:
+                    self.assertEqual(list(pool.map(chat, transports)), [200] * 6)
+                self.assertEqual((gateway.billed, gateway.reserved), (600, 0))
+
+    def test_parallel_async_requests_all_complete(self) -> None:
+        async def run(gateway: FakeGateway, shared: bool) -> list[int]:
+            one = gateway.async_transport()
+            return await asyncio.gather(
+                *(chat_async(one if shared else gateway.async_transport()) for _ in range(6))
+            )
+
+        for shared in (True, False):
+            with self.subTest(shared_transport=shared):
+                self.assertEqual(asyncio.run(run(FakeGateway(), shared)), [200] * 6)
+
+    def test_default_cap_follows_the_quoted_price(self) -> None:
+        # 1,900,000 units is inside the checkpoint cap but far above this request's price.
+        gateway = FakeGateway(cost=1_900_000)
+        with self.assertRaisesRegex(InferenxSpendCapError, "default for this model"):
+            chat(gateway.transport())
+        with self.assertRaisesRegex(InferenxSpendCapError, "default for this model"):
+            asyncio.run(chat_async(gateway.async_transport()))
+        self.assertEqual(gateway.commits, [])
+
+        self.assertEqual(chat(gateway.transport(max_cost_units_per_request=2_000_000)), 200)
+        # XLM is not worth about a dollar, so the USD price says nothing about its units.
+        self.assertEqual(chat(FakeGateway(cost=1_900_000, asset="XLM").transport()), 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

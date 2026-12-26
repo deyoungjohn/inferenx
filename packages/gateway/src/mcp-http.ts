@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   AccountPublicKeySchema,
   ContractIdSchema,
@@ -31,7 +31,8 @@ import {
 } from "./fx.js";
 import { type ModelCatalog, serializeModelPricing } from "./models.js";
 import { runNonStreamingCompletion } from "./sse-meter.js";
-import type { ChannelStore } from "./store.js";
+import type { GatewayDrain } from "./drain.js";
+import { STREAM_IN_FLIGHT_MESSAGE, type ChannelStore } from "./store.js";
 import { estimateMessagesPromptTokens, type UpstreamProvider } from "./upstream.js";
 
 export interface McpHttpDeps {
@@ -42,6 +43,7 @@ export interface McpHttpDeps {
   modelCatalog: ModelCatalog;
   receiptSigner: Keypair;
   fxService?: FxRateService;
+  drain?: GatewayDrain;
 }
 
 interface JsonRpcRequest {
@@ -1034,7 +1036,8 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             usdPerAsset,
           );
 
-          const reservation = await store.reserveBudget(channelId, turnCostUnits);
+          const reservationId = randomUUID();
+          const reservation = await store.reserveBudget(channelId, turnCostUnits, reservationId);
           if (!reservation.ok) {
             const cur = reservation.record ?? stored;
             const needed =
@@ -1075,6 +1078,8 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               store,
               upstream,
               receiptSigner,
+              reservationId,
+              drain: deps.drain,
             });
           } catch (upstreamErr) {
             const rawMsg = upstreamErr instanceof Error ? upstreamErr.message : String(upstreamErr);
@@ -1362,14 +1367,10 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             );
           }
 
-          if (BigInt(existing.reservedUnits ?? "0") > 0n) {
+          const live = await store.releaseExpiredReservations(channelId);
+          if (BigInt(live?.reservedUnits ?? "0") > 0n) {
             return c.json(
-              jsonRpcOk(
-                id,
-                toolErr(
-                  "Cannot close channel while an active inference stream has reserved budget in flight. Wait for the stream to finish and retry.",
-                ),
-              ),
+              jsonRpcOk(id, toolErr(STREAM_IN_FLIGHT_MESSAGE)),
               200,
             );
           }

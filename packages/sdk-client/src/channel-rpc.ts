@@ -469,8 +469,9 @@ function assertAllowedAuthInvocation(
   invocation: unknown,
   allowedContracts: Set<string>,
   transferPolicy: PreparedTxTransferPolicy | undefined,
-  transferState: { count: number; totalUnits: bigint },
+  transferState: { count: number; totalUnits: bigint; ctorCount: number },
   depth = 0,
+  parentFnName?: string,
 ): void {
   if (depth > 8) {
     throw new Error("Prepared transaction Soroban auth invocation tree exceeds max nesting depth.");
@@ -506,14 +507,24 @@ function assertAllowedAuthInvocation(
   const contractId = Address.fromScAddress(
     rawAddr as Parameters<typeof Address.fromScAddress>[0],
   ).toString();
-  if (!allowedContracts.has(contractId)) {
+  const fnName = decodeXdrSymbol(unwrapField(contractFnObj.functionName));
+  const isFactoryDeployedCtor =
+    depth === 1 && parentFnName === "open" && fnName === "__constructor";
+
+  if (isFactoryDeployedCtor) {
+    transferState.ctorCount += 1;
+    if (transferState.ctorCount > 1) {
+      throw new Error(
+        "Prepared transaction authorizes multiple __constructor sub-invocations under Factory::open.",
+      );
+    }
+  } else if (!allowedContracts.has(contractId)) {
     throw new Error(
       `Prepared transaction authorizes unexpected contract ${contractId} (allowed: ${Array.from(allowedContracts).join(", ")}).`,
     );
   }
 
   if (transferPolicy) {
-    const fnName = decodeXdrSymbol(unwrapField(contractFnObj.functionName));
     if (DISALLOWED_TOKEN_AUTH_FNS.has(fnName)) {
       throw new Error(
         `Prepared transaction authorizes disallowed token function "${fnName}" on ${contractId}.`,
@@ -553,7 +564,14 @@ function assertAllowedAuthInvocation(
   const rawSubs = unwrapField(invObj.subInvocations);
   if (Array.isArray(rawSubs)) {
     for (const sub of rawSubs) {
-      assertAllowedAuthInvocation(sub, allowedContracts, transferPolicy, transferState, depth + 1);
+      assertAllowedAuthInvocation(
+        sub,
+        allowedContracts,
+        transferPolicy,
+        transferState,
+        depth + 1,
+        fnName,
+      );
     }
   }
 }
@@ -611,7 +629,7 @@ export function verifyPreparedTransactionBeforeSign(
         `Prepared transaction contains excessive Soroban auth entries (${authEntries.length}).`,
       );
     }
-    const transferState = { count: 0, totalUnits: 0n };
+    const transferState = { count: 0, totalUnits: 0n, ctorCount: 0 };
     for (const entry of authEntries) {
       const root = unwrapField((entry as { rootInvocation?: unknown }).rootInvocation);
       assertAllowedAuthInvocation(root, allowedContracts, transferPolicy, transferState, 0);

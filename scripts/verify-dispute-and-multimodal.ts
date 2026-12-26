@@ -171,27 +171,50 @@ async function main() {
     console.log(`  ${c.label("Receipt:")} ${c.magenta(img.receipt?.requestId ?? "none")} ${img.receiptVerified ? c.okBold("verified=true") : c.err("verified=false")}`);
 
     if (!isMainnet) {
-      console.log(`  ${c.magenta("Running multimodal vision chat (google/gemma-4-26b-a4b-it:free)...")}`);
-      const chat = await client.chatCompletionsStream({
-        channelId: opened.channelId,
-        commitmentKeypair: opened.commitmentKeypair,
-        model: "google/gemma-4-26b-a4b-it:free",
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: "Describe this icon in one short sentence." },
+      const visionCandidates = [
+        "nvidia/nemotron-3.5-super-vl:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "google/gemma-4-31b-it:free",
+      ];
+      const imageDataUrl = img.data[0]?.b64_json
+        ? `data:image/png;base64,${img.data[0].b64_json}`
+        : "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+      let visionReply = "";
+      let visionUsed = visionCandidates[0]!;
+      for (const candidate of visionCandidates) {
+        visionUsed = candidate;
+        console.log(`  ${c.magenta(`Running multimodal vision chat (${candidate})...`)}`);
+        try {
+          const chat = await client.chatCompletionsStream({
+            channelId: opened.channelId,
+            commitmentKeypair: opened.commitmentKeypair,
+            model: candidate,
+            messages: [
               {
-                type: "image_url",
-                image_url: {
-                  url: "https://upload.wikimedia.org/wikipedia/commons/thumb/5/56/Stellar_Symbol.png/240px-Stellar_Symbol.png",
-                },
+                role: "user",
+                content: [
+                  { type: "text", text: "Describe the colors and shapes in this image in one short sentence." },
+                  {
+                    type: "image_url",
+                    image_url: {
+                      url: imageDataUrl,
+                    },
+                  },
+                ],
               },
             ],
-          },
-        ],
-      });
-      console.log(`  ${c.label("Vision reply:")} ${c.value(chat.content.trim().slice(0, 140) || "(stream completed)")}`);
+          });
+          visionReply = chat.content.trim().slice(0, 140) || "(stream completed)";
+          break;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.log(`  ${c.warn(`Vision candidate ${candidate} unavailable (${msg}); trying fallback...`)}`);
+        }
+      }
+      if (!visionReply) {
+        throw new Error("All Testnet vision model candidates failed.");
+      }
+      console.log(`  ${c.label(`Vision reply (${visionUsed}):`)} ${c.value(visionReply)}`);
       if (!skipDispute) {
         console.log(`\n${c.step("[2/2] Running unilateral dispute (close_start -> wait -> refund) on Testnet channel...")}`);
         const cs = await client.closeStart({ channelId: opened.channelId, funderKeypair });

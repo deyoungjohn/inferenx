@@ -98,9 +98,16 @@ export function ExplorerPage() {
 
   const totalTokens =
     (stats?.totalPromptTokens ?? 0) + (stats?.totalCompletionTokens ?? 0);
-  const assetEntries = Object.entries(stats?.totalSettledUnitsByAsset ?? {})
-    .map(([code, units]) => [code === "NATIVE" ? "XLM" : code, units] as const)
-    .filter(([, units]) => BigInt(units || "0") > 0n);
+  const assetEntries = useMemo(() => {
+    const totals = new Map<string, bigint>();
+    for (const [rawCode, units] of Object.entries(stats?.totalSettledUnitsByAsset ?? {})) {
+      const val = BigInt(units || "0");
+      if (val <= 0n) continue;
+      const code = rawCode === "NATIVE" ? "XLM" : rawCode;
+      totals.set(code, (totals.get(code) ?? 0n) + val);
+    }
+    return Array.from(totals.entries()).map(([code, units]) => [code, units.toString()] as const);
+  }, [stats]);
   const factoryId = network === "mainnet" ? VERIFIED_MAINNET_FACTORY : VERIFIED_TESTNET_FACTORY;
   const explorerPrefix =
     network === "mainnet"

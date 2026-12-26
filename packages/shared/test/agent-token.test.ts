@@ -31,9 +31,28 @@ describe("@inferenx/shared agent-token", () => {
     });
   });
 
-  it("rejects malformed prefixes or invalid channel/secret formats", () => {
+  it("rejects malformed prefixes, non-HTTPS remote gateway URLs, or invalid channel/secret formats", () => {
     expect(() => decodeAgentToken("not_a_token")).toThrow(/expected prefix/i);
     expect(() => decodeAgentToken(`${AGENT_TOKEN_PREFIX}!!!invalid!!!`)).toThrow();
+    expect(() =>
+      encodeAgentToken({
+        network: "mainnet",
+        gatewayUrl: "http://evil.example.com",
+        channelId: SAMPLE_CHANNEL,
+        assetCode: "USDC",
+        commitmentSecret: Keypair.random().secret(),
+      }),
+    ).toThrow(/https/i);
+    // Loopback HTTP is still allowed for local dev
+    expect(() =>
+      encodeAgentToken({
+        network: "testnet",
+        gatewayUrl: "http://127.0.0.1:8787",
+        channelId: SAMPLE_CHANNEL,
+        assetCode: "XLM",
+        commitmentSecret: Keypair.random().secret(),
+      }),
+    ).not.toThrow();
     expect(() =>
       encodeAgentToken({
         network: "mainnet",

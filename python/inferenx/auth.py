@@ -8,7 +8,9 @@ import json
 import time
 from typing import Dict, Optional
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import re
+from urllib.parse import urlparse
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 CHANNEL_AUTH_TIMESTAMP_HEADER = "x-inferenx-auth-ts"
@@ -124,10 +126,67 @@ def sign_channel_auth_headers(
 
 
 AGENT_TOKEN_PREFIX = "ifx_tok_v1."
+_CHANNEL_ID_RE = re.compile(r"^C[A-Z2-7]{55}$")
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def is_allowed_gateway_url(raw_url: str) -> bool:
+    """Returns True only for `https://` URLs or loopback `http://` dev URLs."""
+    parsed = urlparse(raw_url)
+    if parsed.scheme == "https" and bool(parsed.netloc):
+        return True
+    if parsed.scheme == "http" and (parsed.hostname or "").lower() in _LOOPBACK_HOSTS:
+        return True
+    return False
+
+
+def decode_stellar_public_key(public_key: str) -> bytes:
+    """Decodes a Stellar StrKey public key (`G...`) into raw 32-byte Ed25519 bytes."""
+    cleaned = public_key.strip()
+    if not cleaned or not cleaned.startswith("G"):
+        raise ValueError("Stellar public key must start with 'G'")
+    raw = base64.b32decode(cleaned)
+    if len(raw) != 35:
+        raise ValueError(f"Invalid Stellar public key length: expected 35 bytes, got {len(raw)}")
+    if raw[0] != _VERSION_BYTE_ACCOUNT_ID:
+        raise ValueError("Invalid Stellar public key version byte")
+    checksum = int.from_bytes(raw[33:35], "little")
+    if checksum != _crc16_xmodem(raw[:33]):
+        raise ValueError("Invalid Stellar public key CRC-16 checksum")
+    return raw[1:33]
+
+
+def verify_receipt(
+    receipt: Dict[str, object],
+    expected_gateway_public_key: Optional[str] = None,
+) -> bool:
+    """Verifies an Inferenx `mpp_receipt` Ed25519 signature matching `@inferenx/shared`."""
+    try:
+        gw_pub = str(receipt["gatewayPublicKey"])
+        gw_sig = str(receipt["gatewaySignature"])
+        if expected_gateway_public_key and gw_pub != expected_gateway_public_key:
+            return False
+        canonical_obj = {
+            "channelId": str(receipt["channelId"]),
+            "completionTokens": int(receipt["completionTokens"]),
+            "costUnits": str(receipt["costUnits"]),
+            "cumulativeCommittedUnits": str(receipt["cumulativeCommittedUnits"]),
+            "model": str(receipt["model"]),
+            "promptTokens": int(receipt["promptTokens"]),
+            "requestId": str(receipt["requestId"]),
+            "timestamp": str(receipt["timestamp"]),
+        }
+        canonical = json.dumps(canonical_obj, separators=(",", ":"))
+        msg = f"inferenx:receipt:v1:{canonical}".encode("utf-8")
+        pub = Ed25519PublicKey.from_public_bytes(decode_stellar_public_key(gw_pub))
+        pub.verify(bytes.fromhex(gw_sig), msg)
+        return True
+    except Exception:
+        return False
 
 
 def decode_agent_token(token: str) -> Dict[str, str]:
-    """Decodes a portable `ifx_tok_v1.<base64url>` Inferenx Agent Token."""
+    """Decodes and strictly validates a portable `ifx_tok_v1.<base64url>` Agent Token."""
     cleaned = token.strip()
     if not cleaned.startswith(AGENT_TOKEN_PREFIX):
         raise ValueError(f"Invalid Inferenx agent token: expected prefix {AGENT_TOKEN_PREFIX!r}")
@@ -140,11 +199,18 @@ def decode_agent_token(token: str) -> Dict[str, str]:
     for key in ("network", "gatewayUrl", "channelId", "assetCode", "commitmentSecret"):
         if not isinstance(payload.get(key), str) or not payload[key].strip():
             raise ValueError(f"Missing required agent token field: {key}")
+    if payload["network"] not in ("mainnet", "testnet"):
+        raise ValueError(f"Invalid agent token network: {payload['network']}")
+    if not _CHANNEL_ID_RE.match(payload["channelId"]):
+        raise ValueError("Invalid agent token channelId format")
+    gw_url = payload["gatewayUrl"].rstrip("/")
+    if not is_allowed_gateway_url(gw_url):
+        raise ValueError("Agent token gatewayUrl must use https:// (or http:// on loopback only)")
     # Validate seed checksum eagerly
     decode_stellar_seed(payload["commitmentSecret"])
     return {
         "network": payload["network"],
-        "gateway_url": payload["gatewayUrl"].rstrip("/"),
+        "gateway_url": gw_url,
         "channel_id": payload["channelId"],
         "asset_code": payload["assetCode"],
         "commitment_secret": payload["commitmentSecret"],

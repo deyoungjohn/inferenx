@@ -157,6 +157,20 @@ describe("inferenx proxy (local OpenAI-compatible shim)", () => {
         commitmentKeypair: commitmentKp,
         host: "0.0.0.0",
         port: 0,
+        allowRemote: true,
+      }),
+    ).rejects.toThrow(/--api-key/i);
+
+    await expect(
+      startInferenxProxy({
+        client,
+        gatewayUrl: "http://inferenx.local",
+        network: "testnet",
+        channelId: CHANNEL_ID,
+        assetCode: "XLM",
+        commitmentKeypair: commitmentKp,
+        host: "0.0.0.0",
+        port: 0,
       }),
     ).rejects.toThrow(/non-loopback/);
   });
@@ -183,9 +197,11 @@ describe("inferenx proxy (local OpenAI-compatible shim)", () => {
       // 1. Health check works without bearer token
       const healthRes = await fetch(`${proxy.baseUrl}/health`);
       expect(healthRes.status).toBe(200);
-      const health = (await healthRes.json()) as { status: string; channelId: string };
+      const health = (await healthRes.json()) as { status: string; authRequired?: boolean; channelId?: string };
       expect(health.status).toBe("ok");
-      expect(health.channelId).toBe(CHANNEL_ID);
+      expect(health.authRequired).toBe(true);
+      expect(health.channelId).toBeUndefined();
+      expect(healthRes.headers.get("access-control-allow-origin")).toBeNull();
 
       // 2. Rejects missing/wrong local API key when apiKey is configured
       const unauthRes = await fetch(`${proxy.baseUrl}/v1/models`);

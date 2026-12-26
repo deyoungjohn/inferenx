@@ -1,5 +1,5 @@
 import { Keypair } from "@stellar/stellar-sdk";
-import type { L1Network } from "@inferenx/shared";
+import { isAllowedGatewayUrl, type L1Network } from "@inferenx/shared";
 import { InferenxClient, type InferenxClientOptions } from "./client.js";
 
 export interface InferenxAiSdkConfig {
@@ -17,6 +17,8 @@ export interface InferenxAiSdkConfig {
   maxCostUnitsPerRequest?: bigint;
   /** Maximum single checkpoint delta auto-signed per step (7-decimal units). */
   maxDeltaUnitsPerCheckpoint?: bigint;
+  /** Optional pinned gateway recipient public key (`G...`) for receipt verification. */
+  expectedGatewayPublicKey?: string;
   /** Optional provider name override (defaults to `"inferenx"`). */
   name?: string;
   /** Optional custom InferenxClient instance or client options (e.g. custom fetchImpl / commitmentSigner). */
@@ -61,6 +63,9 @@ export function createInferenxOpenAICompatibleOptions(
   config: InferenxAiSdkConfig,
 ): InferenxOpenAICompatibleOptions {
   const gatewayUrl = (config.gatewayUrl ?? "https://api.inferenx.incepture.dev").replace(/\/+$/, "");
+  if (!isAllowedGatewayUrl(gatewayUrl)) {
+    throw new Error(`Invalid Inferenx gatewayUrl "${gatewayUrl}": must use https:// (or http:// on loopback only).`);
+  }
   const network: L1Network = config.network ?? "mainnet";
   const commitmentKeypair =
     typeof config.commitmentKeypair === "string"

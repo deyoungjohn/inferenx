@@ -145,8 +145,23 @@ export async function runCli(
 
   const sessionPath = getStringFlag(flags, "session") ?? defaultSessionPath();
 
+  const readTokenInput = (positional?: string): string => {
+    const fileFlag = getStringFlag(flags, "token-file");
+    if (fileFlag) {
+      return readFileSync(fileFlag, "utf8").trim();
+    }
+    const cliFlag = getStringFlag(flags, "token");
+    if (positional || cliFlag) {
+      io.stderr(
+        "[inferenx] Warning: passing an Agent Token via CLI argv can expose your scoped commitment secret in shell history or process listings. Prefer INFERENX_AGENT_TOKEN or --token-file.\n",
+      );
+      return (positional ?? cliFlag ?? "").trim();
+    }
+    return (process.env.INFERENX_AGENT_TOKEN ?? "").trim();
+  };
+
   if (command === "import-token") {
-    const rawToken = (positionals[0] ?? getStringFlag(flags, "token") ?? process.env.INFERENX_AGENT_TOKEN ?? "").trim();
+    const rawToken = readTokenInput(positionals[0]);
     if (!rawToken) {
       throw new Error("Provide a scoped Agent Token: inferenx import-token ifx_tok_v1...");
     }
@@ -168,7 +183,7 @@ export async function runCli(
     return 0;
   }
 
-  const rawTokenInput = (getStringFlag(flags, "token") ?? process.env.INFERENX_AGENT_TOKEN ?? "").trim();
+  const rawTokenInput = readTokenInput();
   const tokenSession: CliSessionState | null = rawTokenInput
     ? (() => {
         const d = decodeAgentToken(rawTokenInput);
@@ -443,12 +458,26 @@ export async function runCli(
       ? BigInt(getStringFlag(flags, "max-delta-units")!)
       : undefined;
 
+    let expectedGatewayPublicKey =
+      getStringFlag(flags, "gateway-public-key") ?? process.env.GATEWAY_RECIPIENT_PUBLIC_KEY?.trim() ?? undefined;
+    if (!expectedGatewayPublicKey) {
+      try {
+        const health = (await client.getHealth()) as { gatewayRecipientPublicKey?: string };
+        if (typeof health.gatewayRecipientPublicKey === "string") {
+          expectedGatewayPublicKey = health.gatewayRecipientPublicKey;
+        }
+      } catch {
+        // Best-effort health lookup; receipt verification will still check embedded key
+      }
+    }
+
     const result = await client.chatCompletionsStream({
       channelId,
       commitmentKeypair: Keypair.fromSecret(commitmentSecret),
       model,
       messages,
       maxTokens,
+      expectedGatewayPublicKey,
       maxCostUnitsPerRequest,
       maxDeltaUnitsPerCheckpoint,
       onToken: (tok) => io.stdout(tok),
@@ -633,6 +662,23 @@ export async function runCli(
       ? BigInt(getStringFlag(flags, "max-delta-units")!)
       : undefined;
 
+    const corsOrigins = getStringFlag(flags, "cors-origin")
+      ?.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    let expectedGatewayPublicKey =
+      getStringFlag(flags, "gateway-public-key") ?? process.env.GATEWAY_RECIPIENT_PUBLIC_KEY?.trim() ?? undefined;
+    if (!expectedGatewayPublicKey) {
+      try {
+        const health = (await client.getHealth()) as { gatewayRecipientPublicKey?: string };
+        if (typeof health.gatewayRecipientPublicKey === "string") {
+          expectedGatewayPublicKey = health.gatewayRecipientPublicKey;
+        }
+      } catch {
+        // Ignore if gateway /health is temporarily unreachable
+      }
+    }
+
     const running = await startInferenxProxy({
       client,
       gatewayUrl,
@@ -644,6 +690,8 @@ export async function runCli(
       port,
       allowRemote,
       apiKey,
+      corsOrigins,
+      expectedGatewayPublicKey,
       passthroughMpp,
       maxCostUnitsPerRequest,
       maxDeltaUnitsPerCheckpoint,
@@ -655,7 +703,7 @@ export async function runCli(
     io.stdout(`  Channel:  ${channelId}\n`);
     io.stdout(`  Session:  ${sessionPath}\n`);
     io.stdout(`  Usage:    export OPENAI_BASE_URL=${running.baseUrl}/v1\n`);
-    io.stdout(`            export OPENAI_API_KEY=${apiKey ? "<your-proxy-api-key>" : "inferenx-local"}\n`);
+    io.stdout(`            export OPENAI_API_KEY=${apiKey ? "<your-proxy-api-key>" : running.apiKey}\n`);
     io.stdout(`Press Ctrl+C to stop.\n`);
 
     await new Promise<void>((resolve) => {

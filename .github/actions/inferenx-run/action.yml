@@ -50,10 +50,14 @@ inputs:
     description: "Maximum PR diff characters sent to the model in pr-review mode."
     required: false
     default: "24000"
+  cli-version:
+    description: "Exact pinned @inferenx/cli npm version to execute (never executes code from the checked-out PR workspace)."
+    required: false
+    default: "0.1.0"
   node-version:
     description: "Node.js version to run the Inferenx CLI."
     required: false
-    default: "22"
+    default: "22.14.0"
 
 outputs:
   response:
@@ -64,7 +68,7 @@ runs:
   using: "composite"
   steps:
     - name: Set up Node.js
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
       with:
         node-version: ${{ inputs.node-version }}
 
@@ -84,6 +88,7 @@ runs:
         INFERENX_NETWORK: ${{ inputs.network }}
         INFERENX_MAX_DIFF_CHARS: ${{ inputs.max-diff-chars }}
         INFERENX_POST_PR_COMMENT: ${{ inputs.post-pr-comment }}
+        INFERENX_CLI_VERSION: ${{ inputs.cli-version }}
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
@@ -91,6 +96,27 @@ runs:
         if [ -z "${INFERENX_AGENT_TOKEN:-}" ] && { [ -z "${INFERENX_CHANNEL_ID:-}" ] || [ -z "${INFERENX_COMMITMENT_SECRET:-}" ]; }; then
           echo "::error::Provide either 'agent-token' or both 'channel-id' and 'commitment-secret'."
           exit 1
+        fi
+
+        # Validate pinned CLI version (strict semver only, never mutable tags like @latest)
+        if ! [[ "${INFERENX_CLI_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::cli-version must be an exact semver (e.g. 0.1.0), not a mutable tag."
+          exit 1
+        fi
+
+        # Mask the decoded commitmentSecret inside INFERENX_AGENT_TOKEN so it can never leak into logs
+        if [ -n "${INFERENX_AGENT_TOKEN:-}" ]; then
+          node -e '
+            const raw = (process.env.INFERENX_AGENT_TOKEN || "").trim();
+            if (!raw.startsWith("ifx_tok_v1.")) process.exit(0);
+            try {
+              const b64 = raw.slice("ifx_tok_v1.".length).replace(/-/g, "+").replace(/_/g, "/");
+              const parsed = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
+              if (typeof parsed.commitmentSecret === "string" && parsed.commitmentSecret.length > 8) {
+                console.log("::add-mask::" + parsed.commitmentSecret);
+              }
+            } catch {}
+          '
         fi
 
         # Convert max-cost-usd to 7-decimal Stellar base units safely using Node
@@ -119,6 +145,7 @@ runs:
           exit 1
         fi
 
+        # Never pass commitment secrets on argv; CLI reads INFERENX_AGENT_TOKEN / INFERENX_COMMITMENT_SECRET from env
         ARGS=(chat "$PROMPT_TEXT" --model "$INFERENX_MODEL" --max-tokens "$INFERENX_MAX_TOKENS" --max-cost-units "$MAX_COST_UNITS")
         if [ -n "${INFERENX_GATEWAY_URL:-}" ]; then
           ARGS+=(--gateway "$INFERENX_GATEWAY_URL")
@@ -129,22 +156,19 @@ runs:
         if [ -n "${INFERENX_CHANNEL_ID:-}" ]; then
           ARGS+=(--channel "$INFERENX_CHANNEL_ID")
         fi
-        if [ -n "${INFERENX_COMMITMENT_SECRET:-}" ]; then
-          ARGS+=(--commitment-secret "$INFERENX_COMMITMENT_SECRET")
-        fi
 
+        # Never execute code from the untrusted checked-out PR workspace ($GITHUB_WORKSPACE).
+        # Always run the exact pinned @inferenx/cli npm version.
         OUT_FILE=$(mktemp)
-        if [ -f "packages/cli/dist/bin.js" ]; then
-          node packages/cli/dist/bin.js "${ARGS[@]}" > "$OUT_FILE"
-        else
-          npx -y @inferenx/cli@latest "${ARGS[@]}" > "$OUT_FILE"
-        fi
+        npx -y "@inferenx/cli@${INFERENX_CLI_VERSION}" "${ARGS[@]}" > "$OUT_FILE"
 
+        # Use a cryptographic per-run delimiter to prevent $GITHUB_OUTPUT heredoc injection
+        EOF_DELIM="INFERENX_$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
         {
-          echo "response<<__INFERENX_EOF__"
+          echo "response<<${EOF_DELIM}"
           cat "$OUT_FILE"
           echo ""
-          echo "__INFERENX_EOF__"
+          echo "${EOF_DELIM}"
         } >> "$GITHUB_OUTPUT"
 
         if [ "$INFERENX_MODE" = "pr-review" ] && [ "$INFERENX_POST_PR_COMMENT" = "true" ] && [ -n "${GITHUB_EVENT_PATH:-}" ]; then

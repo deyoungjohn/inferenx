@@ -24,6 +24,18 @@ export interface InferenxAgentPluginConfig {
   defaultImageModel?: string;
   /** Use native Stellar Fee-Bumped `Factory::open` (0 XLM gas) when opening channels. */
   sponsoredOpenByDefault?: boolean;
+  /** Hard ceiling on LLM-initiated channel deposits in 7-decimal units (default 50_000_000n = $5.00). */
+  maxDepositUnits?: bigint;
+  /** Maximum number of channels an LLM may open in a single plugin session (default 1). */
+  maxChannelsPerSession?: number;
+  /** Optional allowlist of trusted ChannelFactory contract IDs (C...). */
+  allowedFactoryContracts?: string[];
+  /** Optional pinned gateway public key (G...) for Ed25519 receipt verification. */
+  expectedGatewayPublicKey?: string;
+  /** Per-request spend cap in 7-decimal units. */
+  maxCostUnitsPerRequest?: bigint;
+  /** Per-checkpoint spend delta cap in 7-decimal units. */
+  maxDeltaUnitsPerCheckpoint?: bigint;
   /** Optional pre-configured InferenxClient (useful for testing or custom RPCs). */
   client?: InferenxClient;
   clientOptions?: Omit<InferenxClientOptions, "gatewayUrl" | "network">;
@@ -77,6 +89,12 @@ export function createInferenxAgentPlugin(
       ...config.clientOptions,
     });
 
+  const maxDepositUnits = config.maxDepositUnits ?? 50_000_000n;
+  const maxChannelsPerSession = config.maxChannelsPerSession ?? 1;
+  const allowedFactories = config.allowedFactoryContracts
+    ? new Set(config.allowedFactoryContracts.map((c) => c.trim()))
+    : null;
+  let channelsOpenedInSession = 0;
   let activeChannelId = config.channelId ?? "";
   let activeCommitmentSecret = config.commitmentSecret ?? "";
   const funderSecret = config.funderSecret ?? "";
@@ -113,11 +131,31 @@ export function createInferenxAgentPlugin(
         defaultAssetContract?: string;
         gatewayRecipientPublicKey?: string;
       };
+      if (channelsOpenedInSession >= maxChannelsPerSession) {
+        throw new Error(
+          `INFERENX_OPEN_CHANNEL refused: session channel limit (${maxChannelsPerSession}) reached.`,
+        );
+      }
+      const depositUnits = parseDecimalToUnits(depositStr);
+      if (depositUnits <= 0n || depositUnits > maxDepositUnits) {
+        throw new Error(
+          `INFERENX_OPEN_CHANNEL refused: deposit ${depositUnits.toString()} units exceeds maxDepositUnits (${maxDepositUnits.toString()}).`,
+        );
+      }
+
       const known = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
       const matched = known.find((a) => a.code.toUpperCase() === assetCode.toUpperCase());
-      const assetContractId = matched?.contractId ?? health.defaultAssetContract ?? "";
+      if (!matched) {
+        throw new Error(`INFERENX_OPEN_CHANNEL refused: unknown or unallowlisted asset "${assetCode}" on ${network}.`);
+      }
+      const assetContractId = matched.contractId;
       if (!health.channelFactoryContract || !health.gatewayRecipientPublicKey || !assetContractId) {
         throw new Error("Gateway /health missing factory, recipient, or asset contract metadata.");
+      }
+      if (allowedFactories && !allowedFactories.has(health.channelFactoryContract)) {
+        throw new Error(
+          `INFERENX_OPEN_CHANNEL refused: factory ${health.channelFactoryContract} is not in allowedFactoryContracts.`,
+        );
       }
 
       const commitmentKeypair = activeCommitmentSecret
@@ -126,15 +164,16 @@ export function createInferenxAgentPlugin(
       const opened = await client.openChannel({
         factoryContractId: health.channelFactoryContract,
         assetContractId,
-        assetCode: matched?.code ?? assetCode,
-        assetIssuer: matched?.issuer,
+        assetCode: matched.code,
+        assetIssuer: matched.issuer,
         funderKeypair: Keypair.fromSecret(funderSecret),
         commitmentKeypair,
         recipientPublicKey: health.gatewayRecipientPublicKey,
-        initialDepositUnits: parseDecimalToUnits(depositStr),
+        initialDepositUnits: depositUnits,
         sponsored,
       });
 
+      channelsOpenedInSession += 1;
       activeChannelId = opened.channelId;
       activeCommitmentSecret = commitmentKeypair.secret();
       return {
@@ -183,6 +222,9 @@ export function createInferenxAgentPlugin(
         model,
         messages,
         maxTokens: typeof args.maxTokens === "number" ? args.maxTokens : undefined,
+        expectedGatewayPublicKey: config.expectedGatewayPublicKey,
+        maxCostUnitsPerRequest: config.maxCostUnitsPerRequest,
+        maxDeltaUnitsPerCheckpoint: config.maxDeltaUnitsPerCheckpoint,
       });
 
       return {
@@ -223,6 +265,9 @@ export function createInferenxAgentPlugin(
         commitmentKeypair: Keypair.fromSecret(activeCommitmentSecret),
         model,
         prompt,
+        expectedGatewayPublicKey: config.expectedGatewayPublicKey,
+        maxCostUnitsPerRequest: config.maxCostUnitsPerRequest,
+        maxDeltaUnitsPerCheckpoint: config.maxDeltaUnitsPerCheckpoint,
       });
       return {
         id: res.id,

@@ -76,7 +76,7 @@ function createHarness() {
   });
 
   const client = new InferenxClient({
-    gatewayUrl: "http://inferenx.local",
+    gatewayUrl: "http://127.0.0.1:8787",
     network: "testnet",
     fetchImpl: makeInProcessFetch(app),
     commitmentSigner: async () => "ef".repeat(64),
@@ -95,7 +95,7 @@ describe("@inferenx/sdk-client external integrations", () => {
     });
 
     const opts = createInferenxOpenAICompatibleOptions({
-      gatewayUrl: "http://inferenx.local",
+      gatewayUrl: "http://127.0.0.1:8787",
       network: "testnet",
       channelId: CHANNEL_ID,
       commitmentKeypair: commitmentKp.secret(),
@@ -103,7 +103,7 @@ describe("@inferenx/sdk-client external integrations", () => {
     });
 
     expect(opts.name).toBe("inferenx");
-    expect(opts.baseURL).toBe("http://inferenx.local/v1");
+    expect(opts.baseURL).toBe("http://127.0.0.1:8787/v1");
     expect(opts.apiKey).toBe("inferenx-mpp-channel");
 
     const provider = createInferenxProvider(
@@ -117,7 +117,7 @@ describe("@inferenx/sdk-client external integrations", () => {
           }),
       }),
       {
-        gatewayUrl: "http://inferenx.local",
+        gatewayUrl: "http://127.0.0.1:8787",
         network: "testnet",
         channelId: CHANNEL_ID,
         commitmentKeypair: commitmentKp,
@@ -144,7 +144,7 @@ describe("@inferenx/sdk-client external integrations", () => {
     });
 
     const plugin = createInferenxAgentPlugin({
-      gatewayUrl: "http://inferenx.local",
+      gatewayUrl: "http://127.0.0.1:8787",
       network: "testnet",
       channelId: CHANNEL_ID,
       commitmentSecret: commitmentKp.secret(),
@@ -176,5 +176,18 @@ describe("@inferenx/sdk-client external integrations", () => {
     const closeRes = await closeAction.handler({});
     expect(closeRes.success).toBe(true);
     expect(closeRes.data?.txHash).toBe("b".repeat(64));
+
+    // Deposit cap guardrail (MAIN-HIGH-2): LLM cannot drain parent funderSecret with an unbounded deposit
+    const cappedPlugin = createInferenxAgentPlugin({
+      gatewayUrl: "http://127.0.0.1:8787",
+      network: "testnet",
+      funderSecret: Keypair.random().secret(),
+      maxDepositUnits: 10_000_000n, // 1.00 XLM ceiling
+      client,
+    });
+    const openTool = cappedPlugin.tools.find((t) => t.name === "INFERENX_OPEN_CHANNEL")!;
+    await expect(openTool.execute({ deposit: "500", assetCode: "XLM" })).rejects.toThrow(
+      /maxDepositUnits/i,
+    );
   });
 });

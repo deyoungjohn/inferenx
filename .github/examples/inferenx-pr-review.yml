@@ -6,6 +6,7 @@
 # 3. Add it as a repository secret named INFERENX_AGENT_TOKEN.
 #    The token only holds the scoped commitment key — it can never drain your parent wallet
 #    and can never spend more than the channel deposit.
+# 4. Pin the action ref below to a specific release tag or 40-char commit SHA.
 
 name: Inferenx Spend-Capped PR Review
 
@@ -21,15 +22,17 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
 
       - name: Run spend-capped PR review
-        uses: deyoungjohn/inferenx/.github/actions/inferenx-run@main
+        # Pin to a verified release tag or full 40-char commit SHA in production
+        uses: deyoungjohn/inferenx/.github/actions/inferenx-run@v0.1.0
         with:
           agent-token: ${{ secrets.INFERENX_AGENT_TOKEN }}
           mode: pr-review
           model: openai/gpt-4o-mini
           max-cost-usd: "0.15"
+          cli-version: "0.1.0"
           post-pr-comment: "true"

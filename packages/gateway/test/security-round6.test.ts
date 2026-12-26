@@ -369,7 +369,7 @@ describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
         const href = String(url);
         expect(href).toContain("source_asset_type=native");
         return new Response(
-          JSON.stringify({ _embedded: { records: [{ destination_amount: "25.0000000" }] } }),
+          JSON.stringify({ _embedded: { records: [{ destination_amount: "1250.0000000" }] } }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }) as typeof fetch,
@@ -377,5 +377,20 @@ describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
     const xlmQuote = await xlmFx.getUsdPerAsset("XLM", "mainnet");
     expect(xlmQuote.source).toBe("stellar-mainnet-dex");
     expect(xlmQuote.usdPerAsset).toBeCloseTo(0.25, 6);
+
+    // Thin-book / dust-bid fallback rejection (MAIN-MED-1)
+    const dustFx = new StellarDexFxService({
+      fetchFn: (async (url: string | URL | Request) => {
+        const href = String(url);
+        if (href.includes("/paths/strict-send")) {
+          return new Response(JSON.stringify({ _embedded: { records: [] } }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({ bids: [{ price: "15.0", amount: "10.0" }] }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+    await expect(dustFx.getUsdPerAsset("XLM", "mainnet")).rejects.toThrow(FxRateUnavailableError);
   });
 });

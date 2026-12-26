@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  AGENT_WALLET_FACTORIES,
   InferenxClient,
   createSmartWalletViaFactory,
   defaultRpcConfig,
@@ -136,13 +137,6 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
   const net = defaultRpcConfig(network, ctx.rpcUrl, ctx.networkPassphrase);
 
   if (subcommand === "deploy") {
-    const wasmPath = getStr(flags, "wasm") ?? defaultWasmPath();
-    if (!existsSync(wasmPath)) {
-      throw new Error(
-        `AgentWallet WASM not found at ${wasmPath}. Build it first via ./contracts/scripts/build-agent-wallet.sh`,
-      );
-    }
-
     let ownerKp = resolveKeypair(flags, {
       sourceFlag: "source",
       secretFlag: "owner-secret",
@@ -225,7 +219,11 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       throw new Error("Could not resolve approved token SAC; pass --token C... or --asset XLM|USDC.");
     }
 
-    const walletFactoryId = getStr(flags, "wallet-factory");
+    // Default to the official deployed AgentWalletFactory v2 for 1-click deployment (no WASM upload needed);
+    // pass --direct-wasm to deploy directly from a local compiled WASM instead.
+    const walletFactoryId = flags["direct-wasm"]
+      ? undefined
+      : (getStr(flags, "wallet-factory") ?? AGENT_WALLET_FACTORIES[network]);
     let walletContractId: string;
     if (walletFactoryId) {
       io.stderr(`Deploying AgentWallet via AgentWalletFactory ${walletFactoryId} on Stellar ${network}...\n`);
@@ -244,6 +242,12 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       });
       walletContractId = created.walletContractId;
     } else {
+      const wasmPath = getStr(flags, "wasm") ?? defaultWasmPath();
+      if (!existsSync(wasmPath)) {
+        throw new Error(
+          `AgentWallet WASM not found at ${wasmPath}. Build it first via ./contracts/scripts/build-agent-wallet.sh`,
+        );
+      }
       const cli = resolveTrustedChainCli();
       const fee = network === "mainnet" ? "100000" : "10000";
       io.stderr(`Deploying AgentWallet smart account on Stellar ${network}...\n`);

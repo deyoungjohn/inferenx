@@ -5,6 +5,7 @@ import {
   Layers,
   Play,
   Settings,
+  Shield,
   Zap,
   type LucideIcon,
 } from "lucide-react";
@@ -19,6 +20,7 @@ export const PRIMARY_NAV: NavItem[] = [
   { label: "Overview", href: "/app", icon: Activity },
   { label: "Playground", href: "/app/playground", icon: Play },
   { label: "Channels", href: "/app/channels", icon: Layers },
+  { label: "Agent Wallet", href: "/app/wallet", icon: Shield },
   { label: "Models", href: "/app/models", icon: Cpu },
 ];
 

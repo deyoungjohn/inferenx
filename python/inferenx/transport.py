@@ -31,6 +31,10 @@ class InferenxOriginMismatchError(RuntimeError):
     """Raised when a request targets an origin that does not match the pinned Inferenx gateway."""
 
 
+class InferenxReceiptVerificationError(RuntimeError):
+    """Raised when a gateway Ed25519 receipt fails verification against expected_gateway_public_key."""
+
+
 def _normalize_origin(url: str) -> str:
     p = urlparse(url)
     return f"{p.scheme.lower()}://{p.netloc.lower()}"
@@ -92,14 +96,14 @@ def _should_attach_channel_auth(path: str) -> bool:
     )
 
 
-def _strip_mpp_and_extract_checkpoints(
+def _strip_mpp_and_extract_events(
     raw_lines: list[str],
     *,
     passthrough_mpp: bool,
-) -> tuple[list[dict], list[bytes]]:
+) -> tuple[list[dict], list[object], list[bytes]]:
     """Parses complete SSE frames from `raw_lines` (which ends with empty separator line).
 
-    Returns `(checkpoints_to_sign, bytes_to_forward)`.
+    Returns `(checkpoints_to_sign, receipts_to_verify, bytes_to_forward)`.
     """
     event_name = "message"
     data_lines: list[str] = []
@@ -111,17 +115,23 @@ def _strip_mpp_and_extract_checkpoints(
             data_lines.append(stripped[5:].strip())
 
     checkpoints: list[dict] = []
+    receipts: list[object] = []
     if event_name == "mpp_checkpoint" and data_lines:
         try:
             checkpoints.append(json.loads("\n".join(data_lines)))
         except json.JSONDecodeError:
             pass
+    elif event_name == "mpp_receipt" and data_lines:
+        try:
+            receipts.append(json.loads("\n".join(data_lines)))
+        except json.JSONDecodeError:
+            receipts.append(None)
 
     if event_name.startswith("mpp_") and not passthrough_mpp:
-        return checkpoints, []
+        return checkpoints, receipts, []
 
     frame_bytes = ("\n".join(raw_lines) + "\n\n").encode("utf-8")
-    return checkpoints, [frame_bytes]
+    return checkpoints, receipts, [frame_bytes]
 
 
 class _SpendTracker:
@@ -166,11 +176,13 @@ class _SyncMppSseStream(httpx.SyncByteStream):
         channel_id: str,
         passthrough_mpp: bool,
         on_checkpoint: Callable[[int], None],
+        on_receipt: Optional[Callable[[object], None]] = None,
     ) -> None:
         self._upstream = upstream
         self._channel_id = channel_id
         self._passthrough_mpp = passthrough_mpp
         self._on_checkpoint = on_checkpoint
+        self._on_receipt = on_receipt
 
     def __iter__(self) -> Iterator[bytes]:
         buf = ""
@@ -181,7 +193,7 @@ class _SyncMppSseStream(httpx.SyncByteStream):
                 lines = [ln.rstrip("\r") for ln in raw_frame.split("\n") if ln.rstrip("\r") != ""]
                 if not lines:
                     continue
-                checkpoints, out = _strip_mpp_and_extract_checkpoints(
+                checkpoints, receipts, out = _strip_mpp_and_extract_events(
                     lines, passthrough_mpp=self._passthrough_mpp
                 )
                 for cp in checkpoints:
@@ -192,13 +204,19 @@ class _SyncMppSseStream(httpx.SyncByteStream):
                         )
                     req_units = int(cp["requiredCumulativeUnits"])
                     self._on_checkpoint(req_units)
+                if self._on_receipt is not None:
+                    for rec in receipts:
+                        self._on_receipt(rec)
                 for b in out:
                     yield b
         if buf.strip():
             lines = [ln.rstrip("\r") for ln in buf.split("\n") if ln.rstrip("\r") != ""]
-            _, out = _strip_mpp_and_extract_checkpoints(
+            _, receipts, out = _strip_mpp_and_extract_events(
                 lines, passthrough_mpp=self._passthrough_mpp
             )
+            if self._on_receipt is not None:
+                for rec in receipts:
+                    self._on_receipt(rec)
             for b in out:
                 yield b
 
@@ -214,11 +232,13 @@ class _AsyncMppSseStream(httpx.AsyncByteStream):
         channel_id: str,
         passthrough_mpp: bool,
         on_checkpoint: Callable[[int], Awaitable[None]],
+        on_receipt: Optional[Callable[[object], None]] = None,
     ) -> None:
         self._upstream = upstream
         self._channel_id = channel_id
         self._passthrough_mpp = passthrough_mpp
         self._on_checkpoint = on_checkpoint
+        self._on_receipt = on_receipt
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         buf = ""
@@ -229,7 +249,7 @@ class _AsyncMppSseStream(httpx.AsyncByteStream):
                 lines = [ln.rstrip("\r") for ln in raw_frame.split("\n") if ln.rstrip("\r") != ""]
                 if not lines:
                     continue
-                checkpoints, out = _strip_mpp_and_extract_checkpoints(
+                checkpoints, receipts, out = _strip_mpp_and_extract_events(
                     lines, passthrough_mpp=self._passthrough_mpp
                 )
                 for cp in checkpoints:
@@ -240,13 +260,19 @@ class _AsyncMppSseStream(httpx.AsyncByteStream):
                         )
                     req_units = int(cp["requiredCumulativeUnits"])
                     await self._on_checkpoint(req_units)
+                if self._on_receipt is not None:
+                    for rec in receipts:
+                        self._on_receipt(rec)
                 for b in out:
                     yield b
         if buf.strip():
             lines = [ln.rstrip("\r") for ln in buf.split("\n") if ln.rstrip("\r") != ""]
-            _, out = _strip_mpp_and_extract_checkpoints(
+            _, receipts, out = _strip_mpp_and_extract_events(
                 lines, passthrough_mpp=self._passthrough_mpp
             )
+            if self._on_receipt is not None:
+                for rec in receipts:
+                    self._on_receipt(rec)
             for b in out:
                 yield b
 
@@ -399,6 +425,7 @@ class InferenxTransport(httpx.BaseTransport):
                 channel_id=self.channel_id,
                 passthrough_mpp=self.passthrough_mpp,
                 on_checkpoint=lambda units: self._submit_commitment(origin, units, baseline),
+                on_receipt=self._verify_receipt_payload,
             )
             return httpx.Response(
                 status_code=res.status_code,
@@ -407,7 +434,28 @@ class InferenxTransport(httpx.BaseTransport):
                 extensions=res.extensions,
             )
 
+        self._verify_response_receipt_header(res)
         return res
+
+    def _verify_receipt_payload(self, receipt_obj: object) -> None:
+        verified = isinstance(receipt_obj, dict) and verify_receipt(
+            receipt_obj, self.expected_gateway_public_key
+        )
+        self.last_receipt_verified = verified
+        if self.expected_gateway_public_key and not verified:
+            raise InferenxReceiptVerificationError(
+                "Gateway receipt Ed25519 signature verification failed against pinned expected_gateway_public_key"
+            )
+
+    def _verify_response_receipt_header(self, res: httpx.Response) -> None:
+        raw_header = res.headers.get("x-inferenx-receipt")
+        if not raw_header:
+            return
+        try:
+            parsed: object = json.loads(raw_header)
+        except json.JSONDecodeError:
+            parsed = None
+        self._verify_receipt_payload(parsed)
 
     def close(self) -> None:
         if self._owns_inner:
@@ -562,6 +610,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
                 channel_id=self.channel_id,
                 passthrough_mpp=self.passthrough_mpp,
                 on_checkpoint=lambda units: self._submit_commitment(origin, units, baseline),
+                on_receipt=self._verify_receipt_payload,
             )
             return httpx.Response(
                 status_code=res.status_code,
@@ -570,7 +619,28 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
                 extensions=res.extensions,
             )
 
+        self._verify_response_receipt_header(res)
         return res
+
+    def _verify_receipt_payload(self, receipt_obj: object) -> None:
+        verified = isinstance(receipt_obj, dict) and verify_receipt(
+            receipt_obj, self.expected_gateway_public_key
+        )
+        self.last_receipt_verified = verified
+        if self.expected_gateway_public_key and not verified:
+            raise InferenxReceiptVerificationError(
+                "Gateway receipt Ed25519 signature verification failed against pinned expected_gateway_public_key"
+            )
+
+    def _verify_response_receipt_header(self, res: httpx.Response) -> None:
+        raw_header = res.headers.get("x-inferenx-receipt")
+        if not raw_header:
+            return
+        try:
+            parsed: object = json.loads(raw_header)
+        except json.JSONDecodeError:
+            parsed = None
+        self._verify_receipt_payload(parsed)
 
     async def aclose(self) -> None:
         if self._owns_inner:

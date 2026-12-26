@@ -13,6 +13,7 @@ from .auth import (
 from .transport import (
     AsyncInferenxTransport,
     InferenxOriginMismatchError,
+    InferenxReceiptVerificationError,
     InferenxSpendCapError,
     InferenxTransport,
     prepare_and_sign_commitment,
@@ -27,6 +28,7 @@ __all__ = [
     "sign_channel_auth_headers",
     "stellar_public_key_from_seed",
     "InferenxOriginMismatchError",
+    "InferenxReceiptVerificationError",
     "InferenxSpendCapError",
     "decode_stellar_public_key",
     "is_allowed_gateway_url",

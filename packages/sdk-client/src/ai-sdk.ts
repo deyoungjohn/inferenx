@@ -84,6 +84,7 @@ export function createInferenxOpenAICompatibleOptions(
     channelId: config.channelId,
     commitmentKeypair,
     mode: config.mode ?? "stream-checkpoint",
+    expectedGatewayPublicKey: config.expectedGatewayPublicKey,
     maxCostUnitsPerRequest: config.maxCostUnitsPerRequest,
     maxDeltaUnitsPerCheckpoint: config.maxDeltaUnitsPerCheckpoint,
   });

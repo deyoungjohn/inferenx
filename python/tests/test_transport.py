@@ -190,5 +190,26 @@ class InferenxPythonTransportTests(unittest.TestCase):
         self.assertNotIn("mpp_checkpoint", body)
 
 
+    def test_from_agent_token(self) -> None:
+        seed, _ = make_test_stellar_seed()
+        payload = json.dumps(
+            {
+                "v": 1,
+                "network": "mainnet",
+                "gatewayUrl": "https://api.inferenx.incepture.dev",
+                "channelId": CHANNEL_ID,
+                "assetCode": "USDC",
+                "commitmentSecret": seed,
+            }
+        ).encode("utf-8")
+        token = "ifx_tok_v1." + base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+        sync_t = InferenxTransport.from_agent_token(token)
+        self.assertEqual(sync_t.channel_id, CHANNEL_ID)
+        self.assertEqual(sync_t.network, "mainnet")
+        async_t = AsyncInferenxTransport.from_agent_token(token)
+        self.assertEqual(async_t.channel_id, CHANNEL_ID)
+        self.assertEqual(async_t.network, "mainnet")
+
+
 if __name__ == "__main__":
     unittest.main()

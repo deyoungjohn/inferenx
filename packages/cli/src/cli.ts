@@ -3,6 +3,8 @@ import { InferenxClient } from "@inferenx/sdk-client";
 import {
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
+  decodeAgentToken,
+  encodeAgentToken,
   formatBaseUnitsToDecimal,
   parseDecimalToUnits,
   type L1Network,
@@ -107,11 +109,14 @@ function printHelp(io: CliIo): void {
       "  dispute  [--wait] [--channel C...]                   Unilateral close_start() [+ refund()]",
       "  proxy    [--port 4020] [--host 127.0.0.1] [--api-key <token>] [--passthrough-mpp]",
       "                                                       Start local OpenAI-compatible proxy (Cursor/Cline/Aider/n8n)",
+      "  import-token <ifx_tok_v1...>                         Import scoped Agent Token into local session.json",
+      "  export-token                                         Export active channel as a scoped Agent Token",
       "",
       "Global options:",
       "  --gateway <url>      Gateway base URL (default: $INFERENX_GATEWAY_URL or http://localhost:8787)",
       "  --network <net>      Stellar network: testnet | mainnet",
       "  --session <path>     Session file path (default: OS config dir or $INFERENX_SESSION_FILE)",
+      "  --token <token>      Scoped Agent Token (or $INFERENX_AGENT_TOKEN env var; no session file needed)",
       "",
     ].join("\n"),
   );
@@ -139,7 +144,46 @@ export async function runCli(
   }
 
   const sessionPath = getStringFlag(flags, "session") ?? defaultSessionPath();
-  const rawSaved = loadSession(sessionPath);
+
+  if (command === "import-token") {
+    const rawToken = (positionals[0] ?? getStringFlag(flags, "token") ?? process.env.INFERENX_AGENT_TOKEN ?? "").trim();
+    if (!rawToken) {
+      throw new Error("Provide a scoped Agent Token: inferenx import-token ifx_tok_v1...");
+    }
+    const decoded = decodeAgentToken(rawToken);
+    saveSession(
+      {
+        gatewayUrl: decoded.gatewayUrl,
+        network: decoded.network,
+        channelId: decoded.channelId,
+        assetCode: decoded.assetCode,
+        commitmentSecret: decoded.commitmentSecret,
+        updatedAt: new Date().toISOString(),
+      },
+      sessionPath,
+    );
+    io.stdout(`Imported scoped Inferenx Agent Token for ${decoded.channelId} (${decoded.network} · ${decoded.assetCode})\n`);
+    io.stdout(`  Gateway: ${decoded.gatewayUrl}\n`);
+    io.stdout(`  Session: ${sessionPath}\n`);
+    return 0;
+  }
+
+  const rawTokenInput = (getStringFlag(flags, "token") ?? process.env.INFERENX_AGENT_TOKEN ?? "").trim();
+  const tokenSession = rawTokenInput
+    ? (() => {
+        const d = decodeAgentToken(rawTokenInput);
+        return {
+          gatewayUrl: d.gatewayUrl,
+          network: d.network,
+          channelId: d.channelId,
+          assetCode: d.assetCode,
+          commitmentSecret: d.commitmentSecret,
+          updatedAt: new Date().toISOString(),
+        };
+      })()
+    : null;
+
+  const rawSaved = tokenSession ?? loadSession(sessionPath);
   const explicitNet = getStringFlag(flags, "network");
   const saved = explicitNet && rawSaved?.network && rawSaved.network !== explicitNet ? null : rawSaved;
 
@@ -340,6 +384,29 @@ export async function runCli(
     return 0;
   }
 
+  if (command === "export-token") {
+    const commitmentSecret = readSecretFlagOrFile(
+      flags,
+      "commitment-secret",
+      "commitment-secret-file",
+      "INFERENX_COMMITMENT_SECRET",
+      saved?.commitmentSecret ?? "",
+      io.stderr,
+    );
+    if (!channelId || !commitmentSecret) {
+      throw new Error("No active channel + commitment secret to export. Run `inferenx open` or pass --channel and --commitment-secret.");
+    }
+    const token = encodeAgentToken({
+      network,
+      gatewayUrl,
+      channelId,
+      assetCode: saved?.assetCode ?? (network === "mainnet" ? "USDC" : "XLM"),
+      commitmentSecret,
+    });
+    io.stdout(token + "\n");
+    return 0;
+  }
+
   if (command === "chat") {
     const prompt = positionals.join(" ").trim();
     if (!prompt) {
@@ -369,12 +436,21 @@ export async function runCli(
         ]
       : [{ role: "user" as const, content: prompt }];
 
+    const maxCostUnitsPerRequest = getStringFlag(flags, "max-cost-units")
+      ? BigInt(getStringFlag(flags, "max-cost-units")!)
+      : undefined;
+    const maxDeltaUnitsPerCheckpoint = getStringFlag(flags, "max-delta-units")
+      ? BigInt(getStringFlag(flags, "max-delta-units")!)
+      : undefined;
+
     const result = await client.chatCompletionsStream({
       channelId,
       commitmentKeypair: Keypair.fromSecret(commitmentSecret),
       model,
       messages,
       maxTokens,
+      maxCostUnitsPerRequest,
+      maxDeltaUnitsPerCheckpoint,
       onToken: (tok) => io.stdout(tok),
       onCheckpoint: (cp) => {
         io.stderr(

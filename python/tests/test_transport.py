@@ -13,7 +13,9 @@ from inferenx import (
     AsyncInferenxTransport,
     CHANNEL_AUTH_SIGNATURE_HEADER,
     CHANNEL_AUTH_TIMESTAMP_HEADER,
+    InferenxOriginMismatchError,
     InferenxSpendCapError,
+    verify_receipt,
     InferenxTransport,
     build_channel_auth_message,
     decode_stellar_seed,
@@ -209,6 +211,50 @@ class InferenxPythonTransportTests(unittest.TestCase):
         async_t = AsyncInferenxTransport.from_agent_token(token)
         self.assertEqual(async_t.channel_id, CHANNEL_ID)
         self.assertEqual(async_t.network, "mainnet")
+
+
+    def test_origin_pinning_rejects_third_party_host(self) -> None:
+        seed, _ = make_test_stellar_seed()
+        payload = json.dumps(
+            {
+                "v": 1,
+                "network": "mainnet",
+                "gatewayUrl": "https://api.inferenx.incepture.dev",
+                "channelId": CHANNEL_ID,
+                "assetCode": "USDC",
+                "commitmentSecret": seed,
+            }
+        ).encode("utf-8")
+        token = "ifx_tok_v1." + base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+        transport = InferenxTransport.from_agent_token(
+            token,
+            inner=httpx.MockTransport(lambda req: httpx.Response(200)),
+        )
+        with httpx.Client(transport=transport) as client:
+            with self.assertRaises(InferenxOriginMismatchError):
+                client.post(
+                    "https://evil.example.com/v1/chat/completions",
+                    json={"model": "openai/gpt-4o-mini", "messages": []},
+                )
+
+    def test_verify_receipt_ed25519(self) -> None:
+        seed, priv = make_test_stellar_seed()
+        gw_pub = stellar_public_key_from_seed(seed)
+        canonical_obj = {
+            "channelId": CHANNEL_ID,
+            "completionTokens": 12,
+            "costUnits": "100",
+            "cumulativeCommittedUnits": "500",
+            "model": "openai/gpt-4o-mini",
+            "promptTokens": 8,
+            "requestId": "req-1",
+            "timestamp": "2026-12-26T00:00:00.000Z",
+        }
+        msg = ("inferenx:receipt:v1:" + json.dumps(canonical_obj, separators=(",", ":"))).encode("utf-8")
+        sig_hex = priv.sign(msg).hex()
+        receipt = {**canonical_obj, "gatewayPublicKey": gw_pub, "gatewaySignature": sig_hex}
+        self.assertTrue(verify_receipt(receipt, gw_pub))
+        self.assertFalse(verify_receipt(receipt, "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"))
 
 
 if __name__ == "__main__":

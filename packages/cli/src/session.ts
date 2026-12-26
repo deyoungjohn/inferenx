@@ -86,8 +86,12 @@ export function saveSession(
   if (process.platform !== "win32") {
     try {
       chmodSync(sessionPath, 0o600);
-    } catch {
-      // Ignore chmod failures on non-POSIX mounted filesystems (e.g. DrvFs/FAT)
+    } catch (err) {
+      process.stderr.write(
+        `[inferenx] Warning: could not enforce 0600 permissions on ${sessionPath} (${
+          err instanceof Error ? err.message : String(err)
+        }). Ensure this file is not readable by other local users.\n`,
+      );
     }
   }
 }

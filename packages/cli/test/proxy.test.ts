@@ -157,6 +157,20 @@ describe("inferenx proxy (local OpenAI-compatible shim)", () => {
         commitmentKeypair: commitmentKp,
         host: "0.0.0.0",
         port: 0,
+        allowRemote: true,
+      }),
+    ).rejects.toThrow(/--api-key/i);
+
+    await expect(
+      startInferenxProxy({
+        client,
+        gatewayUrl: "http://inferenx.local",
+        network: "testnet",
+        channelId: CHANNEL_ID,
+        assetCode: "XLM",
+        commitmentKeypair: commitmentKp,
+        host: "0.0.0.0",
+        port: 0,
       }),
     ).rejects.toThrow(/non-loopback/);
   });

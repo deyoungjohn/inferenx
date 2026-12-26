@@ -3,10 +3,32 @@ import type { L1Network } from "./assets.js";
 
 export const AGENT_TOKEN_PREFIX = "ifx_tok_v1.";
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+/**
+ * Validates that a gateway URL uses `https://`, allowing `http://` strictly for
+ * local loopback development hosts (`localhost`, `127.0.0.1`, `[::1]`).
+ */
+export function isAllowedGatewayUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "https:") return true;
+    if (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export const InferenxAgentTokenSchema = z.object({
   v: z.literal(1),
   network: z.enum(["mainnet", "testnet"]),
-  gatewayUrl: z.string().url(),
+  gatewayUrl: z
+    .string()
+    .url()
+    .refine(isAllowedGatewayUrl, "gatewayUrl must use https:// (or http:// on loopback only)"),
   channelId: z.string().regex(/^C[A-Z2-7]{55}$/, "channelId must be a valid Soroban contract ID (C...)"),
   assetCode: z.string().min(1).max(16),
   commitmentSecret: z

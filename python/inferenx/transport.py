@@ -8,7 +8,8 @@ from typing import Awaitable, Callable, Iterator, AsyncIterator, Optional, Union
 
 import httpx
 
-from .auth import decode_agent_token, private_key_from_stellar_seed, sign_channel_auth_headers
+from urllib.parse import urlparse
+from .auth import decode_agent_token, is_allowed_gateway_url, private_key_from_stellar_seed, sign_channel_auth_headers, verify_receipt
 
 DEFAULT_MAX_COST_UNITS_PER_REQUEST = 10_000_000   # 1.00 USD (7 decimals)
 DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT = 2_000_000  # 0.20 USD per checkpoint
@@ -24,6 +25,15 @@ AsyncCommitmentSigner = Callable[[str, int, str], Union[str, Awaitable[str]]]
 
 class InferenxSpendCapError(RuntimeError):
     """Raised when a gateway 402 or mpp_checkpoint exceeds configured client spend caps."""
+
+
+class InferenxOriginMismatchError(RuntimeError):
+    """Raised when a request targets an origin that does not match the pinned Inferenx gateway."""
+
+
+def _normalize_origin(url: str) -> str:
+    p = urlparse(url)
+    return f"{p.scheme.lower()}://{p.netloc.lower()}"
 
 
 def prepare_and_sign_commitment(
@@ -258,6 +268,8 @@ class InferenxTransport(httpx.BaseTransport):
         network_passphrase: Optional[str] = None,
         max_cost_units_per_request: int = DEFAULT_MAX_COST_UNITS_PER_REQUEST,
         max_delta_units_per_checkpoint: int = DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT,
+        allowed_origin: Optional[str] = None,
+        expected_gateway_public_key: Optional[str] = None,
         passthrough_mpp: bool = False,
         commitment_signer: Optional[SyncCommitmentSigner] = None,
         inner: Optional[httpx.BaseTransport] = None,
@@ -268,6 +280,11 @@ class InferenxTransport(httpx.BaseTransport):
         self.mode = mode
         self.rpc_url = rpc_url
         self.network_passphrase = network_passphrase
+        if allowed_origin is not None and not is_allowed_gateway_url(allowed_origin):
+            raise ValueError("allowed_origin must use https:// (or http:// on loopback only)")
+        self.allowed_origin = _normalize_origin(allowed_origin) if allowed_origin else None
+        self.expected_gateway_public_key = expected_gateway_public_key
+        self.last_receipt_verified: Optional[bool] = None
         self.passthrough_mpp = passthrough_mpp
         self._inner = inner or httpx.HTTPTransport()
         self._owns_inner = inner is None
@@ -294,6 +311,7 @@ class InferenxTransport(httpx.BaseTransport):
             channel_id=decoded["channel_id"],
             commitment_secret=decoded["commitment_secret"],
             network=decoded["network"],
+            allowed_origin=kwargs.pop("allowed_origin", decoded["gateway_url"]),
             **kwargs,
         )
 
@@ -349,6 +367,14 @@ class InferenxTransport(httpx.BaseTransport):
         body = request.read()
         baseline = self._tracker.last_signed_units
         origin = f"{request.url.scheme}://{request.url.netloc.decode('ascii')}"
+        if self.allowed_origin and _normalize_origin(origin) != self.allowed_origin:
+            raise InferenxOriginMismatchError(
+                f"Refusing to attach Inferenx credentials for {origin}; pinned to {self.allowed_origin}"
+            )
+        if _should_attach_channel_auth(request.url.path) and not is_allowed_gateway_url(origin):
+            raise InferenxOriginMismatchError(
+                f"Refusing to send Inferenx credentials over non-HTTPS origin {origin}"
+            )
 
         signed_req = self._build_signed_request(request, body)
         res = self._inner.handle_request(signed_req)
@@ -402,6 +428,8 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
         network_passphrase: Optional[str] = None,
         max_cost_units_per_request: int = DEFAULT_MAX_COST_UNITS_PER_REQUEST,
         max_delta_units_per_checkpoint: int = DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT,
+        allowed_origin: Optional[str] = None,
+        expected_gateway_public_key: Optional[str] = None,
         passthrough_mpp: bool = False,
         commitment_signer: Optional[AsyncCommitmentSigner] = None,
         inner: Optional[httpx.AsyncBaseTransport] = None,
@@ -412,6 +440,11 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
         self.mode = mode
         self.rpc_url = rpc_url
         self.network_passphrase = network_passphrase
+        if allowed_origin is not None and not is_allowed_gateway_url(allowed_origin):
+            raise ValueError("allowed_origin must use https:// (or http:// on loopback only)")
+        self.allowed_origin = _normalize_origin(allowed_origin) if allowed_origin else None
+        self.expected_gateway_public_key = expected_gateway_public_key
+        self.last_receipt_verified: Optional[bool] = None
         self.passthrough_mpp = passthrough_mpp
         self._inner = inner or httpx.AsyncHTTPTransport()
         self._owns_inner = inner is None
@@ -438,6 +471,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
             channel_id=decoded["channel_id"],
             commitment_secret=decoded["commitment_secret"],
             network=decoded["network"],
+            allowed_origin=kwargs.pop("allowed_origin", decoded["gateway_url"]),
             **kwargs,
         )
 
@@ -496,6 +530,14 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
         body = await request.aread()
         baseline = self._tracker.last_signed_units
         origin = f"{request.url.scheme}://{request.url.netloc.decode('ascii')}"
+        if self.allowed_origin and _normalize_origin(origin) != self.allowed_origin:
+            raise InferenxOriginMismatchError(
+                f"Refusing to attach Inferenx credentials for {origin}; pinned to {self.allowed_origin}"
+            )
+        if _should_attach_channel_auth(request.url.path) and not is_allowed_gateway_url(origin):
+            raise InferenxOriginMismatchError(
+                f"Refusing to send Inferenx credentials over non-HTTPS origin {origin}"
+            )
 
         signed_req = self._build_signed_request(request, body)
         res = await self._inner.handle_async_request(signed_req)

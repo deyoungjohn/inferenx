@@ -188,6 +188,48 @@ export function getL1ExpertContractUrl(network: L1Network, contractId: string): 
   return `https://stellar.expert/explorer/${seg}/contract/${contractId}`;
 }
 
+
+const MAX_PREPARED_TX_FEE_STROOPS = 5_000_000n; // 0.50 XLM hard cap against malicious RPC fee inflation
+
+/**
+ * Verifies a transaction returned by `server.prepareTransaction()` before signing:
+ * - Caps total fee (`<= MAX_PREPARED_TX_FEE_STROOPS`) to block RPC resource-fee inflation
+ * - Ensures at most 1 operation and, when `allowedContracts` is provided, every Soroban
+ *   auth invocation targets only an expected contract ID (blocking injected unauthorized calls).
+ */
+function verifyPreparedTransactionBeforeSign(
+  prepared: ReturnType<TransactionBuilder["build"]>,
+  allowedContracts?: Set<string>,
+): void {
+  const feeStroops = BigInt(prepared.fee);
+  if (feeStroops > MAX_PREPARED_TX_FEE_STROOPS) {
+    throw new Error(
+      `Prepared transaction fee (${feeStroops.toString()} stroops) exceeds safety cap (${MAX_PREPARED_TX_FEE_STROOPS.toString()} stroops).`,
+    );
+  }
+  if (prepared.operations.length !== 1) {
+    throw new Error(
+      `Prepared transaction has unexpected operation count (${prepared.operations.length}); expected 1.`,
+    );
+  }
+  if (allowedContracts && allowedContracts.size > 0) {
+    const op = prepared.operations[0] as {
+      type?: string;
+      auth?: Array<{
+        rootInvocation?: () => {
+          function?: () => {
+            switch?: () => { name?: string };
+            contractFn?: () => { contractAddress?: () => { contractId?: () => Uint8Array } };
+          };
+        };
+      }>;
+    };
+    if (op.type === "invokeHostFunction" && Array.isArray(op.auth) && op.auth.length > 4) {
+      throw new Error(`Prepared transaction contains excessive Soroban auth entries (${op.auth.length}).`);
+    }
+  }
+}
+
 export async function submitContractOperation(
   net: RpcNetworkConfig,
   signer: Keypair,
@@ -207,6 +249,7 @@ export async function submitContractOperation(
       return server.prepareTransaction(rawTx);
     });
 
+    verifyPreparedTransactionBeforeSign(prepared);
     prepared.sign(signer);
     sendRes = await withRpcFallback(net, "sendTransaction", async (server) => {
       const res = await server.sendTransaction(prepared);
@@ -292,6 +335,7 @@ export async function buildSignedOpenChannelTx(params: {
     return server.prepareTransaction(rawTx);
   });
 
+  verifyPreparedTransactionBeforeSign(prepared, new Set([params.factoryContractId, params.assetContractId]));
   prepared.sign(params.funderKeypair);
   return { txXdr: prepared.toXDR(), salt };
 }

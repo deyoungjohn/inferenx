@@ -459,5 +459,37 @@ describe("Security audit regression suite (Critical & High findings)", () => {
     const replayJson = (await replayRes.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
     expect(replayJson.result.isError).toBe(true);
     expect(replayJson.result.content[0]?.text).toMatch(/replay detected/i);
+
+    // 4. Omitting authNonce (legacy empty-body signature) MUST be rejected with explicit authNonce error
+    const legacySigHeaders = signChannelAuthHeaders({
+      method: "POST",
+      path: "/mcp/inferenx_chat",
+      channelId: CHANNEL_ID,
+      commitmentKeypair: commitmentKp,
+      timestamp: ts,
+    });
+    const noNonceRes = await app.request("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: {
+          name: "inferenx_chat",
+          arguments: {
+            channelId: CHANNEL_ID,
+            model,
+            prompt: "Hello world",
+            maxTokens: 64,
+            authTimestamp: ts,
+            authSignatureHex: legacySigHeaders["x-inferenx-auth-sig"]!,
+          },
+        },
+      }),
+    });
+    const noNonceJson = (await noNonceRes.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+    expect(noNonceJson.result.isError).toBe(true);
+    expect(noNonceJson.result.content[0]?.text).toMatch(/authNonce/i);
   });
 });

@@ -146,63 +146,16 @@ export async function startInferenxProxy(
 
   const gatewayBase = options.gatewayUrl.replace(/\/+$/, "");
   const log = options.log ?? ((line: string) => process.stderr.write(line));
-  const maxCostUnitsPerRequest = options.maxCostUnitsPerRequest ?? 10_000_000n;
-  const maxDeltaUnitsPerCheckpoint = options.maxDeltaUnitsPerCheckpoint ?? 2_000_000n;
-
+  // The client pays 402 challenges and mid-stream checkpoints within its spend caps; the proxy
+  // only sees the mpp_* events so it can log them and strip them from the response.
   const meteredFetch = options.client.createMeteredFetch({
     channelId: options.channelId,
     commitmentKeypair: options.commitmentKeypair,
     mode: "stream-checkpoint",
-    maxCostUnitsPerRequest,
-    maxDeltaUnitsPerCheckpoint,
+    maxCostUnitsPerRequest: options.maxCostUnitsPerRequest,
+    maxDeltaUnitsPerCheckpoint: options.maxDeltaUnitsPerCheckpoint,
+    passthroughMpp: true,
   });
-
-  // Track cumulative spend seen by this proxy instance and serialize concurrent commitments
-  let lastSubmittedUnits = 0n;
-  let commitChain: Promise<void> = Promise.resolve();
-
-  const enqueueSerializedCommit = (
-    required: bigint,
-    requestBaseline: bigint,
-    tokensEmitted: number,
-  ): Promise<void> => {
-    const task = commitChain.then(async () => {
-      const prev = lastSubmittedUnits;
-      const effectiveBaseline = requestBaseline === 0n && prev > 0n ? prev : requestBaseline;
-      const delta = required > prev ? required - prev : 0n;
-      const requestTotal = required > effectiveBaseline ? required - effectiveBaseline : 0n;
-      if (delta > maxDeltaUnitsPerCheckpoint || requestTotal > maxCostUnitsPerRequest) {
-        log(
-          `[inferenx-proxy] [mpp_checkpoint] rejected by local spend cap (delta=${delta.toString()}, requestTotal=${requestTotal.toString()})\n`,
-        );
-        return;
-      }
-      if (required <= prev) {
-        return;
-      }
-      try {
-        await options.client.submitCommitment(
-          options.channelId,
-          required,
-          options.commitmentKeypair,
-        );
-        if (required > lastSubmittedUnits) {
-          lastSubmittedUnits = required;
-        }
-        log(
-          `[inferenx-proxy] [mpp_checkpoint] emitted=${tokensEmitted} -> committed=${required.toString()} units\n`,
-        );
-      } catch (commitErr) {
-        log(
-          `[inferenx-proxy] [mpp_checkpoint] commit failed: ${
-            commitErr instanceof Error ? commitErr.message : String(commitErr)
-          }\n`,
-        );
-      }
-    });
-    commitChain = task.catch(() => {});
-    return task;
-  };
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = (req.method ?? "GET").toUpperCase();
@@ -363,8 +316,6 @@ export async function startInferenxProxy(
       const reader = upstreamRes.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-      const requestBaseline = lastSubmittedUnits;
-      const pendingCommits: Array<Promise<void>> = [];
 
       try {
         while (true) {
@@ -394,20 +345,9 @@ export async function startInferenxProxy(
               try {
                 const parsed = MppCheckpointEventSchema.safeParse(JSON.parse(dataStr));
                 if (parsed.success) {
-                  if (parsed.data.channelId !== options.channelId) {
-                    log(
-                      `[inferenx-proxy] [mpp_checkpoint] rejected channelId mismatch (got ${parsed.data.channelId})\n`,
-                    );
-                  } else {
-                    const required = BigInt(parsed.data.requiredCumulativeUnits);
-                    pendingCommits.push(
-                      enqueueSerializedCommit(
-                        required,
-                        requestBaseline,
-                        parsed.data.tokensEmitted,
-                      ),
-                    );
-                  }
+                  log(
+                    `[inferenx-proxy] [mpp_checkpoint] emitted=${parsed.data.tokensEmitted} -> committed=${parsed.data.requiredCumulativeUnits} units\n`,
+                  );
                 }
               } catch {
                 log("[inferenx-proxy] [mpp_checkpoint] ignored malformed JSON payload\n");
@@ -425,10 +365,6 @@ export async function startInferenxProxy(
                   const r = parsedReceipt.data;
                   const verified = verifyReceipt(r, options.expectedGatewayPublicKey);
                   const costDec = formatBaseUnitsToDecimal(BigInt(r.costUnits));
-                  const committed = BigInt(r.cumulativeCommittedUnits);
-                  if (committed > lastSubmittedUnits) {
-                    lastSubmittedUnits = committed;
-                  }
                   log(
                     `[inferenx-proxy] [mpp_receipt] model=${r.model} tokens=${r.promptTokens}+${r.completionTokens} cost=${costDec} ${options.assetCode} verified=${verified}\n`,
                   );
@@ -453,8 +389,12 @@ export async function startInferenxProxy(
             res.write(`${rawBlock}\n\n`);
           }
         }
+      } catch (streamErr) {
+        // Headers are already sent, so report the reason in the log and as an SSE error event.
+        const message = streamErr instanceof Error ? streamErr.message : String(streamErr);
+        log(`[inferenx-proxy] stream stopped: ${message}\n`);
+        res.write(`data: ${JSON.stringify({ error: { message, type: "payment_error" } })}\n\n`);
       } finally {
-        await Promise.allSettled(pendingCommits);
         res.end();
       }
       return;

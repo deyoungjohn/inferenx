@@ -134,6 +134,7 @@ export class InferenxClient {
   private readonly commitmentSigner: CommitmentSignerFn;
   private readonly knownCommitmentKeys = new Map<string, Keypair>();
   private readonly lastSignedUnits = new Map<string, bigint>();
+  private readonly commitChains = new Map<string, Promise<unknown>>();
 
   constructor(options: InferenxClientOptions) {
     this.gatewayUrl = options.gatewayUrl.replace(/\/+$/, "");
@@ -427,30 +428,79 @@ export class InferenxClient {
     cumulativeAmountUnits: bigint,
     commitmentKeypair: Keypair,
   ): Promise<Record<string, unknown>> {
-    const signatureHex = await this.commitmentSigner(
+    const prevChain = this.commitChains.get(channelId) ?? Promise.resolve();
+    const run = async (): Promise<Record<string, unknown>> => {
+      const localCommitted = this.lastSignedUnits.get(channelId) ?? 0n;
+      if (localCommitted >= cumulativeAmountUnits) {
+        return {
+          ok: true,
+          idempotent: true,
+          channelId,
+          latestCommittedUnits: localCommitted.toString(),
+        };
+      }
+
+      const signatureHex = await this.commitmentSigner(
+        channelId,
+        cumulativeAmountUnits,
+        commitmentKeypair,
+      );
+
+      const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}/commit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          cumulativeAmountUnits: cumulativeAmountUnits.toString(),
+          signatureHex,
+        }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        try {
+          const parsedErr = JSON.parse(errText) as {
+            error?: string;
+            currentCommittedUnits?: string;
+          };
+          if (parsedErr.error === "AMOUNT_NOT_INCREASING" && parsedErr.currentCommittedUnits) {
+            const current = BigInt(parsedErr.currentCommittedUnits);
+            if (current > localCommitted) {
+              this.lastSignedUnits.set(channelId, current);
+            }
+            if (current >= cumulativeAmountUnits) {
+              return {
+                ok: true,
+                idempotent: true,
+                channelId,
+                latestCommittedUnits: current.toString(),
+              };
+            }
+          }
+        } catch {
+          // fall through to throw
+        }
+        throw new Error(`submitCommitment failed (${res.status}): ${errText}`);
+      }
+      const data = (await res.json()) as Record<string, unknown>;
+      this.knownCommitmentKeys.set(channelId, commitmentKeypair);
+      const serverCommitted =
+        typeof data.latestCommittedUnits === "string"
+          ? BigInt(data.latestCommittedUnits)
+          : cumulativeAmountUnits;
+      const best = serverCommitted > cumulativeAmountUnits ? serverCommitted : cumulativeAmountUnits;
+      const prev = this.lastSignedUnits.get(channelId) ?? 0n;
+      if (best > prev) {
+        this.lastSignedUnits.set(channelId, best);
+      }
+      return data;
+    };
+
+    const next = prevChain.then(run, run);
+    this.commitChains.set(
       channelId,
-      cumulativeAmountUnits,
-      commitmentKeypair,
+      next.catch(() => undefined),
     );
-
-    const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}/commit`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        cumulativeAmountUnits: cumulativeAmountUnits.toString(),
-        signatureHex,
-      }),
-    });
-
-    if (!res.ok) {
-      throw new Error(`submitCommitment failed (${res.status}): ${await res.text()}`);
-    }
-    this.knownCommitmentKeys.set(channelId, commitmentKeypair);
-    const prev = this.lastSignedUnits.get(channelId) ?? 0n;
-    if (cumulativeAmountUnits > prev) {
-      this.lastSignedUnits.set(channelId, cumulativeAmountUnits);
-    }
-    return (await res.json()) as Record<string, unknown>;
+    return next;
   }
 
   async settleChannel(
@@ -479,19 +529,49 @@ export class InferenxClient {
   async closeChannel(
     channelId: string,
     commitmentKeypair?: Keypair,
+    options?: { exactBilled?: boolean },
   ): Promise<Record<string, unknown>> {
     const kp = commitmentKeypair ?? this.knownCommitmentKeys.get(channelId);
-    const headers: Record<string, string> = kp
-      ? signChannelAuthHeaders({
-          method: "POST",
-          path: `/v1/channels/${channelId}/close`,
-          channelId,
-          commitmentKeypair: kp,
-        })
-      : {};
+    let bodyStr: string | undefined;
+
+    // Default exactBilled=true when a commitment keypair is available: signs a final
+    // commitment matching max(billedUnits, withdrawnUnits) so cooperative close neither
+    // overpays surplus pre-committed buffer nor fails on unpaid reasoning usage.
+    if (kp && options?.exactBilled !== false) {
+      try {
+        const status = await this.getChannelStatus(channelId);
+        const billedUnits = BigInt(String(status.billedUnits ?? "0"));
+        const withdrawnUnits = BigInt(String(status.withdrawnUnits ?? "0"));
+        const committedUnits = BigInt(String(status.latestCommittedUnits ?? "0"));
+        const targetUnits = billedUnits > withdrawnUnits ? billedUnits : withdrawnUnits;
+        if (targetUnits > 0n && targetUnits !== committedUnits) {
+          const finalSig = await this.commitmentSigner(channelId, targetUnits, kp);
+          bodyStr = JSON.stringify({
+            finalCommitmentUnits: targetUnits.toString(),
+            finalCommitmentSignatureHex: finalSig,
+          });
+        }
+      } catch {
+        // Fall back to standard close using gateway's latest signed commitment
+      }
+    }
+
+    const headers: Record<string, string> = {
+      ...(bodyStr ? { "content-type": "application/json" } : {}),
+      ...(kp
+        ? signChannelAuthHeaders({
+            method: "POST",
+            path: `/v1/channels/${channelId}/close`,
+            channelId,
+            commitmentKeypair: kp,
+            body: bodyStr,
+          })
+        : {}),
+    };
     const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}/close`, {
       method: "POST",
       headers,
+      ...(bodyStr ? { body: bodyStr } : {}),
     });
     if (!res.ok) {
       throw new Error(`closeChannel failed (${res.status}): ${await res.text()}`);
@@ -513,7 +593,7 @@ export class InferenxClient {
       params.maxCostUnitsPerRequest ?? DEFAULT_MAX_COST_UNITS_PER_REQUEST;
     const maxDeltaUnitsPerCheckpoint =
       params.maxDeltaUnitsPerCheckpoint ?? DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT;
-    const requestBaselineUnits = this.lastSignedUnits.get(params.channelId) ?? 0n;
+    let requestBaselineUnits = this.lastSignedUnits.get(params.channelId) ?? 0n;
 
     const payload = JSON.stringify({
       model: params.model,
@@ -542,7 +622,9 @@ export class InferenxClient {
       body: payload,
     });
 
-    if (res.status === 402) {
+    // Retry 402 up to 3 times so parallel calls sharing one channel seamlessly
+    // absorb higher cumulative commitments from sibling requests.
+    for (let attempt = 0; attempt < 3 && res.status === 402; attempt += 1) {
       const challenge = (await res.json()) as {
         requiredCumulativeUnits?: string;
         currentCommittedUnits?: string;
@@ -550,6 +632,21 @@ export class InferenxClient {
       if (!challenge.requiredCumulativeUnits) {
         throw new Error(`Received 402 without requiredCumulativeUnits: ${JSON.stringify(challenge)}`);
       }
+      // Hydrate baseline after process restart so existing channels with >2M committed
+      // units are not falsely rejected by the per-request / per-checkpoint delta cap.
+      if (challenge.currentCommittedUnits) {
+        const serverCurrent = BigInt(challenge.currentCommittedUnits);
+        if (!this.lastSignedUnits.has(params.channelId)) {
+          this.lastSignedUnits.set(params.channelId, serverCurrent);
+          requestBaselineUnits = serverCurrent;
+        } else if (serverCurrent > (this.lastSignedUnits.get(params.channelId) ?? 0n)) {
+          this.lastSignedUnits.set(params.channelId, serverCurrent);
+          if (attempt > 0) {
+            requestBaselineUnits = serverCurrent;
+          }
+        }
+      }
+
       const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
       this.assertWithinSpendCap(
         params.channelId,
@@ -582,6 +679,7 @@ export class InferenxClient {
     let currentEvent = "message";
     let content = "";
     let finishReason = "stop";
+    let receivedDone = false;
     const checkpoints: MppCheckpointEvent[] = [];
     let receipt: SignedMppReceipt | null = null;
     let receiptVerified = false;
@@ -607,7 +705,10 @@ export class InferenxClient {
           }
           if (line.startsWith("data:")) {
             const dataStr = line.slice(5).trim();
-            if (dataStr === "[DONE]") continue;
+            if (dataStr === "[DONE]") {
+              receivedDone = true;
+              continue;
+            }
             const parsed = JSON.parse(dataStr) as Record<string, unknown>;
 
             if (currentEvent === "mpp_checkpoint") {
@@ -662,6 +763,12 @@ export class InferenxClient {
       }
     } finally {
       reader.releaseLock();
+    }
+
+    if (!receivedDone && !receipt) {
+      throw new Error(
+        `Upstream stream terminated prematurely without completion or receipt (finishReason=${finishReason}, contentLength=${content.length}).`,
+      );
     }
 
     return {

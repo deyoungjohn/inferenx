@@ -1085,6 +1085,20 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     if (!cas.ok) {
+      // Parallel callers can validly race with an equal or slightly lower commitment
+      // after another request already raised latestCommittedUnits. Because the signature
+      // already verified above, treat this as idempotent success so parallel calls don't fail.
+      if (cas.reason === "AMOUNT_NOT_INCREASING") {
+        commitNotifier.notify(channelId);
+        return c.json({
+          ok: true,
+          idempotent: true,
+          channelId,
+          latestCommittedUnits: cas.currentCommittedUnits ?? stored.latestCommittedUnits,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+
       const statusCode =
         cas.reason === "CHANNEL_NOT_OPEN"
           ? 409
@@ -1242,6 +1256,28 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
     }
 
+    const rawBody = await c.req.text().catch(() => "");
+    let closeBody: {
+      finalCommitmentUnits?: string;
+      finalCommitmentSignatureHex?: string;
+    } = {};
+    if (rawBody.trim().length > 0) {
+      try {
+        const parsedJson = JSON.parse(rawBody) as Record<string, unknown>;
+        if (
+          typeof parsedJson.finalCommitmentUnits === "string" &&
+          typeof parsedJson.finalCommitmentSignatureHex === "string"
+        ) {
+          closeBody = {
+            finalCommitmentUnits: parsedJson.finalCommitmentUnits,
+            finalCommitmentSignatureHex: parsedJson.finalCommitmentSignatureHex,
+          };
+        }
+      } catch {
+        return c.json({ error: "INVALID_JSON_BODY" }, 400);
+      }
+    }
+
     const isOperator = isValidOperatorKey(
       c.req.header("x-inferenx-operator-key"),
       config.operatorApiKey,
@@ -1252,12 +1288,67 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         path: `/v1/channels/${channelId}/close`,
         channelId,
         commitmentPublicKey: existing.commitmentKey,
+        body: rawBody,
         timestamp: c.req.header(CHANNEL_AUTH_TIMESTAMP_HEADER),
         signatureHex: c.req.header(CHANNEL_AUTH_SIGNATURE_HEADER),
       });
       if (!auth.valid) {
         return c.json({ error: "UNAUTHORIZED", message: auth.reason }, 401);
       }
+    }
+
+    let closeAmountOverride: bigint | null = null;
+    let closeSigOverride: string | null = null;
+    const billedTotal = BigInt(existing.billedUnits ?? "0");
+    const withdrawnTotal = BigInt(existing.withdrawnUnits);
+    const depositedTotal = BigInt(existing.depositedUnits);
+    const minRequiredClose = billedTotal > withdrawnTotal ? billedTotal : withdrawnTotal;
+
+    if (closeBody.finalCommitmentUnits && closeBody.finalCommitmentSignatureHex) {
+      if (!/^\d+$/.test(closeBody.finalCommitmentUnits) || !/^[0-9a-f]{128}$/i.test(closeBody.finalCommitmentSignatureHex)) {
+        return c.json({ error: "INVALID_FINAL_COMMITMENT_FORMAT" }, 400);
+      }
+      const requestedFinal = BigInt(closeBody.finalCommitmentUnits);
+      if (requestedFinal < minRequiredClose) {
+        return c.json(
+          {
+            error: "FINAL_COMMITMENT_BELOW_BILLED",
+            message: `finalCommitmentUnits (${requestedFinal.toString()}) must be >= max(billedUnits=${billedTotal.toString()}, withdrawnUnits=${withdrawnTotal.toString()}).`,
+            requiredUnits: minRequiredClose.toString(),
+          },
+          400,
+        );
+      }
+      if (requestedFinal > depositedTotal) {
+        return c.json(
+          {
+            error: "EXCEEDS_DEPOSIT",
+            message: `finalCommitmentUnits (${requestedFinal.toString()}) exceeds channel deposit (${depositedTotal.toString()}).`,
+          },
+          400,
+        );
+      }
+      const verified = await chain.verifyCommitment(
+        channelId,
+        existing.commitmentKey,
+        requestedFinal,
+        closeBody.finalCommitmentSignatureHex,
+      );
+      if (!verified.valid) {
+        return c.json({ error: "INVALID_FINAL_COMMITMENT_SIGNATURE" }, 400);
+      }
+      closeAmountOverride = requestedFinal;
+      closeSigOverride = closeBody.finalCommitmentSignatureHex;
+    } else if (billedTotal > BigInt(existing.latestCommittedUnits)) {
+      return c.json(
+        {
+          error: "UNPAID_BALANCE_REQUIRES_COMMITMENT",
+          message: `Billed usage (${billedTotal.toString()} units) exceeds latest signed commitment (${existing.latestCommittedUnits} units). Sign a final commitment for >= ${billedTotal.toString()} units before closing.`,
+          requiredUnits: billedTotal.toString(),
+          currentCommittedUnits: existing.latestCommittedUnits,
+        },
+        402,
+      );
     }
 
     const prep = await store.prepareClose(channelId, config.maxCloseSends);
@@ -1273,7 +1364,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           withdrawnUnits: prep.record?.withdrawnUnits ?? existing.withdrawnUnits,
         });
       }
-      if (prep.reason === "NO_SIGNED_COMMITMENT") {
+      if (prep.reason === "NO_SIGNED_COMMITMENT" && !closeSigOverride) {
         return c.json(
           {
             error: "NO_SIGNED_COMMITMENT",
@@ -1290,11 +1381,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const snapshot = prep.record;
-    const finalAmount = BigInt(snapshot.latestCommittedUnits);
+    const finalAmount = closeAmountOverride ?? BigInt(snapshot.latestCommittedUnits);
+    const finalSig = closeSigOverride ?? snapshot.latestSignatureHex;
     const txRes = await chain.closeChannel(
       channelId,
       finalAmount,
-      snapshot.latestSignatureHex,
+      finalSig,
     );
 
     const closed = await store.recordClose(channelId, finalAmount, {

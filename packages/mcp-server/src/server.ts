@@ -261,7 +261,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       const kp =
         storedSecrets?.commitmentKeypair ??
         (defaultCommitmentSecret ? Keypair.fromSecret(defaultCommitmentSecret) : undefined);
-      return client.closeChannel(channelId, kp);
+      return client.closeChannel(channelId, kp, { exactBilled: true });
     },
   };
 
@@ -289,7 +289,12 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         "Open a new Stellar Soroban one-way payment channel via the Inferenx Factory contract and register it with the gateway.",
       inputSchema: {
         depositDecimal: z.string().describe("Initial deposit amount in token units, e.g. '1.0'"),
-        funderSecret: z.string().optional().describe("Stellar S... secret key of the funder"),
+        funderSecret: z
+          .string()
+          .optional()
+          .describe(
+            "Deprecated: configure INFERENX_FUNDER_SECRET in the MCP server env instead of passing secrets in LLM tool calls.",
+          ),
         assetCode: z.string().optional().describe("Asset code such as USDC or NATIVE"),
         assetContractId: z.string().optional().describe("Optional SEP-41 token contract ID (C...)"),
         refundWaitingPeriodLedgers: z.number().int().positive().optional(),
@@ -307,7 +312,12 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         prompt: z.string().min(1),
         model: z.string().default("openai/gpt-4o-mini"),
         channelId: z.string().optional(),
-        commitmentSecret: z.string().optional(),
+        commitmentSecret: z
+          .string()
+          .optional()
+          .describe(
+            "Deprecated: configure INFERENX_COMMITMENT_SECRET in the MCP server env instead of passing secrets in LLM tool calls.",
+          ),
         systemPrompt: z.string().optional(),
         maxTokens: z.number().int().positive().max(8192).optional(),
       },

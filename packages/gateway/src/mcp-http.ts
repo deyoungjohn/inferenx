@@ -63,12 +63,16 @@ const AuthNonceSchema = z
 
 const McpChatArgsSchema = z.object({
   channelId: ContractIdSchema,
-  prompt: z.string().trim().min(1).max(32_000),
+  prompt: z
+    .string()
+    .min(1)
+    .max(32_000)
+    .refine((s) => s.trim().length > 0, "prompt cannot be blank"),
   model: z.string().min(1).optional(),
   systemPrompt: z.string().max(8_000).optional(),
   maxTokens: z.number().int().min(1).max(32_768).default(512),
   authTimestamp: z.string().regex(/^\d+$/),
-  authNonce: AuthNonceSchema,
+  authNonce: AuthNonceSchema.optional(),
   authSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i),
   commitmentCumulativeUnits: UnitsStringSchema.optional(),
   commitmentSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i).optional(),
@@ -77,7 +81,7 @@ const McpChatArgsSchema = z.object({
 const McpAuthChannelArgsSchema = z.object({
   channelId: ContractIdSchema,
   authTimestamp: z.string().regex(/^\d+$/),
-  authNonce: AuthNonceSchema,
+  authNonce: AuthNonceSchema.optional(),
   authSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i),
 });
 
@@ -285,7 +289,7 @@ function buildToolList(isTestnet: boolean) {
               "Optional 64-byte hex ed25519 signature over the bytes returned by simulating Soroban Channel::prepare_commitment(i128(commitmentCumulativeUnits)) on channelId.",
           },
         },
-        required: ["channelId", "prompt", "authTimestamp", "authNonce", "authSignatureHex"],
+        required: ["channelId", "prompt", "authTimestamp", "authSignatureHex"],
       },
     },
     {
@@ -313,7 +317,7 @@ function buildToolList(isTestnet: boolean) {
               "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_settle_channel:<channelId>:<authTimestamp>:<sha256Hex(JSON.stringify({channelId,authNonce}))>.",
           },
         },
-        required: ["channelId", "authTimestamp", "authNonce", "authSignatureHex"],
+        required: ["channelId", "authTimestamp", "authSignatureHex"],
       },
     },
     {
@@ -351,7 +355,7 @@ function buildToolList(isTestnet: boolean) {
               "Optional 64-byte hex ed25519 commitment signature over Channel::prepare_commitment(finalCommitmentUnits) paired with finalCommitmentUnits.",
           },
         },
-        required: ["channelId", "authTimestamp", "authNonce", "authSignatureHex"],
+        required: ["channelId", "authTimestamp", "authSignatureHex"],
       },
     },
   ];
@@ -863,8 +867,11 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
         if (toolName === "inferenx_chat") {
           const parsed = McpChatArgsSchema.safeParse(args);
           if (!parsed.success) {
+            const detail = parsed.error.issues
+              .map((i) => `${i.path.join(".") || "arguments"}: ${i.message}`)
+              .join("; ");
             return c.json(
-              jsonRpcOk(id, toolErr("Invalid arguments for inferenx_chat.")),
+              jsonRpcOk(id, toolErr(`Invalid arguments for inferenx_chat: ${detail}`)),
               200,
             );
           }
@@ -905,29 +912,38 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!stored || stored.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} is not registered.`)), 200);
           }
-          const canonicalBody = buildMcpChatCanonicalBody({
-            channelId,
-            model: modelId,
-            prompt,
-            systemPrompt,
-            maxTokens,
-            authNonce,
-          });
-          const auth = verifyChannelAuthHeaders({
-            method: "POST",
-            path: "/mcp/inferenx_chat",
-            channelId,
-            commitmentPublicKey: stored.commitmentKey,
-            body: canonicalBody,
-            timestamp: authTimestamp,
-            signatureHex: authSignatureHex,
-          });
+          const auth = authNonce
+            ? verifyChannelAuthHeaders({
+                method: "POST",
+                path: "/mcp/inferenx_chat",
+                channelId,
+                commitmentPublicKey: stored.commitmentKey,
+                body: buildMcpChatCanonicalBody({
+                  channelId,
+                  model: modelId,
+                  prompt,
+                  systemPrompt,
+                  maxTokens,
+                  authNonce,
+                }),
+                timestamp: authTimestamp,
+                signatureHex: authSignatureHex,
+              })
+            : verifyChannelAuthHeaders({
+                method: "POST",
+                path: "/mcp/inferenx_chat",
+                channelId,
+                commitmentPublicKey: stored.commitmentKey,
+                timestamp: authTimestamp,
+                signatureHex: authSignatureHex,
+              });
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
           }
-          if (!consumeAuthNonce(channelId, authNonce)) {
+          const replayKey = authNonce ?? `legacy:${authTimestamp}:${authSignatureHex}`;
+          if (!consumeAuthNonce(channelId, replayKey)) {
             return c.json(
-              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
+              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce/signature already used).")),
               200,
             );
           }
@@ -973,7 +989,8 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               commitmentSignatureHex,
               0,
             );
-            if (!cas.ok) {
+            // Treat AMOUNT_NOT_INCREASING as idempotent success when a parallel call already committed >= amount
+            if (!cas.ok && cas.reason !== "AMOUNT_NOT_INCREASING") {
               return c.json(jsonRpcOk(id, toolErr(`Commitment rejected: ${cas.reason}`)), 200);
             }
           }
@@ -1034,20 +1051,43 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             );
           }
 
-          const result = await runNonStreamingCompletion({
-            channelId,
-            model,
-            request: { model: model.id, messages, maxTokens },
-            promptTokensEstimate,
-            reservedUnits: turnCostUnits,
-            usdPerAsset,
-            store,
-            upstream,
-            receiptSigner,
-          });
+          let result: Awaited<ReturnType<typeof runNonStreamingCompletion>>;
+          try {
+            result = await runNonStreamingCompletion({
+              channelId,
+              model,
+              request: { model: model.id, messages, maxTokens },
+              promptTokensEstimate,
+              reservedUnits: turnCostUnits,
+              usdPerAsset,
+              store,
+              upstream,
+              receiptSigner,
+            });
+          } catch (upstreamErr) {
+            const rawMsg = upstreamErr instanceof Error ? upstreamErr.message : String(upstreamErr);
+            const retryable =
+              /429|500|502|503|504|timeout|timed out|fetch failed|econnreset|upstream/i.test(rawMsg);
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(
+                  retryable
+                    ? `Upstream inference provider error (retryable): ${rawMsg.slice(0, 220)}`
+                    : `Inference request failed: ${rawMsg.slice(0, 220)}`,
+                  { retryable, model: model.id, channelId },
+                ),
+              ),
+              200,
+            );
+          }
 
-          const choices = result.body.choices as Array<{ message?: { content?: string } }>;
+          const choices = result.body.choices as Array<{
+            message?: { content?: string };
+            finish_reason?: string | null;
+          }>;
           const answerText = (choices?.[0]?.message?.content ?? "").trim();
+          const finishReason = choices?.[0]?.finish_reason ?? "stop";
           const usage = (result.body.usage ?? {}) as {
             prompt_tokens?: number;
             completion_tokens?: number;
@@ -1066,8 +1106,12 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             reasoningTokens > 0
               ? `${usage.prompt_tokens ?? 0} prompt + ${usage.completion_tokens ?? 0} completion (incl. ${reasoningTokens} reasoning) = ${usage.total_tokens ?? 0} total`
               : `${usage.prompt_tokens ?? 0} prompt + ${usage.completion_tokens ?? 0} completion = ${usage.total_tokens ?? 0} total`;
+          const emptyAnswerWarning =
+            answerText.length === 0
+              ? `Warning: ${model.id} returned empty visible text (finish_reason=${finishReason}). Reasoning models may exhaust maxTokens on internal thinking — try increasing maxTokens or selecting a model with reasonsHeavily=false.`
+              : null;
           const receiptSummary = [
-            answerText,
+            answerText || `[No visible text returned — ${emptyAnswerWarning}]`,
             "",
             "---",
             "**Inferenx Metering & Signed Ed25519 Receipt**",
@@ -1078,6 +1122,11 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             ...(committed > billedTotal
               ? [
                   `- **Close Tip:** committed (${committed.toString()}) > billed (${billedTotal.toString()}). Surplus carries forward to future turns, or pass \`finalCommitmentUnits="${billedTotal.toString()}"\` + signature to \`inferenx_close_channel\` to settle exact billed units.`,
+                ]
+              : []),
+            ...(billedTotal > committed
+              ? [
+                  `- **Payment Due Before Close:** billed (${billedTotal.toString()}) > committed (${committed.toString()}). Sign a final commitment for >= ${billedTotal.toString()} units before closing.`,
                 ]
               : []),
             `- **Receipt ID:** \`${result.receipt.requestId}\``,
@@ -1092,6 +1141,8 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
                 channelId,
                 model: model.id,
                 assetCode: displayAsset,
+                finishReason,
+                ...(emptyAnswerWarning ? { warning: emptyAnswerWarning } : {}),
                 billedUnitsTotal: billedTotal.toString(),
                 committedUnitsTotal: committed.toString(),
                 remainingDepositUnits: remainingDeposit.toString(),
@@ -1106,8 +1157,11 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
         if (toolName === "inferenx_settle_channel") {
           const parsed = McpAuthChannelArgsSchema.safeParse(args);
           if (!parsed.success) {
+            const detail = parsed.error.issues
+              .map((i) => `${i.path.join(".") || "arguments"}: ${i.message}`)
+              .join("; ");
             return c.json(
-              jsonRpcOk(id, toolErr("Invalid arguments for inferenx_settle_channel.")),
+              jsonRpcOk(id, toolErr(`Invalid arguments for inferenx_settle_channel: ${detail}`)),
               200,
             );
           }
@@ -1116,21 +1170,31 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!stored || stored.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
           }
-          const auth = verifyChannelAuthHeaders({
-            method: "POST",
-            path: "/mcp/inferenx_settle_channel",
-            channelId,
-            commitmentPublicKey: stored.commitmentKey,
-            body: buildMcpSettleCanonicalBody({ channelId, authNonce }),
-            timestamp: authTimestamp,
-            signatureHex: authSignatureHex,
-          });
+          const auth = authNonce
+            ? verifyChannelAuthHeaders({
+                method: "POST",
+                path: "/mcp/inferenx_settle_channel",
+                channelId,
+                commitmentPublicKey: stored.commitmentKey,
+                body: buildMcpSettleCanonicalBody({ channelId, authNonce }),
+                timestamp: authTimestamp,
+                signatureHex: authSignatureHex,
+              })
+            : verifyChannelAuthHeaders({
+                method: "POST",
+                path: "/mcp/inferenx_settle_channel",
+                channelId,
+                commitmentPublicKey: stored.commitmentKey,
+                timestamp: authTimestamp,
+                signatureHex: authSignatureHex,
+              });
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
           }
-          if (!consumeAuthNonce(channelId, authNonce)) {
+          const settleReplayKey = authNonce ?? `legacy:${authTimestamp}:${authSignatureHex}`;
+          if (!consumeAuthNonce(channelId, settleReplayKey)) {
             return c.json(
-              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
+              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce/signature already used).")),
               200,
             );
           }
@@ -1182,8 +1246,11 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
         if (toolName === "inferenx_close_channel") {
           const parsed = McpCloseChannelArgsSchema.safeParse(args);
           if (!parsed.success) {
+            const detail = parsed.error.issues
+              .map((i) => `${i.path.join(".") || "arguments"}: ${i.message}`)
+              .join("; ");
             return c.json(
-              jsonRpcOk(id, toolErr("Invalid arguments for inferenx_close_channel.")),
+              jsonRpcOk(id, toolErr(`Invalid arguments for inferenx_close_channel: ${detail}`)),
               200,
             );
           }
@@ -1199,39 +1266,50 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!existing || existing.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
           }
-          const auth = verifyChannelAuthHeaders({
-            method: "POST",
-            path: "/mcp/inferenx_close_channel",
-            channelId,
-            commitmentPublicKey: existing.commitmentKey,
-            body: buildMcpCloseCanonicalBody({ channelId, finalCommitmentUnits, authNonce }),
-            timestamp: authTimestamp,
-            signatureHex: authSignatureHex,
-          });
+          const auth = authNonce
+            ? verifyChannelAuthHeaders({
+                method: "POST",
+                path: "/mcp/inferenx_close_channel",
+                channelId,
+                commitmentPublicKey: existing.commitmentKey,
+                body: buildMcpCloseCanonicalBody({ channelId, finalCommitmentUnits, authNonce }),
+                timestamp: authTimestamp,
+                signatureHex: authSignatureHex,
+              })
+            : verifyChannelAuthHeaders({
+                method: "POST",
+                path: "/mcp/inferenx_close_channel",
+                channelId,
+                commitmentPublicKey: existing.commitmentKey,
+                timestamp: authTimestamp,
+                signatureHex: authSignatureHex,
+              });
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
           }
-          if (!consumeAuthNonce(channelId, authNonce)) {
+          const closeReplayKey = authNonce ?? `legacy:${authTimestamp}:${authSignatureHex}`;
+          if (!consumeAuthNonce(channelId, closeReplayKey)) {
             return c.json(
-              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
+              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce/signature already used).")),
               200,
             );
           }
 
           let closeAmountOverride: bigint | null = null;
           let closeSigOverride: string | null = null;
+          const existingBilled = BigInt(existing.billedUnits ?? "0");
+          const existingCommitted = BigInt(existing.latestCommittedUnits);
           if (finalCommitmentUnits && finalCommitmentSignatureHex) {
             const requestedFinal = BigInt(finalCommitmentUnits);
-            const billed = BigInt(existing.billedUnits ?? "0");
             const withdrawn = BigInt(existing.withdrawnUnits);
             const deposited = BigInt(existing.depositedUnits);
-            const minRequired = billed > withdrawn ? billed : withdrawn;
+            const minRequired = existingBilled > withdrawn ? existingBilled : withdrawn;
             if (requestedFinal < minRequired) {
               return c.json(
                 jsonRpcOk(
                   id,
                   toolErr(
-                    `finalCommitmentUnits (${requestedFinal.toString()}) must be >= max(billedUnits=${billed.toString()}, withdrawnUnits=${withdrawn.toString()}).`,
+                    `finalCommitmentUnits (${requestedFinal.toString()}) must be >= max(billedUnits=${existingBilled.toString()}, withdrawnUnits=${withdrawn.toString()}).`,
                   ),
                 ),
                 200,
@@ -1262,6 +1340,21 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             }
             closeAmountOverride = requestedFinal;
             closeSigOverride = finalCommitmentSignatureHex;
+          } else if (existingBilled > existingCommitted) {
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(
+                  `Cannot close with unpaid balance: billedUnits (${existingBilled.toString()}) > latestCommittedUnits (${existingCommitted.toString()}). Sign and pass finalCommitmentUnits="${existingBilled.toString()}" + finalCommitmentSignatureHex.`,
+                  {
+                    code: "UNPAID_BALANCE_REQUIRES_COMMITMENT",
+                    requiredUnits: existingBilled.toString(),
+                    currentCommittedUnits: existingCommitted.toString(),
+                  },
+                ),
+              ),
+              200,
+            );
           }
 
           const prep = await store.prepareClose(channelId, config.maxCloseSends);

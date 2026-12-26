@@ -242,7 +242,12 @@ export class OpenRouterUpstreamProvider implements UpstreamProvider {
         temperature: req.temperature,
         stream: true,
         stream_options: { include_usage: true },
-        reasoning: { exclude: true },
+        // Cap internal reasoning budget so reasoning models never burn 100% of max_tokens
+        // leaving an empty answer, and keep exclude=false so reasoning deltas increment
+        // live SSE checkpoint metering (parseOpenAiSseStream strips reasoning from visible content).
+        reasoning: req.maxTokens
+          ? { max_tokens: Math.max(64, Math.floor(req.maxTokens * 0.5)), exclude: false }
+          : { effort: "medium", exclude: false },
       }),
       signal,
     });

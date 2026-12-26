@@ -144,7 +144,16 @@ export function usdPerTokenToUnitsPer1M(
   return base < floorUnitsPer1M ? floorUnitsPer1M : base;
 }
 
-export function serializeModelPricing(model: InternalModelConfig): ModelPricing {
+const HEAVY_REASONING_PATTERN =
+  /(?:^|\/|-|_)(?:r1|qwq|o1|o3|o4|thinking|reasoning|nemotron|flint|gpt-oss)(?:$|\/|-|_|:)/i;
+
+export function isHeavyReasoningModel(modelId: string): boolean {
+  return HEAVY_REASONING_PATTERN.test(modelId);
+}
+
+export function serializeModelPricing(
+  model: InternalModelConfig,
+): ModelPricing & { reasonsHeavily: boolean } {
   return {
     id: model.id,
     provider: model.provider,
@@ -154,6 +163,7 @@ export function serializeModelPricing(model: InternalModelConfig): ModelPricing 
     inputPriceUsdPer1M: formatBaseUnitsToDecimal(model.inputPriceUnitsPer1M),
     outputPriceUsdPer1M: formatBaseUnitsToDecimal(model.outputPriceUnitsPer1M),
     supportsStreaming: model.supportsStreaming,
+    reasonsHeavily: isHeavyReasoningModel(model.id),
   };
 }
 

@@ -660,13 +660,35 @@ fn test_high4_per_token_budget_isolation() {
     let f = setup(10_000_000, 10_000_000, 17_280);
     f.env.mock_all_auths();
 
-    // Add a second token (e.g. USDC with tight 2_000_000 daily budget vs token_id's 10_000_000)
+    // Add a second token (e.g. USDC): R2-HIGH-3 fail-closed (initial budget = 0) until set_token_budget()!
     let (token2_id, _, _) = create_token(&f.env);
     f.wallet.approve_token(&token2_id);
-    f.wallet.set_token_budget(&token2_id, &2_000_000, &1_500_000);
+    assert_eq!(f.wallet.token_daily_budget(&token2_id), 0);
+
+    // R2-HIGH-3: Global set_daily_budget/set_max_tx_amount MUST reject on multi-token wallets (no silent no-op)
+    assert_eq!(
+        f.wallet.try_set_daily_budget(&0),
+        Err(Ok(WalletError::MultiTokenPolicyRequired))
+    );
+    assert_eq!(
+        f.wallet.try_set_max_tx_amount(&0),
+        Err(Ok(WalletError::MultiTokenPolicyRequired))
+    );
 
     let payload = BytesN::from_array(&f.env, &[44u8; 32]);
     let agent_sig: Val = sign_payload(&f.env, &f.agent_sk, &payload).into_val(&f.env);
+
+    // Before set_token_budget, spending token2 is blocked (DailyBudgetExceeded against 0)
+    let t2_before_budget = Vec::from_array(
+        &f.env,
+        [make_transfer_ctx(&f.env, &token2_id, &f.wallet_id, &f.merchant, 100)],
+    );
+    assert_eq!(
+        f.env.try_invoke_contract_check_auth::<WalletError>(&f.wallet_id, &payload, agent_sig, &t2_before_budget),
+        Err(Ok(WalletError::DailyBudgetExceeded))
+    );
+
+    f.wallet.set_token_budget(&token2_id, &2_000_000, &1_500_000);
 
     // 1. Spend 8_000_000 of token1 -> succeeds (within token1's 10_000_000 budget)
     let t1_ctx = Vec::from_array(

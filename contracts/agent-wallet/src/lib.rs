@@ -69,6 +69,7 @@ pub enum WalletError {
     RefundWaitTooLong = 14,
     InvalidKey = 15,
     NoPendingOwner = 16,
+    MultiTokenPolicyRequired = 17,
 }
 
 #[contracttype]
@@ -119,6 +120,7 @@ pub enum DataKey {
     ApprovedTokens,
     TokenPolicy(Address),
     OwnedChannel(Address),
+    OwnedChannelV2(Address),
 }
 
 #[contractevent]
@@ -385,19 +387,38 @@ impl AgentWallet {
     }
 
     pub fn owned_channel_merchant(env: &Env, channel: Address) -> Option<Address> {
-        let info: Option<OwnedChannelInfo> = env
+        if let Some(info) = env
             .storage()
             .persistent()
-            .get(&DataKey::OwnedChannel(channel));
-        info.map(|i| i.merchant)
+            .get::<DataKey, OwnedChannelInfo>(&DataKey::OwnedChannelV2(channel.clone()))
+        {
+            return Some(info.merchant);
+        }
+        // R2-MED-3: Backward-compatible fallback for v1 upgraded wallets
+        env.storage()
+            .persistent()
+            .get::<DataKey, Address>(&DataKey::OwnedChannel(channel))
     }
 
     pub fn owned_channel_token(env: &Env, channel: Address) -> Option<Address> {
-        let info: Option<OwnedChannelInfo> = env
+        if let Some(info) = env
             .storage()
             .persistent()
-            .get(&DataKey::OwnedChannel(channel));
-        info.map(|i| i.token)
+            .get::<DataKey, OwnedChannelInfo>(&DataKey::OwnedChannelV2(channel.clone()))
+        {
+            return Some(info.token);
+        }
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKey::OwnedChannel(channel))
+        {
+            let tokens = Self::approved_tokens(env);
+            if tokens.len() == 1 {
+                return Some(tokens.get(0).unwrap());
+            }
+        }
+        None
     }
 
     // -------------------------------------------------------------------------
@@ -412,10 +433,14 @@ impl AgentWallet {
         if new_budget < 0 {
             return Err(WalletError::InvalidAmount);
         }
+        let tokens = Self::approved_tokens(env);
+        // R2-HIGH-3: Prevent silent no-op on multi-token wallets; require explicit set_token_budget().
+        if tokens.len() > 1 {
+            return Err(WalletError::MultiTokenPolicyRequired);
+        }
         env.storage()
             .instance()
             .set(&DataKey::DailyBudget, &new_budget);
-        let tokens = Self::approved_tokens(env);
         if tokens.len() == 1 {
             let tok = tokens.get(0).unwrap();
             let mut policy = load_token_policy(env, &tok);
@@ -438,8 +463,12 @@ impl AgentWallet {
         if new_max < 0 {
             return Err(WalletError::InvalidAmount);
         }
-        env.storage().instance().set(&DataKey::MaxTxAmount, &new_max);
         let tokens = Self::approved_tokens(env);
+        // R2-HIGH-3: Prevent silent no-op on multi-token wallets; require explicit set_token_budget().
+        if tokens.len() > 1 {
+            return Err(WalletError::MultiTokenPolicyRequired);
+        }
+        env.storage().instance().set(&DataKey::MaxTxAmount, &new_max);
         if tokens.len() == 1 {
             let tok = tokens.get(0).unwrap();
             let mut policy = load_token_policy(env, &tok);
@@ -656,11 +685,13 @@ impl AgentWallet {
         }
         let policy_key = DataKey::TokenPolicy(token);
         if !env.storage().instance().has(&policy_key) {
+            // R2-HIGH-3: Fail closed (daily_budget = 0) for newly approved tokens until the Owner
+            // explicitly sets a per-token budget via `set_token_budget()`, preventing unit confusion.
             env.storage().instance().set(
                 &policy_key,
                 &TokenPolicy {
-                    daily_budget: Self::daily_budget(env),
-                    max_tx_amount: Self::max_tx_amount(env),
+                    daily_budget: 0,
+                    max_tx_amount: 0,
                     window_start: env.ledger().sequence(),
                     spent_in_window: 0,
                 },
@@ -691,7 +722,7 @@ impl AgentWallet {
     /// Owner escape-hatch to register a pre-existing channel owned by this wallet.
     pub fn register_owned_channel(env: &Env, channel: Address, merchant: Address, token: Address) {
         env.current_contract_address().require_auth();
-        let key = DataKey::OwnedChannel(channel);
+        let key = DataKey::OwnedChannelV2(channel);
         env.storage()
             .persistent()
             .set(&key, &OwnedChannelInfo { merchant, token });
@@ -878,17 +909,8 @@ impl CustomAccountInterface for AgentWallet {
                     ));
                     pending_open_transfers.push_back((channel_addr, token, amount, false));
                 } else if ctx.fn_name == sym_top_up {
-                    let key = DataKey::OwnedChannel(ctx.contract.clone());
-                    let info: OwnedChannelInfo = env
-                        .storage()
-                        .persistent()
-                        .get(&key)
+                    let info = load_and_bump_owned_channel(&env, &ctx.contract, &approved_tokens)
                         .ok_or(WalletError::ChannelNotOwned)?;
-                    env.storage().persistent().extend_ttl(
-                        &key,
-                        PERSISTENT_BUMP_THRESHOLD,
-                        PERSISTENT_BUMP_AMOUNT,
-                    );
 
                     if !vec_contains(&approved_merchants, &info.merchant) {
                         return Err(WalletError::MerchantNotApproved);
@@ -1030,15 +1052,23 @@ impl CustomAccountInterface for AgentWallet {
                         }
                     } else if ctx.fn_name == sym_close_start || ctx.fn_name == sym_refund {
                         // Unilateral exit on a channel opened by this wallet (returns funds to wallet)
-                        let key = DataKey::OwnedChannel(ctx.contract.clone());
-                        if !env.storage().persistent().has(&key) {
+                        let key_v2 = DataKey::OwnedChannelV2(ctx.contract.clone());
+                        let key_v1 = DataKey::OwnedChannel(ctx.contract.clone());
+                        if env.storage().persistent().has(&key_v2) {
+                            env.storage().persistent().extend_ttl(
+                                &key_v2,
+                                PERSISTENT_BUMP_THRESHOLD,
+                                PERSISTENT_BUMP_AMOUNT,
+                            );
+                        } else if env.storage().persistent().has(&key_v1) {
+                            env.storage().persistent().extend_ttl(
+                                &key_v1,
+                                PERSISTENT_BUMP_THRESHOLD,
+                                PERSISTENT_BUMP_AMOUNT,
+                            );
+                        } else {
                             return Err(WalletError::ChannelNotOwned);
                         }
-                        env.storage().persistent().extend_ttl(
-                            &key,
-                            PERSISTENT_BUMP_THRESHOLD,
-                            PERSISTENT_BUMP_AMOUNT,
-                        );
                     } else {
                         return Err(WalletError::ActionNotAllowed);
                     }
@@ -1101,7 +1131,7 @@ impl CustomAccountInterface for AgentWallet {
 
         // Persist newly opened channels after all policy & budget checks succeed.
         for (channel_addr, info) in newly_opened_channels.iter() {
-            let key = DataKey::OwnedChannel(channel_addr);
+            let key = DataKey::OwnedChannelV2(channel_addr);
             env.storage().persistent().set(&key, &info);
             env.storage()
                 .persistent()
@@ -1110,6 +1140,42 @@ impl CustomAccountInterface for AgentWallet {
 
         Ok(())
     }
+}
+
+fn load_and_bump_owned_channel(
+    env: &Env,
+    channel: &Address,
+    approved_tokens: &Vec<Address>,
+) -> Option<OwnedChannelInfo> {
+    let key_v2 = DataKey::OwnedChannelV2(channel.clone());
+    if let Some(info) = env
+        .storage()
+        .persistent()
+        .get::<DataKey, OwnedChannelInfo>(&key_v2)
+    {
+        env.storage().persistent().extend_ttl(
+            &key_v2,
+            PERSISTENT_BUMP_THRESHOLD,
+            PERSISTENT_BUMP_AMOUNT,
+        );
+        return Some(info);
+    }
+    // R2-MED-3: Graceful v1 -> v2 upgrade fallback when a single-token wallet had v1 OwnedChannel(Address)
+    let key_v1 = DataKey::OwnedChannel(channel.clone());
+    if let Some(merchant) = env.storage().persistent().get::<DataKey, Address>(&key_v1) {
+        env.storage().persistent().extend_ttl(
+            &key_v1,
+            PERSISTENT_BUMP_THRESHOLD,
+            PERSISTENT_BUMP_AMOUNT,
+        );
+        if approved_tokens.len() == 1 {
+            return Some(OwnedChannelInfo {
+                merchant,
+                token: approved_tokens.get(0).unwrap(),
+            });
+        }
+    }
+    None
 }
 
 fn is_zero_key(key: &BytesN<32>) -> bool {
@@ -1123,10 +1189,16 @@ fn is_zero_key(key: &BytesN<32>) -> bool {
 }
 
 fn load_token_policy(env: &Env, token: &Address) -> TokenPolicy {
-    env.storage()
+    if let Some(policy) = env
+        .storage()
         .instance()
-        .get(&DataKey::TokenPolicy(token.clone()))
-        .unwrap_or(TokenPolicy {
+        .get::<DataKey, TokenPolicy>(&DataKey::TokenPolicy(token.clone()))
+    {
+        return policy;
+    }
+    let tokens = AgentWallet::approved_tokens(env);
+    if tokens.len() == 1 && tokens.get(0).unwrap() == *token {
+        return TokenPolicy {
             daily_budget: env
                 .storage()
                 .instance()
@@ -1142,8 +1214,20 @@ fn load_token_policy(env: &Env, token: &Address) -> TokenPolicy {
                 .instance()
                 .get(&DataKey::WindowStartLedger)
                 .unwrap_or_else(|| env.ledger().sequence()),
-            spent_in_window: 0,
-        })
+            spent_in_window: env
+                .storage()
+                .instance()
+                .get(&DataKey::SpentInWindow)
+                .unwrap_or(0),
+        };
+    }
+    // Fail-closed for any unconfigured token in a multi-token wallet.
+    TokenPolicy {
+        daily_budget: 0,
+        max_tx_amount: 0,
+        window_start: env.ledger().sequence(),
+        spent_in_window: 0,
+    }
 }
 
 fn add_token_spend(

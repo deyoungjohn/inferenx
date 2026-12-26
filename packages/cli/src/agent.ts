@@ -99,7 +99,18 @@ const SENSITIVE_BASENAME_PATTERNS: ReadonlyArray<RegExp> = [
   /^\.cloud-mode\.env$/i,
 ];
 
-const SENSITIVE_DIR_SEGMENTS = new Set([".ssh", ".aws", ".gnupg", ".inferenx", ".kube"]);
+const SENSITIVE_DIR_SEGMENTS = new Set([
+  ".ssh",
+  ".aws",
+  ".gnupg",
+  ".inferenx",
+  ".kube",
+  ".git",
+  ".docker",
+  ".config",
+]);
+
+const MAX_TOOL_READ_FILE_BYTES = 1_048_576; // 1 MB R2-MED-2 OOM/DoS ceiling
 
 export function isSensitiveWorkspacePath(relOrAbsPath: string): boolean {
   const parts = relOrAbsPath.split(/[\\/]+/).filter(Boolean);
@@ -184,6 +195,9 @@ export function toolReadFile(
   if (!existsSync(target)) return `File not found: ${fileArg}`;
   const stat = statSync(target);
   if (!stat.isFile()) return `Not a regular file: ${fileArg}`;
+  if (stat.size > MAX_TOOL_READ_FILE_BYTES) {
+    return `Security block: file "${fileArg}" (${stat.size} bytes) exceeds the 1 MB agent sandbox read limit.`;
+  }
   const raw = redactSensitiveSecrets(readFileSync(target, "utf8"));
   const lines = raw.split("\n");
   const start = Math.max(1, Number(startLineRaw) || 1);
@@ -1014,6 +1028,9 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
           totalSpentUnits += imgCost;
           imageUsed = true;
           if (imgRes.data[0]?.b64_json) {
+            if (existsSync(imgOutPath) && lstatSync(imgOutPath).isSymbolicLink()) {
+              throw new Error(`Security block: refusing to overwrite symlink at ${imgOutPath}`);
+            }
             mkdirSync(dirname(imgOutPath), { recursive: true });
             writeFileSync(imgOutPath, Buffer.from(imgRes.data[0].b64_json, "base64"));
             generatedImages.push(imgOutPath);
@@ -1185,6 +1202,9 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
     "",
   ].join("\n");
 
+  if (existsSync(outPath) && lstatSync(outPath).isSymbolicLink()) {
+    throw new Error(`Security block: refusing to overwrite symlink at ${outPath}`);
+  }
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, fullReport, "utf8");
 

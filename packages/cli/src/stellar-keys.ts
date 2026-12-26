@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { L1Network } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 
@@ -49,6 +49,26 @@ export function saveWalletSession(
 }
 
 const STELLAR_IDENTITY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const ALLOWED_CHAIN_CLI_BASENAMES = new Set(["stellar", "soroban"]);
+
+/**
+ * R2-MED-4 defense: validates `CHAIN_CLI` against trusted binary basenames (`stellar` / `soroban`)
+ * and rejects path traversal (`..`) so a poisoned environment variable cannot execute arbitrary binaries
+ * with `STELLAR_ACCOUNT` credentials.
+ */
+export function resolveTrustedChainCli(rawEnv: string | undefined = process.env.CHAIN_CLI): string {
+  const cli = (rawEnv ?? "").trim() || "stellar";
+  if (cli.includes("\0") || cli.split(/[\\/]+/).includes("..")) {
+    throw new Error(`Security block: invalid CHAIN_CLI path "${cli}".`);
+  }
+  const base = basename(cli);
+  if (!ALLOWED_CHAIN_CLI_BASENAMES.has(base)) {
+    throw new Error(
+      `Security block: CHAIN_CLI must refer to a "stellar" or "soroban" binary (got "${cli}").`,
+    );
+  }
+  return cli;
+}
 
 export function validateStellarIdentityName(identityName: string): string {
   const trimmed = identityName.trim();
@@ -76,7 +96,7 @@ export function resolveStellarCliIdentitySecret(identityName: string): Keypair {
     return Keypair.fromSecret(trimmed);
   }
   const safeName = validateStellarIdentityName(trimmed);
-  const cli = process.env.CHAIN_CLI?.trim() || "stellar";
+  const cli = resolveTrustedChainCli();
   try {
     const secret = execFileSync(cli, ["keys", "show", "--", safeName], {
       encoding: "utf8",

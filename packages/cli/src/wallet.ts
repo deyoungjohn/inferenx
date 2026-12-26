@@ -28,6 +28,7 @@ import {
   fundViaFriendbot,
   loadWalletSession,
   resolveStellarCliIdentitySecret,
+  resolveTrustedChainCli,
   saveWalletSession,
   validateStellarIdentityName,
 } from "./stellar-keys.js";
@@ -243,7 +244,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       });
       walletContractId = created.walletContractId;
     } else {
-      const cli = process.env.CHAIN_CLI?.trim() || "stellar";
+      const cli = resolveTrustedChainCli();
       const fee = network === "mainnet" ? "100000" : "10000";
       io.stderr(`Deploying AgentWallet smart account on Stellar ${network}...\n`);
 
@@ -372,6 +373,19 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
     }
 
     if (flags.json) {
+      const serializedTokenBudgets = state.tokenBudgets
+        ? Object.fromEntries(
+            Object.entries(state.tokenBudgets).map(([tok, tb]) => [
+              tok,
+              {
+                dailyBudgetUnits: tb.dailyBudgetUnits.toString(),
+                maxTxAmountUnits: tb.maxTxAmountUnits.toString(),
+                spentInWindowUnits: tb.spentInWindowUnits.toString(),
+                remainingBudgetUnits: tb.remainingBudgetUnits.toString(),
+              },
+            ]),
+          )
+        : undefined;
       io.stdout(
         JSON.stringify(
           {
@@ -380,6 +394,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
             maxTxAmountUnits: state.maxTxAmountUnits.toString(),
             spentInWindowUnits: state.spentInWindowUnits.toString(),
             remainingBudgetUnits: state.remainingBudgetUnits.toString(),
+            ...(serializedTokenBudgets ? { tokenBudgets: serializedTokenBudgets } : {}),
             tokenBalances: balances,
           },
           null,
@@ -416,12 +431,16 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
     io.stdout(
       `   ${c.label(`Approved Factories (${state.approvedFactories.length}):`)} ${c.id(state.approvedFactories.join(", ") || "none")}\n`,
     );
-    io.stdout(`   ${c.label("Token Balances:")}\n`);
+    io.stdout(`   ${c.label("Token Balances & Per-Token Budgets:")}\n`);
     for (const [tok, bal] of Object.entries(balances)) {
       const formatted = /^\d+$/.test(bal)
         ? `${c.value(formatBaseUnitsToDecimal(BigInt(bal)))} ${c.label(`(${bal} units)`)}`
         : c.warn(bal);
-      io.stdout(`     - ${c.id(tok)}: ${formatted}\n`);
+      const tb = state.tokenBudgets?.[tok];
+      const budgetSuffix = tb
+        ? ` ${c.label(`| budget=${formatBaseUnitsToDecimal(tb.dailyBudgetUnits)} spent=${formatBaseUnitsToDecimal(tb.spentInWindowUnits)} rem=${formatBaseUnitsToDecimal(tb.remainingBudgetUnits)}`)}`
+        : "";
+      io.stdout(`     - ${c.id(tok)}: ${formatted}${budgetSuffix}\n`);
     }
     return 0;
   }
@@ -576,13 +595,12 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
     return allBlocked ? 0 : 1;
   }
 
-  // Owner-only admin commands (CRIT-3: require explicit Owner credentials, never auto-loaded from wallet.json)
+  // Owner-only admin commands (CRIT-3 & R2-LOW-1: require explicit Owner credentials, never auto-loaded from wallet.json or INFERENX_FUNDER_SECRET)
   const ownerKp = resolveKeypair(flags, {
     sourceFlag: "source",
     secretFlag: "owner-secret",
     fileFlag: "owner-secret-file",
     envVar: "INFERENX_OWNER_SECRET",
-    fallbackSecret: process.env.INFERENX_FUNDER_SECRET,
     stderr: io.stderr,
   });
   if (!ownerKp) {
@@ -594,11 +612,41 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
   if (subcommand === "set-budget") {
     const amountDec = getStr(flags, "amount") ?? positionals[1];
     if (!amountDec) throw new Error("Provide --amount <decimal>.");
+    const amountUnits = parseDecimalToUnits(amountDec);
+    const tokenFlag = getStr(flags, "token");
+    const assetFlag = getStr(flags, "asset");
+    const maxTxDec = getStr(flags, "max-tx");
+    const maxTxUnits = maxTxDec ? parseDecimalToUnits(maxTxDec) : 0n;
+
+    if (tokenFlag || assetFlag) {
+      const known = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
+      const matched = assetFlag
+        ? known.find((a) => a.code.toUpperCase() === assetFlag.toUpperCase())
+        : undefined;
+      const targetToken = tokenFlag ?? matched?.contractId ?? "";
+      if (!targetToken) {
+        throw new Error(`Could not resolve token for --asset ${assetFlag}; pass --token C...`);
+      }
+      const res = await updateSmartWalletPolicy({
+        net,
+        walletContractId: walletId,
+        ownerKeypair: ownerKp,
+        action: {
+          type: "set_token_budget",
+          token: targetToken,
+          dailyBudgetUnits: amountUnits,
+          maxTxAmountUnits: maxTxUnits,
+        },
+      });
+      io.stdout(`Per-token budget for ${assetFlag ?? targetToken} updated to ${amountDec} · Tx: ${res.explorerUrl}\n`);
+      return 0;
+    }
+
     const res = await updateSmartWalletPolicy({
       net,
       walletContractId: walletId,
       ownerKeypair: ownerKp,
-      action: { type: "set_daily_budget", amountUnits: parseDecimalToUnits(amountDec) },
+      action: { type: "set_daily_budget", amountUnits },
     });
     io.stdout(`Daily budget updated to ${amountDec} · Tx: ${res.explorerUrl}\n`);
     return 0;

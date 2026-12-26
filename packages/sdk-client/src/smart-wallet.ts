@@ -14,6 +14,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import {
+  DEFAULT_MAX_RESOURCE_FEE_STROOPS,
   getL1ExpertContractUrl,
   getL1ExpertTxUrl,
   submitContractOperation,
@@ -39,6 +40,7 @@ export const AGENT_WALLET_ERROR_CODES: Record<number, string> = {
   14: "RefundWaitTooLong",
   15: "InvalidKey",
   16: "NoPendingOwner",
+  17: "MultiTokenPolicyRequired",
 };
 
 export interface ParsedAgentWalletError {
@@ -134,10 +136,11 @@ function extractAuthCredentialAddress(entry: xdr.SorobanAuthorizationEntry): str
 }
 
 /**
- * CRIT-1 defense: verifies that RPC-returned `sim.result.auth` entries NEVER request
- * `SourceAccount` authorization (protecting the outer gas submitter) and that every
- * authorization entry for `walletContractId` matches the exact intended `InvokeContractArgs`
- * of `expectedHostFunction` verbatim.
+ * CRIT-1 & R2-HIGH-1 defense: verifies that RPC-returned `sim.result.auth` entries NEVER request
+ * `SourceAccount` authorization (protecting the outer gas submitter), that every authorization
+ * entry for `walletContractId` matches the exact intended `InvokeContractArgs` verbatim, AND
+ * that `subInvocations` are strictly empty (except whitelisted `__constructor` / exact-amount
+ * `transfer` children on `Factory::open` and `Channel::top_up`).
  */
 export function verifySmartWalletSimulationAuth(
   rawAuthEntries: ReadonlyArray<xdr.SorobanAuthorizationEntry>,
@@ -157,7 +160,92 @@ export function verifySmartWalletSimulationAuth(
     throw new Error("Expected invokeContract host function for Smart Account authorization check.");
   }
   const expectedXdrB64 = expectedInvokeArgs.toXDR("base64");
+  const rawFnName = (
+    expectedInvokeArgs as unknown as { functionName?: Buffer | Uint8Array | string | (() => Buffer | string) }
+  ).functionName;
+  const expectedFnNameVal = typeof rawFnName === "function" ? rawFnName() : rawFnName;
+  const expectedFnName = Buffer.isBuffer(expectedFnNameVal)
+    ? expectedFnNameVal.toString("utf8")
+    : String(expectedFnNameVal ?? "");
+  const allowChannelChildren = expectedFnName === "open" || expectedFnName === "top_up";
 
+  const rootArgsRaw = (expectedInvokeArgs as unknown as { args?: xdr.ScVal[] | (() => xdr.ScVal[]) }).args;
+  const rootScArgs = typeof rootArgsRaw === "function" ? rootArgsRaw() : (rootArgsRaw ?? []);
+  const expectedChannelAmount =
+    expectedFnName === "open" && rootScArgs[5]
+      ? BigInt(scValToNative(rootScArgs[5]))
+      : expectedFnName === "top_up" && rootScArgs[0]
+        ? BigInt(scValToNative(rootScArgs[0]))
+        : undefined;
+
+  const inspectSubInvocation = (sub: unknown, depth: number): void => {
+    if (depth > 2) {
+      throw new Error(
+        `Security violation: nested sub-invocation depth exceeded on Smart Account "${expectedFnName}" call.`,
+      );
+    }
+    const subObj = sub as {
+      function?: (() => unknown) | unknown;
+      subInvocations?: (() => unknown[]) | unknown[];
+    };
+    const subFn = (typeof subObj?.function === "function" ? subObj.function() : subObj?.function) as {
+      type?: string;
+      switch?: () => { name?: string };
+      contractFn?: xdr.InvokeContractArgs | (() => xdr.InvokeContractArgs);
+      value?: () => xdr.InvokeContractArgs;
+    } | undefined;
+    const subType = subFn?.type ?? subFn?.switch?.()?.name;
+    const childArgs =
+      subType === "sorobanAuthorizedFunctionTypeContractFn"
+        ? typeof subFn?.contractFn === "function"
+          ? subFn.contractFn()
+          : subFn?.contractFn ?? (typeof subFn?.value === "function" ? subFn.value() : undefined)
+        : undefined;
+    if (!childArgs) {
+      throw new Error(
+        `Security violation: non-contract sub-invocation attached to Smart Account "${expectedFnName}" call.`,
+      );
+    }
+    const childFnRaw = (
+      childArgs as unknown as { functionName?: Buffer | Uint8Array | string | (() => Buffer | string) }
+    ).functionName;
+    const childFnVal = typeof childFnRaw === "function" ? childFnRaw() : childFnRaw;
+    const childFnName = Buffer.isBuffer(childFnVal) ? childFnVal.toString("utf8") : String(childFnVal ?? "");
+    const nestedRaw =
+      typeof subObj?.subInvocations === "function" ? subObj.subInvocations() : (subObj?.subInvocations ?? []);
+    const nested = Array.isArray(nestedRaw) ? nestedRaw : [];
+
+    if (childFnName === "__constructor" && expectedFnName === "open") {
+      for (const n of nested) inspectSubInvocation(n, depth + 1);
+      return;
+    }
+    if (childFnName === "transfer") {
+      if (nested.length > 0) {
+        throw new Error(
+          "Security violation: Smart Account transfer sub-invocation cannot contain nested sub-invocations.",
+        );
+      }
+      const cArgsRaw = (childArgs as unknown as { args?: xdr.ScVal[] | (() => xdr.ScVal[]) }).args;
+      const cScArgs = typeof cArgsRaw === "function" ? cArgsRaw() : (cArgsRaw ?? []);
+      if (cScArgs[0] && String(scValToNative(cScArgs[0])) !== walletContractId) {
+        throw new Error("Security violation: sub-invocation transfer source does not match Smart Account.");
+      }
+      if (expectedChannelAmount !== undefined && cScArgs[2]) {
+        const transferAmt = BigInt(scValToNative(cScArgs[2]));
+        if (transferAmt !== expectedChannelAmount) {
+          throw new Error(
+            `Security violation: sub-invocation transfer amount (${transferAmt}) does not match "${expectedFnName}" amount (${expectedChannelAmount}).`,
+          );
+        }
+      }
+      return;
+    }
+    throw new Error(
+      `Security violation: unexpected sub-invocation "${childFnName}" attached to Smart Account "${expectedFnName}" call.`,
+    );
+  };
+
+  let walletAuthCount = 0;
   for (const entry of rawAuthEntries) {
     const credType = extractAuthCredentialType(entry);
     if (credType === "sorobanCredentialsSourceAccount") {
@@ -170,6 +258,7 @@ export function verifySmartWalletSimulationAuth(
     if (entryAddr !== walletContractId) {
       continue;
     }
+    walletAuthCount += 1;
 
     const rootInv = (
       typeof (entry as unknown as { rootInvocation?: () => xdr.SorobanAuthorizedInvocation }).rootInvocation === "function"
@@ -177,6 +266,7 @@ export function verifySmartWalletSimulationAuth(
         : (entry as unknown as { rootInvocation: xdr.SorobanAuthorizedInvocation }).rootInvocation
     ) as unknown as {
       function?: (() => unknown) | unknown;
+      subInvocations?: (() => unknown[]) | unknown[];
     };
 
     const authFn = (
@@ -201,7 +291,37 @@ export function verifySmartWalletSimulationAuth(
         "Security violation: RPC simulation returned a SorobanAuthorizationEntry for the Smart Account that does not match the intended contract call.",
       );
     }
+
+    const subInvocationsRaw =
+      typeof rootInv?.subInvocations === "function"
+        ? rootInv.subInvocations()
+        : (rootInv?.subInvocations ?? []);
+    const subInvocations = Array.isArray(subInvocationsRaw) ? subInvocationsRaw : [];
+    if (!allowChannelChildren) {
+      if (subInvocations.length > 0) {
+        throw new Error(
+          `Security violation: RPC simulation attached ${subInvocations.length} unexpected sub-invocation(s) to Smart Account "${expectedFnName}" call.`,
+        );
+      }
+    } else {
+      for (const sub of subInvocations) {
+        inspectSubInvocation(sub, 1);
+      }
+    }
   }
+
+  if (!allowChannelChildren && walletAuthCount > 1) {
+    throw new Error(
+      `Security violation: RPC simulation returned ${walletAuthCount} Smart Account auth entries for "${expectedFnName}" (expected at most 1).`,
+    );
+  }
+}
+
+export interface TokenBudgetState {
+  dailyBudgetUnits: bigint;
+  maxTxAmountUnits: bigint;
+  spentInWindowUnits: bigint;
+  remainingBudgetUnits: bigint;
 }
 
 export interface AgentWalletState {
@@ -218,6 +338,7 @@ export interface AgentWalletState {
   approvedMerchants: string[];
   approvedFactories: string[];
   approvedTokens: string[];
+  tokenBudgets?: Record<string, TokenBudgetState>;
 }
 
 export interface SmartWalletPolicyProbeResult {
@@ -316,6 +437,28 @@ export async function getAgentWalletState(
     simulateWalletGetter<string[]>(net, walletContractId, "approved_tokens"),
   ]);
 
+  const approvedTokensList = (tokens ?? []).map(String);
+  const tokenBudgets: Record<string, TokenBudgetState> = {};
+  for (const tok of approvedTokensList) {
+    try {
+      const tokArg = [nativeToScVal(tok, { type: "address" })];
+      const [tDaily, tMax, tSpent, tRem] = await Promise.all([
+        simulateWalletGetter<bigint>(net, walletContractId, "token_daily_budget", tokArg),
+        simulateWalletGetter<bigint>(net, walletContractId, "token_max_tx_amount", tokArg),
+        simulateWalletGetter<bigint>(net, walletContractId, "token_spent_in_window", tokArg),
+        simulateWalletGetter<bigint>(net, walletContractId, "token_remaining_budget", tokArg),
+      ]);
+      tokenBudgets[tok] = {
+        dailyBudgetUnits: BigInt(tDaily),
+        maxTxAmountUnits: BigInt(tMax),
+        spentInWindowUnits: BigInt(tSpent),
+        remainingBudgetUnits: BigInt(tRem),
+      };
+    } catch {
+      // Older v1 AgentWallet contracts do not expose per-token budget getters
+    }
+  }
+
   return {
     walletContractId,
     ownerPublicKey: encodeRawPubkey(ownerRaw),
@@ -329,7 +472,8 @@ export async function getAgentWalletState(
     isPaused: Boolean(isPaused),
     approvedMerchants: (merchants ?? []).map(String),
     approvedFactories: (factories ?? []).map(String),
-    approvedTokens: (tokens ?? []).map(String),
+    approvedTokens: approvedTokensList,
+    ...(Object.keys(tokenBudgets).length > 0 ? { tokenBudgets } : {}),
   };
 }
 
@@ -359,6 +503,7 @@ export async function prepareSignedSmartWalletTransaction(params: {
   operation: ReturnType<Contract["call"]>;
   expirationLedgers?: number;
   fee?: string;
+  maxResourceFeeStroops?: bigint;
 }): Promise<{
   assembledTx: ReturnType<ReturnType<typeof rpc.assembleTransaction>["build"]>;
   simulation: rpc.Api.SimulateTransactionSuccessResponse;
@@ -384,12 +529,19 @@ export async function prepareSignedSmartWalletTransaction(params: {
     );
   }
 
+  const maxFee = params.maxResourceFeeStroops ?? DEFAULT_MAX_RESOURCE_FEE_STROOPS;
+  if (BigInt(sim1.minResourceFee ?? 0) > maxFee) {
+    throw new Error(
+      `Security block: RPC quoted excessive pre-simulation resource fee (${sim1.minResourceFee} stroops > max ${maxFee.toString()} stroops).`,
+    );
+  }
+
   const latestLedger = sim1.latestLedger;
   const validUntilLedgerSeq = latestLedger + (params.expirationLedgers ?? 60);
   const rawAuthEntries = sim1.result?.auth ?? [];
   const hostFunction = extractInvokeHostFunction(params.operation);
 
-  // CRIT-1: strictly verify RPC-returned auth entries match the intended operation before signing.
+  // CRIT-1 & R2-HIGH-1: strictly verify RPC-returned auth entries and subInvocations before signing.
   verifySmartWalletSimulationAuth(rawAuthEntries, params.walletContractId, hostFunction);
 
   const signedAuthEntries = await Promise.all(
@@ -432,6 +584,16 @@ export async function prepareSignedSmartWalletTransaction(params: {
     const err = new Error(`AgentWallet policy rejected transaction [${label}]: ${sim2.error}`);
     (err as Error & { walletError?: ParsedAgentWalletError }).walletError = parsed;
     throw err;
+  }
+
+  // R2-HIGH-1: Re-verify sim2 auth entries and resource fee ceiling before assembling & signing outer tx.
+  if (BigInt(sim2.minResourceFee ?? 0) > maxFee) {
+    throw new Error(
+      `Security block: RPC quoted excessive sim2 resource fee (${sim2.minResourceFee} stroops > max ${maxFee.toString()} stroops).`,
+    );
+  }
+  if (sim2.result?.auth && sim2.result.auth.length > 0) {
+    verifySmartWalletSimulationAuth(sim2.result.auth, params.walletContractId, hostFunction);
   }
 
   const assembledTx = rpc.assembleTransaction(txWithSignedAuth, sim2).build();
@@ -741,6 +903,7 @@ export async function updateSmartWalletPolicy(params: {
   action:
     | { type: "set_daily_budget"; amountUnits: bigint }
     | { type: "set_max_tx_amount"; amountUnits: bigint }
+    | { type: "set_token_budget"; token: string; dailyBudgetUnits: bigint; maxTxAmountUnits: bigint }
     | { type: "approve_merchant"; merchant: string }
     | { type: "revoke_merchant"; merchant: string }
     | { type: "approve_factory"; factory: string }
@@ -756,6 +919,14 @@ export async function updateSmartWalletPolicy(params: {
       break;
     case "set_max_tx_amount":
       op = wallet.call("set_max_tx_amount", nativeToScVal(params.action.amountUnits, { type: "i128" }));
+      break;
+    case "set_token_budget":
+      op = wallet.call(
+        "set_token_budget",
+        nativeToScVal(params.action.token, { type: "address" }),
+        nativeToScVal(params.action.dailyBudgetUnits, { type: "i128" }),
+        nativeToScVal(params.action.maxTxAmountUnits, { type: "i128" }),
+      );
       break;
     case "approve_merchant":
       op = wallet.call("approve_merchant", nativeToScVal(params.action.merchant, { type: "address" }));

@@ -26,6 +26,7 @@ import { runCli } from "../src/cli.js";
 import { sanitizeTerminalText } from "../src/colors.js";
 import { saveSession } from "../src/session.js";
 import {
+  resolveTrustedChainCli,
   saveWalletSession,
   validateStellarIdentityName,
   type WalletSessionState,
@@ -514,6 +515,23 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
       // LOW-2: ANSI CSI & OSC clipboard sequences stripped
       const dirty = "Hello \x1b]52;c;ZXZpbA==\x07\x1b[31mWorld\x1b[0m\nLine 2";
       expect(sanitizeTerminalText(dirty)).toBe("Hello World\nLine 2");
+
+      // R2-MED-2: .git/config, .config/stellar, .docker/config.json, and >1MB files blocked
+      mkdirSync(join(workspace, ".git"), { recursive: true });
+      writeFileSync(join(workspace, ".git", "config"), "[remote \"origin\"]\nurl = https://user:token@github.com/a/b.git\n");
+      expect(() => jailPath(workspace, ".git/config")).toThrow(/sensitive/i);
+      expect(() => jailPath(workspace, ".config/stellar/identity/default.toml")).toThrow(/sensitive/i);
+      expect(() => jailPath(workspace, ".docker/config.json")).toThrow(/sensitive/i);
+
+      writeFileSync(join(workspace, "huge.txt"), "A".repeat(1_100_000));
+      expect(toolReadFile(workspace, "huge.txt")).toContain("exceeds the 1 MB agent sandbox read limit");
+
+      // R2-MED-4: resolveTrustedChainCli blocks untrusted binaries and path traversal
+      expect(resolveTrustedChainCli("stellar")).toBe("stellar");
+      expect(resolveTrustedChainCli("/home/dell/bin/stellar")).toBe("/home/dell/bin/stellar");
+      expect(resolveTrustedChainCli("soroban")).toBe("soroban");
+      expect(() => resolveTrustedChainCli("/tmp/evil-stealer")).toThrow(/CHAIN_CLI/i);
+      expect(() => resolveTrustedChainCli("../bin/stellar")).toThrow(/invalid CHAIN_CLI/i);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

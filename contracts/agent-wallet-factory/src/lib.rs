@@ -44,6 +44,7 @@ pub enum DataKey {
 /// so no third party can front-run or squat a counterfactual wallet address with altered policies.
 #[contracttype]
 struct WalletSaltPreimage {
+    wasm_hash: BytesN<32>,
     owner: BytesN<32>,
     agent: BytesN<32>,
     daily_budget: i128,
@@ -164,6 +165,7 @@ impl AgentWalletFactory {
     ) -> Address {
         let wasm_hash = Self::wasm_hash(env);
         let preimage = WalletSaltPreimage {
+            wasm_hash: wasm_hash.clone(),
             owner: owner.clone(),
             agent: agent.clone(),
             daily_budget,

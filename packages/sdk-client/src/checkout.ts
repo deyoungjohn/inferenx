@@ -18,6 +18,7 @@ import {
   rpc,
 } from "@stellar/stellar-sdk";
 import {
+  DEFAULT_MAX_RESOURCE_FEE_STROOPS,
   submitContractOperation,
   type RpcNetworkConfig,
 } from "./channel-rpc.js";
@@ -116,6 +117,8 @@ export interface CheckoutOptions {
   allowedFactories?: string[];
   /** Escape hatch to bypass default asset/factory allowlists (NOT recommended on Mainnet). */
   allowUntrustedContracts?: boolean;
+  /** Optional pinned gateway recipient public key for receipt signature verification on reused channels. */
+  expectedGatewayPublicKey?: string;
   network?: L1Network;
   rpcUrl?: string;
   networkPassphrase?: string;
@@ -559,6 +562,11 @@ export async function buildSignedStellarX402Tx(params: {
   if (rpc.Api.isSimulationError(sim)) {
     throw new Error(`x402 Soroban simulation failed: ${sim.error}`);
   }
+  if (BigInt(sim.minResourceFee ?? 0) > DEFAULT_MAX_RESOURCE_FEE_STROOPS) {
+    throw new Error(
+      `Security block: RPC quoted excessive x402 resource fee (${sim.minResourceFee} stroops > max ${DEFAULT_MAX_RESOURCE_FEE_STROOPS.toString()} stroops).`,
+    );
+  }
 
   const body = (op as unknown as { body: { invokeHostFunctionOp: { hostFunction: import("@stellar/stellar-sdk").xdr.HostFunction } } }).body;
   const rawAuth = sim.result?.auth ?? [];
@@ -588,6 +596,11 @@ export async function buildSignedStellarX402Tx(params: {
     const sim2 = await server.simulateTransaction(txWithAuth);
     if (rpc.Api.isSimulationError(sim2)) {
       throw new Error(`x402 signed auth simulation failed: ${sim2.error}`);
+    }
+    if (BigInt(sim2.minResourceFee ?? 0) > DEFAULT_MAX_RESOURCE_FEE_STROOPS) {
+      throw new Error(
+        `Security block: RPC quoted excessive x402 sim2 resource fee (${sim2.minResourceFee} stroops > max ${DEFAULT_MAX_RESOURCE_FEE_STROOPS.toString()} stroops).`,
+      );
     }
     return rpc.assembleTransaction(txWithAuth, sim2).build().toXDR();
   }
@@ -723,10 +736,12 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     return { bodyOut, checkpoints, receipt, receiptVerified };
   };
 
+  // R2-MED-1: Enforce redirect: "error" when attaching signed channel PoP credentials upfront.
   const firstRes = await fetchImpl(options.url, {
     method,
     headers: initialHeaders,
     body: method === "GET" || method === "HEAD" ? undefined : options.body,
+    ...(options.channelId && options.commitmentKeypair ? { redirect: "error" as const } : {}),
   });
 
   if (firstRes.status !== 402) {
@@ -749,12 +764,23 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
               fetchImpl,
             })
           : undefined;
+      // R2-MED-1: Pin expectedGatewayPublicKey on reused-channel 200 SSE fast path.
+      let pinnedGatewayKey = options.expectedGatewayPublicKey;
+      if (!pinnedGatewayKey && streamClient) {
+        try {
+          const h = (await streamClient.getHealth()) as { gatewayRecipientPublicKey?: string };
+          pinnedGatewayKey = h.gatewayRecipientPublicKey || undefined;
+        } catch {
+          // Best-effort health lookup
+        }
+      }
       const streamed = await consumeMppSseStream(
         firstRes,
         options.channelId ?? "",
         options.commitmentKeypair,
         streamClient,
         maxAmountUnits,
+        pinnedGatewayKey,
       );
       let closedChannelTxHash: string | undefined;
       let closeExplorerUrl: string | undefined;

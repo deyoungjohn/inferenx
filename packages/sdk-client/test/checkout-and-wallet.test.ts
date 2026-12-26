@@ -1,3 +1,4 @@
+import { signReceipt } from "@inferenx/shared";
 import { Address, Contract, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,6 +8,7 @@ import {
   executeStellarCheckout,
   parseAgentWalletError,
   parseWwwAuthenticatePayment,
+  verifyEoaSimulationAuthAndFee,
   verifySmartWalletSimulationAuth,
 } from "../src/index.js";
 
@@ -116,6 +118,67 @@ describe("smart-wallet helpers", () => {
     expect(() => verifySmartWalletSimulationAuth([sourceAcctEntry], walletId, expectedHf)).toThrow(
       /SourceAccount authorization/i,
     );
+
+    // R2-HIGH-1: Hidden subInvocation attached to direct transfer/admin call MUST throw
+    const hiddenSubEntry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address: new Address(walletId).toScAddress(),
+          nonce: 1n,
+          signatureExpirationLedger: 100,
+          signature: xdr.ScVal.scvVoid(),
+        }),
+      ),
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          expectedIc,
+        ),
+        subInvocations: [
+          new xdr.SorobanAuthorizedInvocation({
+            function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(evilIc),
+            subInvocations: [],
+          }),
+        ],
+      }),
+    });
+    expect(() => verifySmartWalletSimulationAuth([hiddenSubEntry], walletId, expectedHf)).toThrow(
+      /unexpected sub-invocation/i,
+    );
+
+    // R2-HIGH-2: verifyEoaSimulationAuthAndFee rejects excessive minResourceFee, unexpected subInvocations, and auth on create_wallet
+    expect(() =>
+      verifyEoaSimulationAuthAndFee({
+        rawAuthEntries: [matchingEntry],
+        expectedHostFunction: expectedHf,
+        minResourceFee: "999999999",
+      }),
+    ).toThrow(/excessive Soroban resource fee/i);
+
+    expect(() =>
+      verifyEoaSimulationAuthAndFee({
+        rawAuthEntries: [hiddenSubEntry],
+        expectedHostFunction: expectedHf,
+        minResourceFee: "100000",
+      }),
+    ).toThrow(/unexpected sub-invocation/i);
+
+    const { operation: createWalletOp } = buildCreateSmartWalletOperation({
+      walletFactoryContractId: walletId,
+      ownerPublicKey: recipient,
+      agentPublicKey: attacker,
+      dailyBudgetUnits: 1_000_000n,
+      approvedMerchants: [recipient],
+      approvedFactories: [walletId],
+      approvedTokens: [tokenId],
+    });
+    const createWalletHf = (createWalletOp as unknown as { body: { invokeHostFunctionOp: { hostFunction: xdr.HostFunction } } }).body.invokeHostFunctionOp.hostFunction;
+    expect(() =>
+      verifyEoaSimulationAuthAndFee({
+        rawAuthEntries: [sourceAcctEntry],
+        expectedHostFunction: createWalletHf,
+        minResourceFee: "100000",
+      }),
+    ).toThrow(/create_wallet requires 0 authorization entries/i);
   });
 
   it("encodes WalletSignature ScVal with public_key and signature fields", () => {
@@ -467,5 +530,52 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
         },
       }),
     ).rejects.toThrow(/unsafe refund waiting period/i);
+  });
+
+  it("R2-MED-1: reused-channel fast path sets redirect=error and pins expectedGatewayPublicKey", async () => {
+    const realGateway = Keypair.random();
+    const rogueGateway = Keypair.random();
+    const commitKp = Keypair.random();
+    const forgedReceipt = signReceipt(
+      {
+        requestId: "req_forged",
+        channelId: "CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL",
+        model: "openai/gpt-4o-mini",
+        promptTokens: 5,
+        completionTokens: 5,
+        costUnits: "100",
+        cumulativeCommittedUnits: "100",
+        timestamp: new Date().toISOString(),
+      },
+      rogueGateway,
+    );
+
+    let sawRedirectError = false;
+    const sseBody = [
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "hi" } }] })}\n\n`,
+      `event: mpp_receipt\ndata: ${JSON.stringify(forgedReceipt)}\n\n`,
+      `data: [DONE]\n\n`,
+    ].join("");
+
+    const res = await executeStellarCheckout({
+      url: "https://testnet-api.inferenx.incepture.dev/v1/chat/completions",
+      method: "POST",
+      body: JSON.stringify({ model: "openai/gpt-4o-mini", stream: true, messages: [] }),
+      channelId: "CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL",
+      commitmentKeypair: commitKp,
+      expectedGatewayPublicKey: realGateway.publicKey(),
+      fetchImpl: async (_input, init) => {
+        sawRedirectError = init?.redirect === "error";
+        return new Response(sseBody, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    });
+
+    expect(sawRedirectError).toBe(true);
+    expect(res.body).toBe("hi");
+    // Forged receipt signed by rogueGateway MUST fail verification when pinned to realGateway!
+    expect(res.receiptVerified).toBe(false);
   });
 });

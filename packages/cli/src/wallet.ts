@@ -488,16 +488,15 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       throw new Error("Missing agent keypair (--agent-secret or saved wallet session).");
     }
 
-    const submitterKp =
+    const state = await getAgentWalletState(net, walletId);
+    const submitterPubKey =
       resolveKeypair(flags, {
         sourceFlag: "source",
         secretFlag: "funder-secret",
         fileFlag: "funder-secret-file",
         envVar: "INFERENX_FUNDER_SECRET",
         stderr: io.stderr,
-      }) ?? agentKp;
-
-    const state = await getAgentWalletState(net, walletId);
+      })?.publicKey() ?? state.ownerPublicKey;
     const tokenId = state.approvedTokens[0];
     const approvedMerchant = state.approvedMerchants[0];
     if (!tokenId || !approvedMerchant) {
@@ -506,9 +505,9 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
 
     const token = new Contract(tokenId);
     const wallet = new Contract(walletId);
-    // Use a real funded unapproved destination (submitter if unapproved, else wallet owner) so SAC pre-simulation succeeds
-    const rogueMerchant = !state.approvedMerchants.includes(submitterKp.publicKey())
-      ? submitterKp.publicKey()
+    // Use a real funded unapproved destination (submitter/owner if unapproved) so SAC pre-simulation succeeds
+    const rogueMerchant = !state.approvedMerchants.includes(submitterPubKey)
+      ? submitterPubKey
       : !state.approvedMerchants.includes(state.ownerPublicKey)
         ? state.ownerPublicKey
         : Keypair.random().publicKey();
@@ -521,7 +520,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       net,
       walletContractId: walletId,
       signerKeypair: agentKp,
-      submitterPublicKey: submitterKp.publicKey(),
+      submitterPublicKey: submitterPubKey,
       operation: token.call(
         "transfer",
         nativeToScVal(walletId, { type: "address" }),
@@ -540,7 +539,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       net,
       walletContractId: walletId,
       signerKeypair: agentKp,
-      submitterPublicKey: submitterKp.publicKey(),
+      submitterPublicKey: submitterPubKey,
       operation: token.call(
         "transfer",
         nativeToScVal(walletId, { type: "address" }),
@@ -554,7 +553,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       net,
       walletContractId: walletId,
       signerKeypair: agentKp,
-      submitterPublicKey: submitterKp.publicKey(),
+      submitterPublicKey: submitterPubKey,
       operation: wallet.call("set_daily_budget", nativeToScVal(999_999_999_000n, { type: "i128" })),
     });
 

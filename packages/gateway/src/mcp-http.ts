@@ -3,6 +3,7 @@ import {
   ContractIdSchema,
   UnitsStringSchema,
   calculateTokenCostUnits,
+  formatBaseUnitsToDecimal,
   parseDecimalToUnits,
   verifyChannelAuthHeaders,
 } from "@inferenx/shared";
@@ -67,6 +68,11 @@ const McpAuthChannelArgsSchema = z.object({
   channelId: ContractIdSchema,
   authTimestamp: z.string().regex(/^\d+$/),
   authSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i),
+});
+
+const McpCloseChannelArgsSchema = McpAuthChannelArgsSchema.extend({
+  finalCommitmentUnits: UnitsStringSchema.optional(),
+  finalCommitmentSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i).optional(),
 });
 
 function buildToolList(isTestnet: boolean) {
@@ -223,6 +229,16 @@ function buildToolList(isTestnet: boolean) {
             description:
               "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_close_channel:<channelId>:<authTimestamp>:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.",
           },
+          finalCommitmentUnits: {
+            type: "string",
+            description:
+              "Optional exact final cumulative units (>= billedUnits and >= withdrawnUnits) to settle on close with zero overpayment.",
+          },
+          finalCommitmentSignatureHex: {
+            type: "string",
+            description:
+              "Optional 64-byte hex ed25519 commitment signature over Channel::prepare_commitment(finalCommitmentUnits) paired with finalCommitmentUnits.",
+          },
         },
         required: ["channelId", "authTimestamp", "authSignatureHex"],
       },
@@ -247,9 +263,10 @@ function toolOk(text: string, structuredContent?: Record<string, unknown>) {
   };
 }
 
-function toolErr(message: string) {
+function toolErr(message: string, structuredContent?: Record<string, unknown>) {
   return {
     content: [{ type: "text", text: message }],
+    ...(structuredContent ? { structuredContent } : {}),
     isError: true,
   };
 }
@@ -673,11 +690,24 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             const cur = reservation.record ?? stored;
             const needed =
               BigInt(cur.billedUnits ?? "0") + BigInt(cur.reservedUnits ?? "0") + turnCostUnits;
+            const paymentRequiredDetails = {
+              code: "PAYMENT_REQUIRED",
+              channelId,
+              assetCode: cur.assetCode === "NATIVE" ? "XLM" : cur.assetCode,
+              requiredUnits: needed.toString(),
+              currentCommittedUnits: cur.latestCommittedUnits,
+              billedUnits: cur.billedUnits ?? "0",
+              signingFormat:
+                "Simulate Soroban Channel::prepare_commitment(i128(requiredUnits)) on channelId and Ed25519-sign the returned bytes with your commitmentSecret, then pass commitmentCumulativeUnits + commitmentSignatureHex (or POST /v1/channels/<channelId>/commit).",
+              localSignerTip:
+                "For automatic zero-manual-signing without exposing secrets in LLM context, connect via the local stdio MCP server: npx @inferenx/mcp-server.",
+            };
             return c.json(
               jsonRpcOk(
                 id,
                 toolErr(
-                  `Payment required: channel needs cumulative commitment >= ${needed.toString()} units (current=${cur.latestCommittedUnits}). Sign locally and submit POST /v1/channels/${channelId}/commit or pass commitmentCumulativeUnits + commitmentSignatureHex.`,
+                  `Payment required:\n${JSON.stringify(paymentRequiredDetails, null, 2)}`,
+                  paymentRequiredDetails,
                 ),
               ),
               200,
@@ -698,13 +728,42 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
 
           const choices = result.body.choices as Array<{ message?: { content?: string } }>;
           const answerText = (choices?.[0]?.message?.content ?? "").trim();
+          const usage = (result.body.usage ?? {}) as {
+            prompt_tokens?: number;
+            completion_tokens?: number;
+            total_tokens?: number;
+          };
+          const updatedCh = (await store.getChannel(channelId)) ?? stored;
+          const displayAsset = updatedCh.assetCode === "NATIVE" ? "XLM" : updatedCh.assetCode;
+          const deposited = BigInt(updatedCh.depositedUnits);
+          const committed = BigInt(updatedCh.latestCommittedUnits);
+          const billedTotal = BigInt(updatedCh.billedUnits ?? "0");
+          const remainingDeposit = deposited > committed ? deposited - committed : 0n;
+          const costUnits = BigInt(result.receipt.costUnits);
+          const receiptSummary = [
+            answerText,
+            "",
+            "---",
+            "**Inferenx Metering & Signed Ed25519 Receipt**",
+            `- **Model:** \`${model.id}\` · **Channel:** \`${channelId}\``,
+            `- **Tokens:** ${usage.prompt_tokens ?? 0} prompt + ${usage.completion_tokens ?? 0} completion = ${usage.total_tokens ?? 0} total`,
+            `- **Turn Cost:** ${costUnits.toString()} units (${formatBaseUnitsToDecimal(costUnits)} ${displayAsset})`,
+            `- **Channel Totals:** billed=${billedTotal.toString()} · committed=${committed.toString()} · remaining_deposit=${remainingDeposit.toString()} units (${formatBaseUnitsToDecimal(remainingDeposit)} ${displayAsset})`,
+            `- **Receipt ID:** \`${result.receipt.requestId}\``,
+            `- **Gateway Public Key:** \`${result.receipt.gatewayPublicKey}\``,
+            `- **Ed25519 Signature:** \`${result.receipt.gatewaySignature}\``,
+          ].join("\n");
 
           return c.json(
             jsonRpcOk(
               id,
-              toolOk(answerText, {
+              toolOk(receiptSummary, {
                 channelId,
                 model: model.id,
+                assetCode: displayAsset,
+                billedUnitsTotal: billedTotal.toString(),
+                committedUnitsTotal: committed.toString(),
+                remainingDepositUnits: remainingDeposit.toString(),
                 receipt: result.receipt,
                 usage: result.body.usage,
               }),
@@ -783,14 +842,20 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
         }
 
         if (toolName === "inferenx_close_channel") {
-          const parsed = McpAuthChannelArgsSchema.safeParse(args);
+          const parsed = McpCloseChannelArgsSchema.safeParse(args);
           if (!parsed.success) {
             return c.json(
               jsonRpcOk(id, toolErr("Invalid arguments for inferenx_close_channel.")),
               200,
             );
           }
-          const { channelId, authTimestamp, authSignatureHex } = parsed.data;
+          const {
+            channelId,
+            authTimestamp,
+            authSignatureHex,
+            finalCommitmentUnits,
+            finalCommitmentSignatureHex,
+          } = parsed.data;
           const existing = await store.getChannel(channelId);
           if (!existing || existing.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
@@ -806,6 +871,53 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
           }
+
+          let closeAmountOverride: bigint | null = null;
+          let closeSigOverride: string | null = null;
+          if (finalCommitmentUnits && finalCommitmentSignatureHex) {
+            const requestedFinal = BigInt(finalCommitmentUnits);
+            const billed = BigInt(existing.billedUnits ?? "0");
+            const withdrawn = BigInt(existing.withdrawnUnits);
+            const deposited = BigInt(existing.depositedUnits);
+            const minRequired = billed > withdrawn ? billed : withdrawn;
+            if (requestedFinal < minRequired) {
+              return c.json(
+                jsonRpcOk(
+                  id,
+                  toolErr(
+                    `finalCommitmentUnits (${requestedFinal.toString()}) must be >= max(billedUnits=${billed.toString()}, withdrawnUnits=${withdrawn.toString()}).`,
+                  ),
+                ),
+                200,
+              );
+            }
+            if (requestedFinal > deposited) {
+              return c.json(
+                jsonRpcOk(
+                  id,
+                  toolErr(
+                    `finalCommitmentUnits (${requestedFinal.toString()}) exceeds channel deposit (${deposited.toString()}).`,
+                  ),
+                ),
+                200,
+              );
+            }
+            const verified = await chain.verifyCommitment(
+              channelId,
+              existing.commitmentKey,
+              requestedFinal,
+              finalCommitmentSignatureHex,
+            );
+            if (!verified.valid) {
+              return c.json(
+                jsonRpcOk(id, toolErr("Invalid finalCommitmentSignatureHex for channel close.")),
+                200,
+              );
+            }
+            closeAmountOverride = requestedFinal;
+            closeSigOverride = finalCommitmentSignatureHex;
+          }
+
           const prep = await store.prepareClose(channelId, config.maxCloseSends);
           if (!prep.ok) {
             if (prep.reason === "ALREADY_CLOSED") {
@@ -817,7 +929,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
                 200,
               );
             }
-            if (prep.reason === "NO_SIGNED_COMMITMENT") {
+            if (prep.reason === "NO_SIGNED_COMMITMENT" && !closeSigOverride) {
               return c.json(
                 jsonRpcOk(id, toolErr("Cannot close with zero signed commitments.")),
                 200,
@@ -826,11 +938,12 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             return c.json(jsonRpcOk(id, toolErr(`Close rejected: ${prep.reason}`)), 200);
           }
           const snapshot = prep.record;
-          const finalAmount = BigInt(snapshot.latestCommittedUnits);
+          const finalAmount = closeAmountOverride ?? BigInt(snapshot.latestCommittedUnits);
+          const finalSig = closeSigOverride ?? snapshot.latestSignatureHex;
           const txRes = await chain.closeChannel(
             channelId,
             finalAmount,
-            snapshot.latestSignatureHex,
+            finalSig,
           );
           await store.recordClose(channelId, finalAmount, {
             type: "close",
@@ -845,6 +958,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             ok: true,
             channelId,
             status: "CLOSED",
+            billedUnits: snapshot.billedUnits ?? "0",
             finalWithdrawnUnits: finalAmount.toString(),
             txHash: txRes.txHash,
           };

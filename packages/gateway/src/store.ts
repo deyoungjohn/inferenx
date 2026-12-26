@@ -99,8 +99,13 @@ export interface ChannelStore {
     completionTokens: number,
   ): Promise<StoredChannelRecord | null>;
   markClosing(channelId: string): Promise<StoredChannelRecord | null>;
+  restoreOpen(channelId: string): Promise<StoredChannelRecord | null>;
   incrementCloseSends(channelId: string, maxCloseSends: number): Promise<number>;
-  prepareClose(channelId: string, maxCloseSends: number): Promise<PrepareCloseResult>;
+  prepareClose(
+    channelId: string,
+    maxCloseSends: number,
+    allowExplicitSignatureOverride?: boolean,
+  ): Promise<PrepareCloseResult>;
   recordSettle(
     channelId: string,
     newWithdrawnUnits: bigint,
@@ -308,13 +313,28 @@ export class InMemoryChannelStore implements ChannelStore {
     return rec.closeSends;
   }
 
-  async prepareClose(channelId: string, maxCloseSends: number): Promise<PrepareCloseResult> {
+  async restoreOpen(channelId: string): Promise<StoredChannelRecord | null> {
+    const rec = this.channels.get(channelId);
+    if (!rec) return null;
+    if (rec.status === "CLOSING" && rec.closeEffectiveAtLedger === null) {
+      rec.status = "OPEN";
+      rec.updatedAt = new Date().toISOString();
+      this.persist();
+    }
+    return { ...rec };
+  }
+
+  async prepareClose(
+    channelId: string,
+    maxCloseSends: number,
+    allowExplicitSignatureOverride = false,
+  ): Promise<PrepareCloseResult> {
     const rec = this.channels.get(channelId);
     if (!rec) return { ok: false, reason: "CHANNEL_NOT_FOUND" };
     if (rec.status === "CLOSED") {
       return { ok: false, reason: "ALREADY_CLOSED", record: { ...rec } };
     }
-    if (!rec.latestSignatureHex) {
+    if (!rec.latestSignatureHex && !allowExplicitSignatureOverride) {
       return { ok: false, reason: "NO_SIGNED_COMMITMENT", record: { ...rec } };
     }
     if (rec.closeSends >= maxCloseSends) {
@@ -691,6 +711,7 @@ const LUA_PREPARE_CLOSE = `
 local key = KEYS[1]
 local maxCloseSends = tonumber(ARGV[1]) or 10
 local updatedAt = ARGV[2]
+local allowSigOverride = ARGV[3] == "1"
 
 if redis.call("EXISTS", key) == 0 then
   return {"ERR", "CHANNEL_NOT_FOUND"}
@@ -702,7 +723,7 @@ if status == "CLOSED" then
 end
 
 local sig = redis.call("HGET", key, "latestSignatureHex") or ""
-if sig == "" then
+if sig == "" and not allowSigOverride then
   return {"ERR", "NO_SIGNED_COMMITMENT"}
 end
 
@@ -928,13 +949,34 @@ export class RedisChannelStore implements ChannelStore {
     return res.record.closeSends;
   }
 
-  async prepareClose(channelId: string, maxCloseSends: number): Promise<PrepareCloseResult> {
+  async restoreOpen(channelId: string): Promise<StoredChannelRecord | null> {
+    const existing = await this.getChannel(channelId);
+    if (!existing) return null;
+    if (existing.status === "CLOSING" && existing.closeEffectiveAtLedger === null) {
+      await this.redis.hset(
+        this.channelKey(channelId),
+        "status",
+        "OPEN",
+        "updatedAt",
+        new Date().toISOString(),
+      );
+      existing.status = "OPEN";
+    }
+    return existing;
+  }
+
+  async prepareClose(
+    channelId: string,
+    maxCloseSends: number,
+    allowExplicitSignatureOverride = false,
+  ): Promise<PrepareCloseResult> {
     const res = (await this.redis.eval(
       LUA_PREPARE_CLOSE,
       1,
       this.channelKey(channelId),
       String(maxCloseSends),
       new Date().toISOString(),
+      allowExplicitSignatureOverride ? "1" : "0",
     )) as [string, string];
     const record = await this.getChannel(channelId);
     if (res[0] === "OK" && record) {

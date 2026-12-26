@@ -1,5 +1,10 @@
 import { InferenxClient } from "@inferenx/sdk-client";
-import { parseDecimalToUnits, type L1Network } from "@inferenx/shared";
+import {
+  MAINNET_STABLECOINS,
+  TESTNET_ASSETS,
+  parseDecimalToUnits,
+  type L1Network,
+} from "@inferenx/shared";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { z } from "zod";
@@ -71,8 +76,12 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
 } {
   const network: L1Network =
     options.network ?? (process.env.CHAIN_NETWORK === "mainnet" ? "mainnet" : "testnet");
+  const defaultHostedGateway =
+    network === "mainnet"
+      ? "https://api.inferenx.incepture.dev"
+      : "https://testnet-api.inferenx.incepture.dev";
   const gatewayUrl =
-    options.gatewayUrl ?? process.env.INFERENX_GATEWAY_URL ?? "http://localhost:8787";
+    options.gatewayUrl ?? process.env.INFERENX_GATEWAY_URL ?? defaultHostedGateway;
 
   const client =
     options.client ??
@@ -126,11 +135,35 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       };
       const factoryContractId =
         health.channelFactoryContract ?? process.env.CHANNEL_FACTORY_CONTRACT ?? "";
+      const catalog = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
+      const requestedCodeRaw = (args.assetCode ?? (network === "mainnet" ? "USDC" : "XLM")).trim();
+      const normalizedCode =
+        requestedCodeRaw.toUpperCase() === "NATIVE" || requestedCodeRaw.toUpperCase() === "XLM"
+          ? "XLM"
+          : requestedCodeRaw.toUpperCase() === "USDE"
+            ? "USDe"
+            : requestedCodeRaw.toUpperCase();
+      const matchedAsset = catalog.find(
+        (a) =>
+          a.code.toUpperCase() === normalizedCode.toUpperCase() ||
+          (normalizedCode === "XLM" && a.code.toUpperCase() === "NATIVE"),
+      );
+      if (!args.assetContractId && !matchedAsset) {
+        throw new Error(
+          `Unsupported ${network} assetCode "${requestedCodeRaw}". Supported assets: ${catalog.map((a) => (a.code === "NATIVE" ? "XLM" : a.code)).join(", ")}.`,
+        );
+      }
       const assetContractId =
         args.assetContractId ??
+        matchedAsset?.contractId ??
         health.defaultAssetContract ??
         process.env.DEFAULT_ASSET_CONTRACT ??
         "";
+      const resolvedAssetCode = matchedAsset
+        ? matchedAsset.code === "NATIVE"
+          ? "XLM"
+          : matchedAsset.code
+        : normalizedCode;
 
       // Resolve gateway recipient from health or env
       const agentCardRes = await client.getHealth();
@@ -148,11 +181,15 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       const funderKeypair = Keypair.fromSecret(funderSecret);
       const commitmentKeypair = Keypair.random();
       const depositUnits = parseDecimalToUnits(args.depositDecimal);
+      if (depositUnits <= 0n) {
+        throw new Error("depositDecimal must be greater than zero.");
+      }
 
       const opened = await client.openChannel({
         factoryContractId,
         assetContractId,
-        assetCode: args.assetCode ?? (network === "mainnet" ? "USDC" : "NATIVE"),
+        assetCode: resolvedAssetCode,
+        assetIssuer: matchedAsset?.issuer || undefined,
         funderKeypair,
         commitmentKeypair,
         recipientPublicKey,

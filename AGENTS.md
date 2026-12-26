@@ -43,11 +43,11 @@ Inferenx is built for autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, headl
 - **Soroban Rust SDK (contract builds only):** `30.0.0`
 
 ```bash
-# 1. Install, typecheck, build, and run the full unit & integration test suite
+# 1. Install, build, typecheck, and run the full unit & integration test suite
 pnpm install
+pnpm build
 pnpm typecheck
 pnpm test
-pnpm build
 
 # 2. Run the live on-chain Testnet E2E (auto-funds via Friendbot)
 pnpm run e2e:live

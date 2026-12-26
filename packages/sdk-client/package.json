@@ -1,6 +1,6 @@
 {
   "name": "@inferenx/sdk-client",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "TypeScript SDK, Vercel AI SDK adapter, and Web3 agent plugin for pay-per-token AI inference over Stellar Soroban MPP payment channels.",
   "license": "MIT",
   "homepage": "https://inferenx.incepture.dev",
@@ -54,9 +54,7 @@
   },
   "dependencies": {
     "@inferenx/shared": "workspace:*",
-    "@stellar/mpp": "^0.7.1",
-    "@stellar/stellar-sdk": "^17.4.0",
-    "mppx": "^0.23.5"
+    "@stellar/stellar-sdk": "^17.4.0"
   },
   "devDependencies": {
     "@inferenx/gateway": "workspace:*",

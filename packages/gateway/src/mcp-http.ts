@@ -418,26 +418,35 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
   };
 
   app.get("/mcp", (c) => {
-    return c.json({
-      name: SERVER_INFO.name,
-      version: SERVER_INFO.version,
-      protocolVersion: PROTOCOL_VERSION,
-      transport: "streamable-http",
-      endpoint: "/mcp",
-      network: config.network,
-      tools: buildToolList(config.network === "testnet").map((t) => t.name),
-    });
+    c.header("Allow", "POST, DELETE");
+    return c.json(
+      {
+        error: "Method Not Allowed: Streamable HTTP SSE stream is not enabled on GET /mcp; use POST /mcp for JSON-RPC tool calls.",
+        name: SERVER_INFO.name,
+        version: SERVER_INFO.version,
+        protocolVersion: PROTOCOL_VERSION,
+        endpoint: "/mcp",
+        network: config.network,
+        tools: buildToolList(config.network === "testnet").map((t) => t.name),
+      },
+      405,
+    );
   });
 
   app.delete("/mcp", (c) => c.body(null, 204));
 
   app.post("/mcp", async (c) => {
     const raw = (await c.req.json().catch(() => null)) as JsonRpcRequest | null;
-    if (!raw || typeof raw !== "object" || raw.jsonrpc !== "2.0" || !raw.method) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || raw.jsonrpc !== "2.0" || !raw.method) {
       return c.json(jsonRpcErr(null, -32600, "Invalid JSON-RPC 2.0 request"), 400);
     }
+    if (raw.params !== undefined && (raw.params === null || typeof raw.params !== "object" || Array.isArray(raw.params))) {
+      return c.json(jsonRpcErr(raw.id, -32602, "Invalid params: expected JSON object"), 200);
+    }
 
-    const { id, method, params = {} } = raw;
+    const id = raw.id;
+    const method = raw.method;
+    const params = (raw.params ?? {}) as Record<string, unknown>;
 
     if (method === "notifications/initialized" || method === "notifications/cancelled") {
       return c.body(null, 202);
@@ -490,7 +499,20 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
         }
 
         if (toolName === "inferenx_list_models") {
-          const limit = Math.min(Math.max(Number(args.limit ?? 20), 1), 100);
+          let limit = 20;
+          if (args.limit !== undefined) {
+            const parsedLimit = typeof args.limit === "number" ? args.limit : Number.NaN;
+            if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
+              return c.json(
+                jsonRpcOk(
+                  id,
+                  toolErr("Invalid arguments for inferenx_list_models: limit must be an integer between 1 and 100."),
+                ),
+                200,
+              );
+            }
+            limit = parsedLimit;
+          }
           const onlyFree =
             typeof args.onlyFree === "boolean" ? args.onlyFree : config.network === "testnet";
           let models = await modelCatalog.listModels();
@@ -1327,7 +1349,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             );
           }
 
-          const prep = await store.prepareClose(channelId, config.maxCloseSends);
+          const prep = await store.prepareClose(channelId, config.maxCloseSends, Boolean(closeSigOverride));
           if (!prep.ok) {
             if (prep.reason === "ALREADY_CLOSED") {
               return c.json(
@@ -1340,7 +1362,12 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             }
             if (prep.reason === "NO_SIGNED_COMMITMENT" && !closeSigOverride) {
               return c.json(
-                jsonRpcOk(id, toolErr("Cannot close with zero signed commitments.")),
+                jsonRpcOk(
+                  id,
+                  toolErr(
+                    "Cannot close with zero signed commitments; pass finalCommitmentUnits='0' + finalCommitmentSignatureHex to close an unused channel.",
+                  ),
+                ),
                 200,
               );
             }
@@ -1349,11 +1376,13 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           const snapshot = prep.record;
           const finalAmount = closeAmountOverride ?? BigInt(snapshot.latestCommittedUnits);
           const finalSig = closeSigOverride ?? snapshot.latestSignatureHex;
-          const txRes = await chain.closeChannel(
-            channelId,
-            finalAmount,
-            finalSig,
-          );
+          let txRes: Awaited<ReturnType<typeof chain.closeChannel>>;
+          try {
+            txRes = await chain.closeChannel(channelId, finalAmount, finalSig);
+          } catch (closeErr) {
+            await store.restoreOpen(channelId);
+            throw closeErr;
+          }
           await store.recordClose(channelId, finalAmount, {
             type: "close",
             channelId,

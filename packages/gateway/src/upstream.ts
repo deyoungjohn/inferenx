@@ -3,7 +3,10 @@ import type { GatewayConfig } from "./config.js";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content: string | ChatContentPart[];
+  content?: string | ChatContentPart[] | null;
+  name?: string;
+  tool_call_id?: string;
+  tool_calls?: Array<Record<string, unknown>>;
 }
 
 export interface UpstreamChatRequest {
@@ -11,6 +14,9 @@ export interface UpstreamChatRequest {
   messages: ChatMessage[];
   maxTokens?: number;
   temperature?: number;
+  tools?: Array<Record<string, unknown>>;
+  toolChoice?: string | Record<string, unknown>;
+  responseFormat?: Record<string, unknown>;
 }
 
 export type UpstreamChunk =
@@ -18,6 +24,7 @@ export type UpstreamChunk =
       type: "delta";
       content: string;
       reasoning?: string;
+      toolCalls?: Array<Record<string, unknown>>;
       tokensDelta: number;
     }
   | {
@@ -50,7 +57,7 @@ export function estimateMessagesPromptTokens(messages: ChatMessage[]): number {
     total += 4;
     if (typeof m.content === "string") {
       total += estimateTextTokens(m.content);
-    } else {
+    } else if (Array.isArray(m.content)) {
       for (const part of m.content) {
         if (part.type === "text") {
           total += estimateTextTokens(part.text);
@@ -62,6 +69,9 @@ export function estimateMessagesPromptTokens(messages: ChatMessage[]): number {
           total += 50_000;
         }
       }
+    }
+    if (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
+      total += estimateTextTokens(JSON.stringify(m.tool_calls));
     }
   }
   return Math.max(1, total);
@@ -143,6 +153,7 @@ async function* parseOpenAiSseStream(
                 content?: string | null;
                 reasoning?: string | null;
                 reasoning_content?: string | null;
+                tool_calls?: Array<Record<string, unknown>>;
               };
               finish_reason?: string | null;
             }>
@@ -155,6 +166,7 @@ async function* parseOpenAiSseStream(
         const rawReasoning =
           (typeof first?.delta?.reasoning === "string" ? first.delta.reasoning : "") ||
           (typeof first?.delta?.reasoning_content === "string" ? first.delta.reasoning_content : "");
+        const rawToolCalls = Array.isArray(first?.delta?.tool_calls) ? first.delta.tool_calls : undefined;
 
         // Strip inline <think>...</think> blocks if a model embeds reasoning inside delta.content
         let visibleContent = "";
@@ -186,13 +198,16 @@ async function* parseOpenAiSseStream(
           }
         }
 
-        if (visibleContent.length > 0 || extractedReasoning.length > 0) {
-          const tokensDelta = estimateTextTokens(visibleContent || extractedReasoning);
+        if (visibleContent.length > 0 || extractedReasoning.length > 0 || (rawToolCalls && rawToolCalls.length > 0)) {
+          const basisText =
+            visibleContent || extractedReasoning || (rawToolCalls ? JSON.stringify(rawToolCalls) : "");
+          const tokensDelta = estimateTextTokens(basisText);
           estimatedCompletionTokens += tokensDelta;
           yield {
             type: "delta",
             content: visibleContent,
             ...(extractedReasoning.length > 0 ? { reasoning: extractedReasoning } : {}),
+            ...(rawToolCalls && rawToolCalls.length > 0 ? { toolCalls: rawToolCalls } : {}),
             tokensDelta,
           };
         }
@@ -240,6 +255,9 @@ export class OpenRouterUpstreamProvider implements UpstreamProvider {
         messages: req.messages,
         max_tokens: req.maxTokens,
         temperature: req.temperature,
+        ...(req.tools && req.tools.length > 0 ? { tools: req.tools } : {}),
+        ...(req.toolChoice !== undefined ? { tool_choice: req.toolChoice } : {}),
+        ...(req.responseFormat !== undefined ? { response_format: req.responseFormat } : {}),
         stream: true,
         stream_options: { include_usage: true },
         // Cap internal reasoning budget so reasoning models never burn 100% of max_tokens
@@ -326,6 +344,9 @@ export class OllamaUpstreamProvider implements UpstreamProvider {
         messages: req.messages,
         max_tokens: req.maxTokens,
         temperature: req.temperature,
+        ...(req.tools && req.tools.length > 0 ? { tools: req.tools } : {}),
+        ...(req.toolChoice !== undefined ? { tool_choice: req.toolChoice } : {}),
+        ...(req.responseFormat !== undefined ? { response_format: req.responseFormat } : {}),
         stream: true,
         stream_options: { include_usage: true },
       }),

@@ -661,6 +661,8 @@ export class RpcChainChannelService implements ChainChannelService {
     }
   }
 
+  private submitQueue: Promise<unknown> = Promise.resolve();
+
   private async submitSignedChannelCall(
     channelId: string,
     method: "settle" | "close",
@@ -671,55 +673,78 @@ export class RpcChainChannelService implements ChainChannelService {
       throw new Error("GATEWAY_SIGNER_SECRET_KEY is required to submit on-chain settle/close");
     }
 
-    const signer = Keypair.fromSecret(this.config.gatewaySignerSecretKey);
-    const account = await this.server.getAccount(signer.publicKey());
-    const contract = new Contract(channelId);
-    const sigBytes = Buffer.from(signatureHex, "hex");
+    // Serialize all gateway-signer Soroban submissions so simultaneous settle/close calls
+    // never race on the signer's account sequence number (F18).
+    const run = async (): Promise<SettlementTxResult> => {
+      const signer = Keypair.fromSecret(this.config.gatewaySignerSecretKey!);
+      const contract = new Contract(channelId);
+      const sigBytes = Buffer.from(signatureHex, "hex");
 
-    const rawTx = new TransactionBuilder(account, {
-      fee: this.config.network === "mainnet" ? "100000" : "10000",
-      networkPassphrase: this.config.networkPassphrase,
-    })
-      .addOperation(
-        contract.call(
-          method,
-          nativeToScVal(amountUnits, { type: "i128" }),
-          nativeToScVal(sigBytes, { type: "bytes" }),
-        ),
-      )
-      .setTimeout(60)
-      .build();
+      let sendRes: rpc.Api.SendTransactionResponse | undefined;
+      for (let attempt = 1; attempt <= 4; attempt += 1) {
+        const account = await this.server.getAccount(signer.publicKey());
+        const rawTx = new TransactionBuilder(account, {
+          fee: this.config.network === "mainnet" ? "100000" : "10000",
+          networkPassphrase: this.config.networkPassphrase,
+        })
+          .addOperation(
+            contract.call(
+              method,
+              nativeToScVal(amountUnits, { type: "i128" }),
+              nativeToScVal(sigBytes, { type: "bytes" }),
+            ),
+          )
+          .setTimeout(60)
+          .build();
 
-    const prepared = await this.server.prepareTransaction(rawTx);
-    if (BigInt(prepared.fee) > this.config.maxFeeBumpUnits) {
-      throw new Error(
-        `Prepared ${method} transaction fee (${prepared.fee}) exceeds MAX_FEE_BUMP_UNITS (${this.config.maxFeeBumpUnits})`,
-      );
-    }
-    prepared.sign(signer);
+        const prepared = await this.server.prepareTransaction(rawTx);
+        if (BigInt(prepared.fee) > this.config.maxFeeBumpUnits) {
+          throw new Error(
+            `Prepared ${method} transaction fee (${prepared.fee}) exceeds MAX_FEE_BUMP_UNITS (${this.config.maxFeeBumpUnits})`,
+          );
+        }
+        prepared.sign(signer);
 
-    const sendRes = await this.server.sendTransaction(prepared);
-    if (sendRes.status === "ERROR") {
-      throw new Error(`Channel ${method} transaction rejected: ${JSON.stringify(sendRes.errorResult)}`);
-    }
-
-    const txHash = sendRes.hash;
-    // Poll briefly until confirmed
-    for (let i = 0; i < 20; i++) {
-      const txStatus = await this.server.getTransaction(txHash);
-      if (txStatus.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-        return {
-          txHash,
-          explorerUrl: buildL1ExpertTxUrl(this.config.network, txHash),
-        };
+        sendRes = await this.server.sendTransaction(prepared);
+        if (sendRes.status !== "ERROR" && sendRes.status !== "TRY_AGAIN_LATER") {
+          break;
+        }
+        const serialized = JSON.stringify(sendRes.errorResult ?? sendRes);
+        const isRetryableSeq =
+          sendRes.status === "TRY_AGAIN_LATER" ||
+          serialized.includes("txBadSeq") ||
+          serialized.includes("tx_bad_seq");
+        if (!isRetryableSeq || attempt === 4) {
+          throw new Error(`Channel ${method} transaction rejected: ${serialized}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
       }
-      if (txStatus.status === rpc.Api.GetTransactionStatus.FAILED) {
-        throw new Error(`Channel ${method} transaction failed on-chain: ${txHash}`);
+      if (!sendRes) {
+        throw new Error(`Channel ${method} transaction did not return a response`);
       }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
 
-    throw new Error(`Channel ${method} transaction confirmation timed out: ${txHash}`);
+      const txHash = sendRes.hash;
+      // Poll until confirmed before releasing the signer sequence lock
+      for (let i = 0; i < 30; i++) {
+        const txStatus = await this.server.getTransaction(txHash);
+        if (txStatus.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+          return {
+            txHash,
+            explorerUrl: buildL1ExpertTxUrl(this.config.network, txHash),
+          };
+        }
+        if (txStatus.status === rpc.Api.GetTransactionStatus.FAILED) {
+          throw new Error(`Channel ${method} transaction failed on-chain: ${txHash}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+
+      throw new Error(`Channel ${method} transaction confirmation timed out: ${txHash}`);
+    };
+
+    const next = this.submitQueue.then(run, run);
+    this.submitQueue = next.catch(() => undefined);
+    return next;
   }
 
   async settleChannel(

@@ -96,7 +96,11 @@ function formatOpenAiChunk(
   modelId: string,
   content: string | null,
   finishReason: string | null,
+  toolCalls?: Array<Record<string, unknown>>,
 ): string {
+  const delta: Record<string, unknown> = {};
+  if (content !== null) delta.content = content;
+  if (toolCalls && toolCalls.length > 0) delta.tool_calls = toolCalls;
   const payload = {
     id: requestId,
     object: "chat.completion.chunk",
@@ -105,7 +109,7 @@ function formatOpenAiChunk(
     choices: [
       {
         index: 0,
-        delta: content !== null ? { content } : {},
+        delta,
         finish_reason: finishReason,
       },
     ],
@@ -213,8 +217,16 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         )) {
           if (chunk.type === "delta") {
             emittedTokens += chunk.tokensDelta;
-            if (chunk.content.length > 0) {
-              enqueue(formatOpenAiChunk(requestId, ctx.model.id, chunk.content, null));
+            if (chunk.content.length > 0 || (chunk.toolCalls && chunk.toolCalls.length > 0)) {
+              enqueue(
+                formatOpenAiChunk(
+                  requestId,
+                  ctx.model.id,
+                  chunk.content.length > 0 ? chunk.content : null,
+                  null,
+                  chunk.toolCalls,
+                ),
+              );
             } else if (chunk.reasoning) {
               enqueue(
                 formatNamedSseEvent("mpp_thinking", { streamId, tokensEmitted: emittedTokens }),
@@ -447,6 +459,10 @@ export async function runNonStreamingCompletion(ctx: {
   const requestId = `req_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const reservedUnits = ctx.reservedUnits ?? 0n;
   let content = "";
+  const accumulatedToolCalls = new Map<
+    number,
+    { id: string; type: string; function: { name: string; arguments: string } }
+  >();
   let finishReason = "stop";
   let promptTokens = ctx.promptTokensEstimate;
   let completionTokens = 0;
@@ -456,6 +472,22 @@ export async function runNonStreamingCompletion(ctx: {
     for await (const chunk of ctx.upstream.streamChatCompletion(ctx.request)) {
       if (chunk.type === "delta") {
         content += chunk.content;
+        if (chunk.toolCalls) {
+          for (const tc of chunk.toolCalls) {
+            const idx = typeof tc.index === "number" ? tc.index : 0;
+            const existing = accumulatedToolCalls.get(idx) ?? {
+              id: "",
+              type: "function",
+              function: { name: "", arguments: "" },
+            };
+            if (typeof tc.id === "string" && tc.id) existing.id = tc.id;
+            if (typeof tc.type === "string" && tc.type) existing.type = tc.type;
+            const fn = tc.function as { name?: string; arguments?: string } | undefined;
+            if (typeof fn?.name === "string") existing.function.name += fn.name;
+            if (typeof fn?.arguments === "string") existing.function.arguments += fn.arguments;
+            accumulatedToolCalls.set(idx, existing);
+          }
+        }
         completionTokens += chunk.tokensDelta;
       } else if (chunk.type === "done") {
         finishReason = chunk.finishReason;
@@ -497,6 +529,13 @@ export async function runNonStreamingCompletion(ctx: {
       ctx.receiptSigner,
     );
 
+    const toolCallsList =
+      accumulatedToolCalls.size > 0
+        ? Array.from(accumulatedToolCalls.entries())
+            .sort(([a], [b]) => a - b)
+            .map(([, v]) => v)
+        : undefined;
+
     return {
       receipt,
       body: {
@@ -507,7 +546,11 @@ export async function runNonStreamingCompletion(ctx: {
         choices: [
           {
             index: 0,
-            message: { role: "assistant", content },
+            message: {
+              role: "assistant",
+              content: toolCallsList && !content ? null : content,
+              ...(toolCallsList ? { tool_calls: toolCallsList } : {}),
+            },
             finish_reason: finishReason,
           },
         ],

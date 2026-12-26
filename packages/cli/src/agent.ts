@@ -22,6 +22,7 @@ import {
 import {
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
+  decodeAgentToken,
   formatBaseUnitsToDecimal,
   parseDecimalToUnits,
   type L1Network,
@@ -484,9 +485,9 @@ function printAgentHelp(io: AgentCliIo): void {
       "  --source <identity>       Stellar CLI identity for gas submission / EOA funding",
       "  --sponsored               Use zero-XLM fee-bumped Factory::open (EOA mode)",
       "  --faucet                  Auto-fund fresh Testnet account via Friendbot",
-      "  --deposit <decimal>       Channel deposit (default: 0.25 on mainnet, 1.0 on testnet)",
-      "  --max-spend <decimal>     Hard client spend ceiling across all turns (default: 0.20)",
-      "  --model <id>              Primary/synthesis model (default: openai/gpt-4o-mini on mainnet, google/gemma-4-26b-a4b-it:free on testnet)",
+      "  --deposit <decimal>       Channel deposit (default: 0.20 on mainnet, 1.0 on testnet)",
+      "  --max-spend <decimal>     Hard client spend ceiling across all turns (default: 0.20 on mainnet, 2.0 on testnet)",
+      "  --model <id>              Primary/synthesis model (default: openai/gpt-4o-mini on mainnet, nvidia/nemotron-3.5-super-vl:free on testnet)",
       "  --planner-model <id>      Optional fast model for intermediate tool turns (multi-model routing on 1 channel)",
       "  --allow-image             Allow the agent to call /v1/images/generations on the same channel",
       "  --max-steps <N>           Maximum autonomous reasoning/tool turns (default: 6)",
@@ -547,8 +548,25 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
   const sessionPath = getStr(flags, "session") ?? defaultSessionPath();
   const savedSession = loadSession(sessionPath);
 
-  let channelId = getStr(flags, "channel") ?? "";
-  let commitmentSecret = getStr(flags, "commitment-secret") ?? "";
+  const rawAgentToken = (getStr(flags, "token") ?? process.env.INFERENX_AGENT_TOKEN ?? "").trim();
+  const decodedAgentToken = rawAgentToken ? decodeAgentToken(rawAgentToken) : null;
+
+  const explicitChannelId = getStr(flags, "channel") ?? "";
+  let channelId = explicitChannelId || decodedAgentToken?.channelId || "";
+  let commitmentSecret =
+    getStr(flags, "commitment-secret") ??
+    process.env.INFERENX_COMMITMENT_SECRET ??
+    (explicitChannelId
+      ? savedSession?.channelId === explicitChannelId
+        ? savedSession.commitmentSecret ?? ""
+        : ""
+      : decodedAgentToken?.commitmentSecret ?? "");
+
+  if (explicitChannelId && !commitmentSecret) {
+    throw new Error(
+      `--channel ${explicitChannelId} was provided without a matching commitment secret (pass --commitment-secret, set INFERENX_COMMITMENT_SECRET, or use INFERENX_AGENT_TOKEN).`,
+    );
+  }
   let openTxUrl = "";
   let closeTxUrl = "";
   let walletBefore: AgentWalletState | null = null;
@@ -1217,6 +1235,13 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
     ...auditRows,
     "",
   ].join("\n");
+
+  if (ledger.length === 0) {
+    io.stderr(
+      `\n${c.err("Autonomous agent failed: 0 metered model calls succeeded; no report was generated.")}\n`,
+    );
+    return 1;
+  }
 
   assertNotSymlinkPath(outPath);
   mkdirSync(dirname(outPath), { recursive: true });

@@ -112,7 +112,7 @@ export function buildAgentCard(
       url: "https://inferenx.incepture.dev",
     },
     capabilities: {
-      streaming: true,
+      streaming: false,
       pushNotifications: false,
       stateTransitionHistory: true,
     },

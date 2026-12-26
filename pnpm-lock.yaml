@@ -131,15 +131,9 @@ importers:
       '@inferenx/shared':
         specifier: workspace:*
         version: link:../shared
-      '@stellar/mpp':
-        specifier: ^0.7.1
-        version: 0.7.1(@stellar/stellar-sdk@17.5.0)(mppx@0.23.5)
       '@stellar/stellar-sdk':
         specifier: ^17.4.0
         version: 17.5.0
-      mppx:
-        specifier: ^0.23.5
-        version: 0.23.5(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(express@5.3.0)(hono@4.13.27)(typescript@5.9.3)(viem@2.58.14)
     devDependencies:
       '@inferenx/gateway':
         specifier: workspace:*

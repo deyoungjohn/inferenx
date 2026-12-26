@@ -1351,7 +1351,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    const prep = await store.prepareClose(channelId, config.maxCloseSends);
+    const prep = await store.prepareClose(channelId, config.maxCloseSends, Boolean(closeSigOverride));
     if (!prep.ok) {
       if (prep.reason === "CHANNEL_NOT_FOUND") {
         return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
@@ -1369,7 +1369,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           {
             error: "NO_SIGNED_COMMITMENT",
             message:
-              "Cannot close with zero signed commitments; funder may call close_start/refund.",
+              "Cannot close with zero signed commitments; pass finalCommitmentUnits='0' + finalCommitmentSignatureHex or call close_start/refund.",
           },
           400,
         );
@@ -1383,11 +1383,13 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     const snapshot = prep.record;
     const finalAmount = closeAmountOverride ?? BigInt(snapshot.latestCommittedUnits);
     const finalSig = closeSigOverride ?? snapshot.latestSignatureHex;
-    const txRes = await chain.closeChannel(
-      channelId,
-      finalAmount,
-      finalSig,
-    );
+    let txRes: Awaited<ReturnType<typeof chain.closeChannel>>;
+    try {
+      txRes = await chain.closeChannel(channelId, finalAmount, finalSig);
+    } catch (closeErr) {
+      await store.restoreOpen(channelId);
+      throw closeErr;
+    }
 
     const closed = await store.recordClose(channelId, finalAmount, {
       type: "close",
@@ -1617,6 +1619,9 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       messages: body.messages,
       maxTokens: effectiveMaxTokens,
       temperature: body.temperature,
+      ...(body.tools ? { tools: body.tools } : {}),
+      ...(body.tool_choice !== undefined ? { toolChoice: body.tool_choice } : {}),
+      ...(body.response_format !== undefined ? { responseFormat: body.response_format } : {}),
     };
 
     if (body.stream) {

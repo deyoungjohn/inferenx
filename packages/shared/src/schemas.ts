@@ -64,8 +64,10 @@ export type ChatContentPart = z.infer<typeof ChatContentPartSchema>;
 
 export const ChatMessageSchema = z.object({
   role: z.enum(["system", "user", "assistant", "tool"]),
-  content: z.union([z.string(), z.array(ChatContentPartSchema).min(1)]),
+  content: z.union([z.string(), z.array(ChatContentPartSchema).min(1)]).nullable().optional(),
   name: z.string().optional(),
+  tool_call_id: z.string().optional(),
+  tool_calls: z.array(z.record(z.string(), z.unknown())).optional(),
 });
 
 const BoundedChatMessagesSchema = z
@@ -110,6 +112,9 @@ export const ChatCompletionRequestSchema = z.object({
   stream: z.boolean().optional().default(false),
   temperature: z.number().min(0).max(2).optional(),
   max_tokens: z.number().int().positive().max(128_000).optional(),
+  tools: z.array(z.record(z.string(), z.unknown())).max(64).optional(),
+  tool_choice: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+  response_format: z.record(z.string(), z.unknown()).optional(),
   stream_options: z
     .object({
       include_usage: z.boolean().optional(),

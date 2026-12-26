@@ -139,6 +139,38 @@ async function fundViaTestnetFaucet(publicKey: string): Promise<void> {
   }
 }
 
+const KNOWN_CLI_COMMANDS = new Set([
+  "help",
+  "version",
+  "models",
+  "image-models",
+  "open",
+  "chat",
+  "image",
+  "status",
+  "topup",
+  "settle",
+  "close",
+  "dispute",
+  "checkout",
+  "wallet",
+  "agent",
+  "proxy",
+  "import-token",
+  "export-token",
+]);
+
+function backupExistingSession(sessionPath: string, nextChannelId: string, stderr: (s: string) => void): void {
+  const prev = loadSession(sessionPath);
+  if (prev?.channelId && prev.channelId !== nextChannelId) {
+    const backupPath = `${sessionPath}.${prev.channelId.slice(0, 12)}.bak.json`;
+    saveSession(prev, backupPath);
+    stderr(
+      `[inferenx] Backed up previous session (${prev.channelId}) to ${backupPath} before overwriting ${sessionPath}.\n`,
+    );
+  }
+}
+
 export async function runCli(
   argv: string[],
   io: CliIo = {
@@ -150,6 +182,15 @@ export async function runCli(
   if (command === "help" || flags.help || command === "--help" || command === "-h") {
     printHelp(io);
     return 0;
+  }
+  if (command === "version" || command === "--version" || command === "-v" || flags.version) {
+    io.stdout("inferenx 0.1.2\n");
+    return 0;
+  }
+  if (!KNOWN_CLI_COMMANDS.has(command)) {
+    io.stderr(`Unknown command: ${command}\n`);
+    printHelp(io);
+    return 1;
   }
 
   if (command === "checkout") {
@@ -180,6 +221,7 @@ export async function runCli(
       throw new Error("Provide a scoped Agent Token: inferenx import-token ifx_tok_v1...");
     }
     const decoded = decodeAgentToken(rawToken);
+    backupExistingSession(sessionPath, decoded.channelId, io.stderr);
     saveSession(
       {
         gatewayUrl: decoded.gatewayUrl,
@@ -214,20 +256,30 @@ export async function runCli(
 
   const rawSaved = tokenSession ?? loadSession(sessionPath);
   const explicitNet = getStringFlag(flags, "network");
+  if (explicitNet && explicitNet !== "mainnet" && explicitNet !== "testnet") {
+    throw new Error(`Invalid --network "${explicitNet}". Expected "mainnet" or "testnet".`);
+  }
   const saved = explicitNet && rawSaved?.network && rawSaved.network !== explicitNet ? null : rawSaved;
 
+  const networkRaw =
+    explicitNet ??
+    saved?.network ??
+    process.env.CHAIN_NETWORK ??
+    "testnet";
+  if (networkRaw !== "mainnet" && networkRaw !== "testnet") {
+    throw new Error(`Invalid network "${networkRaw}". Expected "mainnet" or "testnet".`);
+  }
+  const network: L1Network = networkRaw;
+
+  const defaultHostedGateway =
+    network === "mainnet"
+      ? "https://api.inferenx.incepture.dev"
+      : "https://testnet-api.inferenx.incepture.dev";
   const gatewayUrl =
     getStringFlag(flags, "gateway") ??
     saved?.gatewayUrl ??
     process.env.INFERENX_GATEWAY_URL ??
-    "http://localhost:8787";
-
-  const networkRaw =
-    getStringFlag(flags, "network") ??
-    saved?.network ??
-    process.env.CHAIN_NETWORK ??
-    "testnet";
-  const network: L1Network = networkRaw === "mainnet" ? "mainnet" : "testnet";
+    defaultHostedGateway;
 
   const envNetworkRaw = process.env.CHAIN_NETWORK?.trim().toLowerCase();
   const envPassphrase = process.env.CHAIN_NETWORK_PASSPHRASE ?? "";
@@ -326,6 +378,9 @@ export async function runCli(
   if (command === "open") {
     const depositDecimal = getStringFlag(flags, "deposit", "1.0")!;
     const depositUnits = parseDecimalToUnits(depositDecimal);
+    if (depositUnits <= 0n) {
+      throw new Error(`Invalid --deposit "${depositDecimal}": deposit must be greater than zero.`);
+    }
     const useTestnetFaucet = Boolean(flags.faucet);
     const hasExplicitSecretFlag = Boolean(
       getStringFlag(flags, "funder-secret") || getStringFlag(flags, "funder-secret-file"),
@@ -405,6 +460,7 @@ export async function runCli(
       sponsored,
     });
 
+    backupExistingSession(sessionPath, opened.channelId, io.stderr);
     saveSession(
       {
         gatewayUrl,
@@ -474,8 +530,10 @@ export async function runCli(
       throw new Error("Missing commitment secret. Run `inferenx open` or pass --commitment-secret.");
     }
 
+    const defaultChatModel =
+      network === "testnet" ? "nvidia/nemotron-3.5-super-vl:free" : "openai/gpt-4o-mini";
     const model =
-      getStringFlag(flags, "model") ?? process.env.DEMO_MODEL ?? "openai/gpt-4o-mini";
+      getStringFlag(flags, "model") ?? process.env.DEMO_MODEL ?? defaultChatModel;
     const maxTokens = getStringFlag(flags, "max-tokens")
       ? Number(getStringFlag(flags, "max-tokens"))
       : undefined;

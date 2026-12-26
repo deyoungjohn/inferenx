@@ -1,6 +1,6 @@
 {
   "name": "@inferenx/mcp-server",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "mcpName": "io.github.deyoungjohn/inferenx",
   "description": "Model Context Protocol (MCP) server for pay-per-token AI inference and image generation over Stellar Soroban MPP payment channels.",
   "license": "MIT",

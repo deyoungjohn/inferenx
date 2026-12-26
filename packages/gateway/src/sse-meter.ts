@@ -256,9 +256,13 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                   additionalReserveNeeded,
                 );
 
-                if (
+                // Siblings can consume freshly committed credit first: ask again until the deadline.
+                const checkpointDeadline = Date.now() + ctx.metering.checkpointDeadlineMs;
+                while (
                   !stepReservation.ok &&
-                  stepReservation.reason === "INSUFFICIENT_COMMITTED_CREDIT"
+                  stepReservation.reason === "INSUFFICIENT_COMMITTED_CREDIT" &&
+                  Date.now() < checkpointDeadline &&
+                  !abortController.signal.aborted
                 ) {
                   const rec = stepReservation.record ?? (await ctx.store.getChannel(ctx.channelId));
                   if (!rec || rec.status !== "OPEN") {
@@ -285,7 +289,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                     ctx.commitNotifier,
                     ctx.channelId,
                     requiredCumulative,
-                    ctx.metering.checkpointDeadlineMs,
+                    Math.max(1, checkpointDeadline - Date.now()),
                   );
 
                   if (!waited.ok) {
@@ -301,7 +305,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                   );
                 }
 
-                if (!stepReservation.ok) {
+                if (paymentAborted || !stepReservation.ok) {
                   paymentAborted = true;
                   abortController.abort();
                   break;

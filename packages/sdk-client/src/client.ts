@@ -511,9 +511,6 @@ export class InferenxClient {
           };
           if (parsedErr.error === "AMOUNT_NOT_INCREASING" && parsedErr.currentCommittedUnits) {
             const current = BigInt(parsedErr.currentCommittedUnits);
-            if (current > localCommitted) {
-              this.lastSignedUnits.set(channelId, current);
-            }
             if (current >= cumulativeAmountUnits) {
               return {
                 ok: true,
@@ -530,14 +527,10 @@ export class InferenxClient {
       }
       const data = (await res.json()) as Record<string, unknown>;
       this.knownCommitmentKeys.set(channelId, commitmentKeypair);
-      const serverCommitted =
-        typeof data.latestCommittedUnits === "string"
-          ? BigInt(data.latestCommittedUnits)
-          : cumulativeAmountUnits;
-      const best = serverCommitted > cumulativeAmountUnits ? serverCommitted : cumulativeAmountUnits;
+      // Record only what this signer signed; never a gateway-reported total.
       const prev = this.lastSignedUnits.get(channelId) ?? 0n;
-      if (best > prev) {
-        this.lastSignedUnits.set(channelId, best);
+      if (cumulativeAmountUnits > prev) {
+        this.lastSignedUnits.set(channelId, cumulativeAmountUnits);
       }
       return data;
     };
@@ -695,8 +688,12 @@ export class InferenxClient {
 
       // Retry 402 with concurrent-call headroom so parallel requests sharing one channel
       // converge cleanly without exhausting retries or cutting off mid-answer.
-      const maxAttempts = Math.max(5, (this.inFlightStreams.get(params.channelId) ?? 1) + 2);
+      const maxAttempts = Math.max(12, (this.inFlightStreams.get(params.channelId) ?? 1) + 2);
       for (let attempt = 0; attempt < maxAttempts && res.status === 402; attempt += 1) {
+        if (attempt > 0) {
+          // Jitter so separate signer processes sharing a channel do not retry in lockstep.
+          await new Promise((r) => setTimeout(r, Math.random() * Math.min(1000, 50 * 2 ** attempt)));
+        }
         const challenge = (await res.json()) as {
           requiredCumulativeUnits?: string;
           currentCommittedUnits?: string;
@@ -709,9 +706,9 @@ export class InferenxClient {
 
         // Only hydrate baseline after a process restart when the gateway proves we actually
         // signed `currentCommittedUnits` (prevents malicious-gateway spend-cap bypass).
-        if (!this.lastSignedUnits.has(params.channelId) && challenge.currentCommittedUnits) {
+        if (challenge.currentCommittedUnits) {
           const claimedCurrent = BigInt(challenge.currentCommittedUnits);
-          if (claimedCurrent > 0n) {
+          if (claimedCurrent > (this.lastSignedUnits.get(params.channelId) ?? 0n)) {
             const proven = await this.verifyOwnedCommitmentProof(
               params.channelId,
               claimedCurrent,
@@ -732,14 +729,16 @@ export class InferenxClient {
 
         // When multiple requests are in flight on the same channel, pre-commit headroom
         // for sibling calls while strictly respecting per-checkpoint and per-request spend caps.
-        if (activeCount > 1) {
+        // Losing a race means other signers are active too, so widen headroom on each retry.
+        const contenders = activeCount - 1 + attempt;
+        if (contenders > 0) {
           const singleDelta =
             challenge.requiredDeltaUnits && BigInt(challenge.requiredDeltaUnits) > 0n
               ? BigInt(challenge.requiredDeltaUnits)
               : requiredUnits > localCommitted
                 ? requiredUnits - localCommitted
                 : 0n;
-          const desired = requiredUnits + singleDelta * BigInt(activeCount - 1);
+          const desired = requiredUnits + singleDelta * BigInt(contenders);
           const capByDelta = localCommitted + maxDeltaUnitsPerCheckpoint;
           const capByReq = requestBaselineUnits + maxCostUnitsPerRequest;
           const maxSafe = capByDelta < capByReq ? capByDelta : capByReq;

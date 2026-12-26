@@ -403,6 +403,25 @@ fn test_agent_cannot_self_escalate_or_bypass_when_paused_or_revoked() {
         .try_invoke_contract_check_auth::<WalletError>(&f.wallet_id, &payload, owner_sig, &self_budget_ctx)
         .is_ok());
 
+    // 2b. Agent CANNOT upgrade contract WASM; Owner CAN authorize upgrade()
+    let fake_wasm = BytesN::from_array(&f.env, &[0xAB; 32]);
+    let upgrade_ctx = Vec::from_array(
+        &f.env,
+        [Context::Contract(ContractContext {
+            contract: f.wallet_id.clone(),
+            fn_name: Symbol::new(&f.env, "upgrade"),
+            args: (fake_wasm,).into_val(&f.env),
+        })],
+    );
+    assert_eq!(
+        f.env.try_invoke_contract_check_auth::<WalletError>(&f.wallet_id, &payload, agent_sig, &upgrade_ctx),
+        Err(Ok(WalletError::ActionNotAllowed))
+    );
+    assert!(f
+        .env
+        .try_invoke_contract_check_auth::<WalletError>(&f.wallet_id, &payload, owner_sig, &upgrade_ctx)
+        .is_ok());
+
     // 3. Owner pauses wallet -> Agent spend is immediately blocked (WalletPaused)
     f.env.mock_all_auths();
     f.wallet.set_paused(&true);

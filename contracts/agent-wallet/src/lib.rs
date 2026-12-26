@@ -104,6 +104,12 @@ pub struct PolicyUpdated {
     pub field: Symbol,
 }
 
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContractUpgraded {
+    pub new_wasm_hash: BytesN<32>,
+}
+
 #[contract]
 pub struct AgentWallet;
 
@@ -153,6 +159,10 @@ impl AgentWallet {
 
     pub fn owner(env: &Env) -> BytesN<32> {
         env.storage().instance().get(&DataKey::Owner).unwrap()
+    }
+
+    pub fn version(_env: &Env) -> u32 {
+        1
     }
 
     pub fn agent(env: &Env) -> BytesN<32> {
@@ -386,6 +396,19 @@ impl AgentWallet {
         env.storage()
             .persistent()
             .extend_ttl(&key, PERSISTENT_BUMP_THRESHOLD, PERSISTENT_BUMP_AMOUNT);
+    }
+
+    /// Owner-only in-place Soroban WASM upgrade (`update_current_contract_wasm`).
+    /// Strictly blocked for the Agent key by `__check_auth` (`ctx.contract == self_addr`).
+    pub fn upgrade(env: &Env, new_wasm_hash: BytesN<32>) {
+        env.current_contract_address().require_auth();
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_BUMP_THRESHOLD, INSTANCE_BUMP_AMOUNT);
+        env.events().publish_event(&ContractUpgraded {
+            new_wasm_hash: new_wasm_hash.clone(),
+        });
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
     }
 }
 

@@ -11,5 +11,6 @@ bundles/
 .DS_Store
 contracts/one-way-channel
 contracts/agent-wallet/target/
+contracts/agent-wallet-factory/target/
 .data/
 backups/

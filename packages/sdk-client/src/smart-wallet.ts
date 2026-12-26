@@ -699,3 +699,99 @@ export async function updateSmartWalletPolicy(params: {
   });
   return { txHash: res.txHash, explorerUrl: res.explorerUrl };
 }
+
+/**
+ * Owner-only in-place Soroban WASM upgrade (`AgentWallet::upgrade(new_wasm_hash)`).
+ */
+export async function upgradeSmartWallet(params: {
+  net: RpcNetworkConfig;
+  walletContractId: string;
+  ownerKeypair: Keypair;
+  submitterKeypair?: Keypair;
+  newWasmHashHex: string;
+}): Promise<{ txHash: string; explorerUrl: string }> {
+  const hashBytes = Buffer.from(params.newWasmHashHex.trim(), "hex");
+  if (hashBytes.length !== 32) {
+    throw new Error(`Invalid 32-byte WASM hash hex: ${params.newWasmHashHex}`);
+  }
+  const wallet = new Contract(params.walletContractId);
+  const res = await submitSmartWalletOperation({
+    net: params.net,
+    walletContractId: params.walletContractId,
+    signerKeypair: params.ownerKeypair,
+    submitterKeypair: params.submitterKeypair ?? params.ownerKeypair,
+    operation: wallet.call("upgrade", nativeToScVal(hashBytes, { type: "bytes" })),
+  });
+  return { txHash: res.txHash, explorerUrl: res.explorerUrl };
+}
+
+/**
+ * Builds the `AgentWalletFactory::create_wallet(...)` Soroban operation for 1-click browser
+ * or CLI deployment of an isolated `AgentWallet` smart account.
+ */
+export function buildCreateSmartWalletOperation(params: {
+  walletFactoryContractId: string;
+  ownerPublicKey: string;
+  agentPublicKey: string;
+  dailyBudgetUnits: bigint;
+  maxTxAmountUnits?: bigint;
+  windowLedgers?: number;
+  approvedMerchants: string[];
+  approvedFactories: string[];
+  approvedTokens: string[];
+  salt?: Buffer;
+}): { operation: ReturnType<Contract["call"]>; salt: Buffer } {
+  const factory = new Contract(params.walletFactoryContractId);
+  const salt = params.salt ?? randomBytes(32);
+  const operation = factory.call(
+    "create_wallet",
+    nativeToScVal(salt, { type: "bytes" }),
+    nativeToScVal(Keypair.fromPublicKey(params.ownerPublicKey).rawPublicKey(), { type: "bytes" }),
+    nativeToScVal(Keypair.fromPublicKey(params.agentPublicKey).rawPublicKey(), { type: "bytes" }),
+    nativeToScVal(params.dailyBudgetUnits, { type: "i128" }),
+    nativeToScVal(params.maxTxAmountUnits ?? 0n, { type: "i128" }),
+    nativeToScVal(params.windowLedgers ?? 17_280, { type: "u32" }),
+    nativeToScVal(
+      params.approvedMerchants.map((a) => new Address(a)),
+      { type: "vec" },
+    ),
+    nativeToScVal(
+      params.approvedFactories.map((a) => new Address(a)),
+      { type: "vec" },
+    ),
+    nativeToScVal(
+      params.approvedTokens.map((a) => new Address(a)),
+      { type: "vec" },
+    ),
+  );
+  return { operation, salt };
+}
+
+/**
+ * Deploys a new isolated `AgentWallet` smart account via `AgentWalletFactory::create_wallet`
+ * in a single Soroban transaction (no WASM upload needed per user).
+ */
+export async function createSmartWalletViaFactory(params: {
+  net: RpcNetworkConfig;
+  walletFactoryContractId: string;
+  submitterKeypair: Keypair;
+  ownerPublicKey: string;
+  agentPublicKey: string;
+  dailyBudgetUnits: bigint;
+  maxTxAmountUnits?: bigint;
+  windowLedgers?: number;
+  approvedMerchants: string[];
+  approvedFactories: string[];
+  approvedTokens: string[];
+  salt?: Buffer;
+}): Promise<{ walletContractId: string; contractUrl: string; txHash: string; explorerUrl: string }> {
+  const { operation } = buildCreateSmartWalletOperation(params);
+  const res = await submitContractOperation(params.net, params.submitterKeypair, operation);
+  const walletContractId = String(res.returnValue);
+  return {
+    walletContractId,
+    contractUrl: getL1ExpertContractUrl(params.net.network, walletContractId),
+    txHash: res.txHash,
+    explorerUrl: res.explorerUrl,
+  };
+}

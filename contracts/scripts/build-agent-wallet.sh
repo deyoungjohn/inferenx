@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build the Inferenx AgentWallet Soroban Smart Account WASM binary.
+# Build both the Inferenx AgentWallet Smart Account AND AgentWalletFactory Soroban WASMs.
 # Requires: Stellar CLI 30.x (`stellar`) and Rust wasm32v1-none target.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WALLET_DIR="$ROOT_DIR/contracts/agent-wallet"
+FACTORY_DIR="$ROOT_DIR/contracts/agent-wallet-factory"
 CLI="${CHAIN_CLI:-stellar}"
 
 if ! command -v "$CLI" >/dev/null 2>&1; then
@@ -14,11 +15,15 @@ if ! command -v "$CLI" >/dev/null 2>&1; then
 fi
 
 cd "$WALLET_DIR"
-echo "Running AgentWallet Rust unit & integration tests..."
+echo "1. Testing & building AgentWallet smart account..."
 cargo test
-
-echo "Building AgentWallet Soroban WASM (wasm32v1-none)..."
 "$CLI" contract build
-
 WASM_PATH="$WALLET_DIR/target/wasm32v1-none/release/agent_wallet.wasm"
-echo "Built AgentWallet WASM: $WASM_PATH ($(wc -c < "$WASM_PATH") bytes)"
+echo "   Built: $WASM_PATH ($(wc -c < "$WASM_PATH") bytes)"
+
+cd "$FACTORY_DIR"
+echo "2. Testing & building AgentWalletFactory..."
+cargo test
+"$CLI" contract build
+FACTORY_WASM="$FACTORY_DIR/target/wasm32v1-none/release/agent_wallet_factory.wasm"
+echo "   Built: $FACTORY_WASM ($(wc -c < "$FACTORY_WASM") bytes)"

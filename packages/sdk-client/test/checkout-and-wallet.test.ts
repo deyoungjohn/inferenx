@@ -1,6 +1,7 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import {
+  buildCreateSmartWalletOperation,
   buildWalletSignatureScVal,
   detectPaymentChallenge,
   executeStellarCheckout,
@@ -30,6 +31,26 @@ describe("smart-wallet helpers", () => {
     const scVal = buildWalletSignatureScVal(kp, payload);
     expect(scVal).toBeDefined();
     expect(scVal.toXDR().length).toBeGreaterThan(96);
+  });
+
+  it("builds AgentWalletFactory::create_wallet operation for 1-click deployment", () => {
+    const owner = Keypair.random().publicKey();
+    const agent = Keypair.random().publicKey();
+    const merchant = Keypair.random().publicKey();
+    const factoryId = "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
+    const tokenId = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+    const { operation, salt } = buildCreateSmartWalletOperation({
+      walletFactoryContractId: factoryId,
+      ownerPublicKey: owner,
+      agentPublicKey: agent,
+      dailyBudgetUnits: 5_000_000n,
+      maxTxAmountUnits: 1_000_000n,
+      approvedMerchants: [merchant],
+      approvedFactories: [factoryId],
+      approvedTokens: [tokenId],
+    });
+    expect(salt.length).toBe(32);
+    expect(operation).toBeDefined();
   });
 });
 

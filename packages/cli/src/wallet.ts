@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   InferenxClient,
+  createSmartWalletViaFactory,
   defaultRpcConfig,
   fundSmartWallet,
   getAgentWalletState,
@@ -11,6 +12,7 @@ import {
   getSmartWalletTokenBalance,
   probeSmartWalletPolicy,
   updateSmartWalletPolicy,
+  upgradeSmartWallet,
 } from "@inferenx/sdk-client";
 import {
   MAINNET_STABLECOINS,
@@ -112,6 +114,7 @@ function printWalletHelp(io: WalletCmdIo): void {
       "  revoke-merchant  <C...> <G...>  Owner revokes a merchant address",
       "  pause <C...>         Owner freezes agent spending immediately",
       "  unpause <C...>       Owner resumes agent spending",
+      "  upgrade <C...>       Owner upgrades wallet contract WASM in-place (--wasm-hash <64-hex>)",
       "  verify-limits [C...] Simulate real on-chain attacks to prove policy rejections",
       "",
     ].join("\n"),
@@ -220,46 +223,66 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       throw new Error("Could not resolve approved token SAC; pass --token C... or --asset XLM|USDC.");
     }
 
-    const cli = process.env.CHAIN_CLI?.trim() || "stellar";
-    const fee = network === "mainnet" ? "100000" : "10000";
-    io.stderr(`Deploying AgentWallet smart account on Stellar ${network}...\n`);
+    const walletFactoryId = getStr(flags, "wallet-factory");
+    let walletContractId: string;
+    if (walletFactoryId) {
+      io.stderr(`Deploying AgentWallet via AgentWalletFactory ${walletFactoryId} on Stellar ${network}...\n`);
+      const created = await createSmartWalletViaFactory({
+        net,
+        walletFactoryContractId: walletFactoryId,
+        submitterKeypair: ownerKp,
+        ownerPublicKey: ownerKp.publicKey(),
+        agentPublicKey: agentKp.publicKey(),
+        dailyBudgetUnits,
+        maxTxAmountUnits,
+        windowLedgers,
+        approvedMerchants,
+        approvedFactories,
+        approvedTokens,
+      });
+      walletContractId = created.walletContractId;
+    } else {
+      const cli = process.env.CHAIN_CLI?.trim() || "stellar";
+      const fee = network === "mainnet" ? "100000" : "10000";
+      io.stderr(`Deploying AgentWallet smart account on Stellar ${network}...\n`);
 
-    const deployArgs = [
-      "contract",
-      "deploy",
-      "--wasm",
-      wasmPath,
-      "--source-account",
-      ownerKp.secret(),
-      "--rpc-url",
-      net.rpcUrl,
-      "--network-passphrase",
-      net.networkPassphrase,
-      "--fee",
-      fee,
-      "--",
-      "--owner",
-      Buffer.from(ownerKp.rawPublicKey()).toString("hex"),
-      "--agent",
-      Buffer.from(agentKp.rawPublicKey()).toString("hex"),
-      "--daily_budget",
-      dailyBudgetUnits.toString(),
-      "--max_tx_amount",
-      maxTxAmountUnits.toString(),
-      "--window_ledgers",
-      String(windowLedgers),
-      "--approved_merchants",
-      JSON.stringify(approvedMerchants),
-      "--approved_factories",
-      JSON.stringify(approvedFactories),
-      "--approved_tokens",
-      JSON.stringify(approvedTokens),
-    ];
+      const deployArgs = [
+        "contract",
+        "deploy",
+        "--wasm",
+        wasmPath,
+        "--source-account",
+        ownerKp.secret(),
+        "--rpc-url",
+        net.rpcUrl,
+        "--network-passphrase",
+        net.networkPassphrase,
+        "--fee",
+        fee,
+        "--",
+        "--owner",
+        Buffer.from(ownerKp.rawPublicKey()).toString("hex"),
+        "--agent",
+        Buffer.from(agentKp.rawPublicKey()).toString("hex"),
+        "--daily_budget",
+        dailyBudgetUnits.toString(),
+        "--max_tx_amount",
+        maxTxAmountUnits.toString(),
+        "--window_ledgers",
+        String(windowLedgers),
+        "--approved_merchants",
+        JSON.stringify(approvedMerchants),
+        "--approved_factories",
+        JSON.stringify(approvedFactories),
+        "--approved_tokens",
+        JSON.stringify(approvedTokens),
+      ];
 
-    const walletContractId = execFileSync(cli, deployArgs, {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    }).trim();
+      walletContractId = execFileSync(cli, deployArgs, {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    }
 
     const contractUrl = getL1ExpertContractUrl(network, walletContractId);
 
@@ -597,7 +620,22 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       ownerKeypair: ownerKp,
       action: { type: "set_paused", paused: subcommand === "pause" },
     });
-    io.stdout(`AgentWallet ${subcommand}d · Tx: ${res.explorerUrl}\n`);
+    io.stdout(`${c.ok(`AgentWallet ${subcommand}d`)} ${c.label("· Tx:")} ${c.url(res.explorerUrl)}\n`);
+    return 0;
+  }
+
+  if (subcommand === "upgrade") {
+    const newHash = getStr(flags, "wasm-hash") ?? positionals[1];
+    if (!newHash) {
+      throw new Error("Provide --wasm-hash <64-char-hex>, e.g. inferenx wallet upgrade C... --wasm-hash <hex>");
+    }
+    const res = await upgradeSmartWallet({
+      net,
+      walletContractId: walletId,
+      ownerKeypair: ownerKp,
+      newWasmHashHex: newHash,
+    });
+    io.stdout(`${c.ok("AgentWallet upgraded in-place")} ${c.label("· Tx:")} ${c.url(res.explorerUrl)}\n`);
     return 0;
   }
 

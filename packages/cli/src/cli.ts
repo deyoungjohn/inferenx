@@ -8,6 +8,7 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
+import { startInferenxProxy } from "./proxy.js";
 import { defaultSessionPath, loadSession, saveSession } from "./session.js";
 
 export interface CliIo {
@@ -104,11 +105,13 @@ function printHelp(io: CliIo): void {
       "  settle   [--channel C...]                            Trigger incremental on-chain settle()",
       "  close    [--channel C...]                            Cooperative close() + refund remainder",
       "  dispute  [--wait] [--channel C...]                   Unilateral close_start() [+ refund()]",
+      "  proxy    [--port 4020] [--host 127.0.0.1] [--api-key <token>] [--passthrough-mpp]",
+      "                                                       Start local OpenAI-compatible proxy (Cursor/Cline/Aider/n8n)",
       "",
       "Global options:",
       "  --gateway <url>      Gateway base URL (default: $INFERENX_GATEWAY_URL or http://localhost:8787)",
       "  --network <net>      Stellar network: testnet | mainnet",
-      "  --session <path>     Session file path (default: ~/.inferenx/session.json)",
+      "  --session <path>     Session file path (default: OS config dir or $INFERENX_SESSION_FILE)",
       "",
     ].join("\n"),
   );
@@ -519,6 +522,73 @@ export async function runCli(
     }
 
     io.stdout(`Run \`inferenx dispute --wait\` or call refund() once refund_waiting_period elapses.\n`);
+    return 0;
+  }
+
+  if (command === "proxy") {
+    const commitmentSecret = readSecretFlagOrFile(
+      flags,
+      "commitment-secret",
+      "commitment-secret-file",
+      "INFERENX_COMMITMENT_SECRET",
+      saved?.commitmentSecret ?? "",
+      io.stderr,
+    );
+    if (!commitmentSecret) {
+      throw new Error(
+        "Missing commitment secret. Run `inferenx open` first, or set INFERENX_COMMITMENT_SECRET / --commitment-secret-file.",
+      );
+    }
+
+    const host = getStringFlag(flags, "host", "127.0.0.1")!;
+    const portRaw = getStringFlag(flags, "port", "4020")!;
+    const port = Number(portRaw);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`Invalid --port value: ${portRaw}`);
+    }
+    const apiKey =
+      getStringFlag(flags, "api-key") ?? process.env.INFERENX_PROXY_API_KEY?.trim() ?? undefined;
+    const allowRemote = Boolean(flags["allow-remote"]);
+    const passthroughMpp = Boolean(flags["passthrough-mpp"]);
+    const maxCostUnitsPerRequest = getStringFlag(flags, "max-cost-units")
+      ? BigInt(getStringFlag(flags, "max-cost-units")!)
+      : undefined;
+    const maxDeltaUnitsPerCheckpoint = getStringFlag(flags, "max-delta-units")
+      ? BigInt(getStringFlag(flags, "max-delta-units")!)
+      : undefined;
+
+    const running = await startInferenxProxy({
+      client,
+      gatewayUrl,
+      network,
+      channelId,
+      assetCode: saved?.assetCode ?? (network === "mainnet" ? "USDC" : "XLM"),
+      commitmentKeypair: Keypair.fromSecret(commitmentSecret),
+      host,
+      port,
+      allowRemote,
+      apiKey,
+      passthroughMpp,
+      maxCostUnitsPerRequest,
+      maxDeltaUnitsPerCheckpoint,
+      log: io.stderr,
+    });
+
+    io.stdout(`Inferenx local OpenAI-compatible proxy listening on ${running.baseUrl}/v1\n`);
+    io.stdout(`  Gateway:  ${gatewayUrl} (${network})\n`);
+    io.stdout(`  Channel:  ${channelId}\n`);
+    io.stdout(`  Session:  ${sessionPath}\n`);
+    io.stdout(`  Usage:    export OPENAI_BASE_URL=${running.baseUrl}/v1\n`);
+    io.stdout(`            export OPENAI_API_KEY=${apiKey ? "<your-proxy-api-key>" : "inferenx-local"}\n`);
+    io.stdout(`Press Ctrl+C to stop.\n`);
+
+    await new Promise<void>((resolve) => {
+      const shutdown = () => {
+        void running.close().finally(() => resolve());
+      };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
+    });
     return 0;
   }
 

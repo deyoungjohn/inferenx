@@ -1,5 +1,5 @@
 import { signReceipt } from "@inferenx/shared";
-import { Address, Contract, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, Contract, Keypair, Networks, TransactionBuilder, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import {
   buildCreateSmartWalletOperation,
@@ -9,6 +9,7 @@ import {
   parseAgentWalletError,
   parseWwwAuthenticatePayment,
   verifyEoaSimulationAuthAndFee,
+  verifyPreparedTransactionBeforeSign,
   verifySmartWalletSimulationAuth,
 } from "../src/index.js";
 
@@ -724,5 +725,95 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
         minResourceFee: "100000",
       }),
     ).toThrow(/does not match channel contract/i);
+  });
+
+  it("allows Factory::open __constructor sub-invocation for newly deployed channel while enforcing transfer policy", () => {
+    const factoryId = "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
+    const xlmToken = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+    const newChannelId = "CBS3KDSPTV4AQPTSQJ4HFEXWDCMHIMUP7Q3HJ2EM3HTIMTKFLK7273LT";
+    const funder = Keypair.random().publicKey();
+    const merchant = Keypair.random().publicKey();
+    const deposit = 10_000_000n;
+
+    const openOp = new Contract(factoryId).call(
+      "open",
+      nativeToScVal(Buffer.alloc(32, 7), { type: "bytes" }),
+      nativeToScVal(xlmToken, { type: "address" }),
+      nativeToScVal(funder, { type: "address" }),
+      nativeToScVal(Buffer.alloc(32, 9), { type: "bytes" }),
+      nativeToScVal(merchant, { type: "address" }),
+      nativeToScVal(deposit, { type: "i128" }),
+      nativeToScVal(10, { type: "u32" }),
+    );
+    const openHf = (openOp as unknown as { body: { invokeHostFunctionOp: { hostFunction: xdr.HostFunction } } })
+      .body.invokeHostFunctionOp.hostFunction;
+    const openIc = (openHf as unknown as { invokeContract: xdr.InvokeContractArgs }).invokeContract;
+
+    const transferIc = new xdr.InvokeContractArgs({
+      contractAddress: Address.fromString(xlmToken).toScAddress(),
+      functionName: "transfer",
+      args: [
+        nativeToScVal(funder, { type: "address" }),
+        nativeToScVal(newChannelId, { type: "address" }),
+        nativeToScVal(deposit, { type: "i128" }),
+      ],
+    });
+    const ctorIc = new xdr.InvokeContractArgs({
+      contractAddress: Address.fromString(newChannelId).toScAddress(),
+      functionName: "__constructor",
+      args: [],
+    });
+
+    const buildTxWithAuth = (subs: xdr.SorobanAuthorizedInvocation[]) => {
+      const authEntry = new xdr.SorobanAuthorizationEntry({
+        credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+        rootInvocation: new xdr.SorobanAuthorizedInvocation({
+          function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(openIc),
+          subInvocations: subs,
+        }),
+      });
+      const opWithAuth = xdr.Operation.fromXDR(openOp.toXDR());
+      (opWithAuth as unknown as { body: { invokeHostFunctionOp: { auth: xdr.SorobanAuthorizationEntry[] } } })
+        .body.invokeHostFunctionOp.auth = [authEntry];
+      return new TransactionBuilder(new Account(funder, "1"), {
+        fee: "100000",
+        networkPassphrase: Networks.TESTNET,
+      })
+        .addOperation(opWithAuth)
+        .setTimeout(30)
+        .build();
+    };
+
+    const allowedContracts = new Set([factoryId, xlmToken]);
+    const policy = { maxAmountUnits: deposit, maxTransferCount: 1 };
+
+    // Valid Factory::open -> newChannel::__constructor -> token::transfer(deposit) MUST pass
+    const validTx = buildTxWithAuth([
+      new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(ctorIc),
+        subInvocations: [
+          new xdr.SorobanAuthorizedInvocation({
+            function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(transferIc),
+            subInvocations: [],
+          }),
+        ],
+      }),
+    ]);
+    expect(() => verifyPreparedTransactionBeforeSign(validTx, allowedContracts, policy)).not.toThrow();
+
+    // Multiple __constructor sub-invocations MUST throw
+    const dupCtorTx = buildTxWithAuth([
+      new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(ctorIc),
+        subInvocations: [],
+      }),
+      new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(ctorIc),
+        subInvocations: [],
+      }),
+    ]);
+    expect(() => verifyPreparedTransactionBeforeSign(dupCtorTx, allowedContracts, policy)).toThrow(
+      /multiple __constructor/i,
+    );
   });
 });

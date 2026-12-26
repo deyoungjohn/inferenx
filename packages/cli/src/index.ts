@@ -5,3 +5,4 @@ export * from "./stellar-keys.js";
 export * from "./wallet.js";
 export * from "./checkout-cmd.js";
 export * from "./agent.js";
+export * from "./proxy.js";

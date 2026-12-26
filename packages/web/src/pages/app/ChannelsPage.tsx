@@ -1,4 +1,5 @@
-import { CheckCircle2, ExternalLink, ShieldAlert } from "lucide-react";
+import { encodeAgentToken } from "@inferenx/shared/agent-token";
+import { Check, CheckCircle2, Copy, ExternalLink, KeyRound, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
@@ -47,6 +48,36 @@ export function ChannelsPage() {
   const [actionBusy, setActionBusy] = useState<"settle" | "close" | "close_start" | "refund" | null>(
     null,
   );
+  const [copiedMode, setCopiedMode] = useState<"token" | "proxy" | null>(null);
+
+  const canExportAgentToken = Boolean(
+    status &&
+      status.status === "OPEN" &&
+      session?.commitmentSecret &&
+      session.channelId === status.channelId,
+  );
+
+  async function handleCopyAgentToken(kind: "token" | "proxy") {
+    if (!status || !session?.commitmentSecret) return;
+    try {
+      const token = encodeAgentToken({
+        network,
+        gatewayUrl,
+        channelId: status.channelId,
+        assetCode: status.assetCode || (network === "mainnet" ? "USDC" : "XLM"),
+        commitmentSecret: session.commitmentSecret,
+      });
+      const text =
+        kind === "token"
+          ? token
+          : `INFERENX_AGENT_TOKEN="${token}" npx -y @inferenx/cli proxy --port 4020`;
+      await navigator.clipboard.writeText(text);
+      setCopiedMode(kind);
+      window.setTimeout(() => setCopiedMode((prev) => (prev === kind ? null : prev)), 2500);
+    } catch {
+      setError("Could not write to clipboard. Check browser clipboard permissions.");
+    }
+  }
   const [message, setMessage] = useState<string | null>(null);
   const [lastTxUrl, setLastTxUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -448,6 +479,29 @@ export function ChannelsPage() {
               </button>
               <button
                 type="button"
+                disabled={!canExportAgentToken}
+                title={
+                  canExportAgentToken
+                    ? "Copy a scoped Agent Token (channelId + commitment key) for CLI, local proxy, or GitHub Actions"
+                    : "Available for open channels created or attached with a commitment secret in this session"
+                }
+                onClick={() => void handleCopyAgentToken("token")}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-40"
+              >
+                {copiedMode === "token" ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-success" />
+                    Copied Agent Token
+                  </>
+                ) : (
+                  <>
+                    <KeyRound className="h-3.5 w-3.5" />
+                    Copy Agent Token
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
                 disabled={actionBusy !== null || status.status === "CLOSED"}
                 onClick={() => void handleAction("close")}
                 className="inline-flex h-8 items-center rounded-full bg-[var(--red-3)] px-4 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821] disabled:opacity-50"
@@ -455,6 +509,67 @@ export function ChannelsPage() {
                 {actionBusy === "close" ? "Closing…" : "Close channel"}
               </button>
             </div>
+
+            {/* Scoped Agent Handoff (CLI, Local Proxy, Python & GitHub Actions) */}
+            <details className="mt-5 border-t border-line-subtle pt-4 text-[12px] text-fg-secondary">
+              <summary className="cursor-pointer font-medium text-fg-secondary hover:text-fg">
+                Agent handoff: CLI, local proxy &amp; GitHub Actions
+              </summary>
+              <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <p className="text-muted">
+                    Export a scoped <span className="font-medium text-fg">Agent Token</span> containing
+                    only this channel&apos;s commitment key. Paste it into{" "}
+                    <span className="font-medium text-fg">INFERENX_AGENT_TOKEN</span> for{" "}
+                    <span className="font-medium text-fg">inferenx proxy</span>, Python{" "}
+                    <span className="font-medium text-fg">InferenxTransport.from_agent_token()</span>,
+                    or GitHub Actions Secrets.
+                  </p>
+                  <p className="text-[11.5px] text-fg-secondary">
+                    Cryptographically spend-capped to this channel&apos;s deposit — it can never drain
+                    your parent wallet.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!canExportAgentToken}
+                    onClick={() => void handleCopyAgentToken("token")}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-4 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-40"
+                  >
+                    {copiedMode === "token" ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        Token copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy Agent Token
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canExportAgentToken}
+                    onClick={() => void handleCopyAgentToken("proxy")}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-40"
+                  >
+                    {copiedMode === "proxy" ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-success" />
+                        Command copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy proxy command
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </details>
 
             {/* Collapsible Emergency Exit (auto-open when a dispute is active) */}
             <details

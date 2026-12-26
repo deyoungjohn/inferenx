@@ -90,8 +90,8 @@ export const MAINNET_STABLECOINS: readonly AssetMetadata[] = [
     allowlisted: true,
     hasClawback: false,
     hasAuthRequired: false,
-    // R6-6: Disabled by default on Mainnet until EUR/USD FX conversion is implemented
-    enabled: false,
+    // R6-6: Dynamically converted via Stellar Mainnet EURC/USDC DEX FX oracle with staleness guard
+    enabled: true,
   },
   {
     code: "USDe",
@@ -105,7 +105,22 @@ export const MAINNET_STABLECOINS: readonly AssetMetadata[] = [
     hasAuthRequired: false,
     enabled: true,
   },
+  {
+    code: "XLM",
+    name: "Stellar Lumens (XLM)",
+    network: "mainnet",
+    contractId: "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+    issuer: "",
+    decimals: UNITS_DECIMALS,
+    allowlisted: true,
+    hasClawback: false,
+    hasAuthRequired: false,
+    // Dynamically converted via Stellar Mainnet XLM/USDC DEX FX oracle with staleness guard
+    enabled: true,
+  },
 ] as const;
+
+export const MAINNET_ASSETS = MAINNET_STABLECOINS;
 
 export const TESTNET_ASSETS: readonly AssetMetadata[] = [
   {

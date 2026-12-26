@@ -1,5 +1,9 @@
 import { randomBytes } from "node:crypto";
-import type { L1Network } from "@inferenx/shared";
+import {
+  MAINNET_STABLECOINS,
+  TESTNET_ASSETS,
+  type L1Network,
+} from "@inferenx/shared";
 import {
   Account,
   Address,
@@ -421,10 +425,206 @@ export function getL1ExpertContractUrl(network: L1Network, contractId: string): 
   return `https://stellar.expert/explorer/${seg}/contract/${contractId}`;
 }
 
+
+const MAX_PREPARED_TX_FEE_STROOPS = 5_000_000n; // 0.50 XLM hard cap against malicious RPC fee inflation
+
+/**
+ * Verifies a transaction returned by `server.prepareTransaction()` before signing:
+ * - Caps total fee (`<= MAX_PREPARED_TX_FEE_STROOPS`) to block RPC resource-fee inflation
+ * - Ensures at most 1 operation and, when `allowedContracts` is provided, every Soroban
+ *   auth invocation targets only an expected contract ID (blocking injected unauthorized calls).
+ */
+interface AuthInvocationLike {
+  function?: unknown;
+  fn?: unknown;
+  subInvocations?: unknown;
+}
+
+interface AuthFunctionLike {
+  type?: string;
+  switch?: () => { name?: string };
+  contractFn?: unknown;
+}
+
+export interface PreparedTxTransferPolicy {
+  /** Maximum total SEP-41 transfer amount (in base units) permitted across auth sub-invocations. */
+  maxAmountUnits: bigint;
+  /** Maximum number of SEP-41 `transfer` sub-invocations permitted (default 1). */
+  maxTransferCount?: number;
+}
+
+const DISALLOWED_TOKEN_AUTH_FNS = new Set(["approve", "transfer_from", "burn", "burn_from"]);
+
+function unwrapField<T>(val: T | (() => T)): T {
+  return typeof val === "function" ? (val as () => T)() : val;
+}
+
+function decodeXdrSymbol(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  if (raw instanceof Uint8Array) return Buffer.from(raw).toString("utf8");
+  return String(raw ?? "");
+}
+
+function assertAllowedAuthInvocation(
+  invocation: unknown,
+  allowedContracts: Set<string>,
+  transferPolicy: PreparedTxTransferPolicy | undefined,
+  transferState: { count: number; totalUnits: bigint },
+  depth = 0,
+): void {
+  if (depth > 8) {
+    throw new Error("Prepared transaction Soroban auth invocation tree exceeds max nesting depth.");
+  }
+  if (!invocation || typeof invocation !== "object") {
+    throw new Error("Prepared transaction contains malformed Soroban auth invocation.");
+  }
+  const invObj = invocation as AuthInvocationLike;
+  const rawFn = invObj.function !== undefined ? unwrapField(invObj.function) : unwrapField(invObj.fn);
+  if (!rawFn || typeof rawFn !== "object") {
+    throw new Error("Prepared transaction Soroban auth invocation is missing function descriptor.");
+  }
+  const fnObj = rawFn as AuthFunctionLike;
+  const fnType = fnObj.type ?? fnObj.switch?.()?.name;
+  if (fnType !== "sorobanAuthorizedFunctionTypeContractFn") {
+    throw new Error(
+      `Prepared transaction contains unauthorized Soroban auth function type (${String(fnType ?? "unknown")}).`,
+    );
+  }
+  const rawContractFn = unwrapField(fnObj.contractFn);
+  if (!rawContractFn || typeof rawContractFn !== "object") {
+    throw new Error("Prepared transaction Soroban auth contractFn payload is missing.");
+  }
+  const contractFnObj = rawContractFn as {
+    contractAddress?: unknown;
+    functionName?: unknown;
+    args?: unknown;
+  };
+  const rawAddr = unwrapField(contractFnObj.contractAddress);
+  if (!rawAddr) {
+    throw new Error("Prepared transaction Soroban auth contractAddress is missing.");
+  }
+  const contractId = Address.fromScAddress(
+    rawAddr as Parameters<typeof Address.fromScAddress>[0],
+  ).toString();
+  if (!allowedContracts.has(contractId)) {
+    throw new Error(
+      `Prepared transaction authorizes unexpected contract ${contractId} (allowed: ${Array.from(allowedContracts).join(", ")}).`,
+    );
+  }
+
+  if (transferPolicy) {
+    const fnName = decodeXdrSymbol(unwrapField(contractFnObj.functionName));
+    if (DISALLOWED_TOKEN_AUTH_FNS.has(fnName)) {
+      throw new Error(
+        `Prepared transaction authorizes disallowed token function "${fnName}" on ${contractId}.`,
+      );
+    }
+    if (fnName === "transfer") {
+      transferState.count += 1;
+      const maxCount = transferPolicy.maxTransferCount ?? 1;
+      if (transferState.count > maxCount) {
+        throw new Error(
+          `Prepared transaction authorizes too many token transfer calls (${transferState.count} > ${maxCount}).`,
+        );
+      }
+      const rawArgs = unwrapField(contractFnObj.args);
+      if (!Array.isArray(rawArgs) || rawArgs.length !== 3) {
+        throw new Error(
+          `Prepared transaction transfer auth has unexpected argument count (${Array.isArray(rawArgs) ? rawArgs.length : "none"}; expected 3).`,
+        );
+      }
+      const amountUnits = BigInt(
+        scValToNative(rawArgs[2] as Parameters<typeof scValToNative>[0]),
+      );
+      if (amountUnits <= 0n) {
+        throw new Error(
+          `Prepared transaction transfer auth has non-positive amount (${amountUnits.toString()}).`,
+        );
+      }
+      transferState.totalUnits += amountUnits;
+      if (transferState.totalUnits > transferPolicy.maxAmountUnits) {
+        throw new Error(
+          `Prepared transaction transfer auth amount (${transferState.totalUnits.toString()} units) exceeds cap (${transferPolicy.maxAmountUnits.toString()} units).`,
+        );
+      }
+    }
+  }
+
+  const rawSubs = unwrapField(invObj.subInvocations);
+  if (Array.isArray(rawSubs)) {
+    for (const sub of rawSubs) {
+      assertAllowedAuthInvocation(sub, allowedContracts, transferPolicy, transferState, depth + 1);
+    }
+  }
+}
+
+export function verifyPreparedTransactionBeforeSign(
+  prepared: ReturnType<TransactionBuilder["build"]>,
+  allowedContracts?: Set<string>,
+  transferPolicy?: PreparedTxTransferPolicy,
+): void {
+  const feeStroops = BigInt(prepared.fee);
+  if (feeStroops > MAX_PREPARED_TX_FEE_STROOPS) {
+    throw new Error(
+      `Prepared transaction fee (${feeStroops.toString()} stroops) exceeds safety cap (${MAX_PREPARED_TX_FEE_STROOPS.toString()} stroops).`,
+    );
+  }
+  if (prepared.operations.length !== 1) {
+    throw new Error(
+      `Prepared transaction has unexpected operation count (${prepared.operations.length}); expected 1.`,
+    );
+  }
+  if (allowedContracts && allowedContracts.size > 0) {
+    const envelope = prepared.toEnvelope();
+    const xdrOps =
+      envelope.type === "envelopeTypeTx"
+        ? envelope.v1.tx.operations
+        : envelope.type === "envelopeTypeTxV0"
+          ? envelope.v0.tx.operations
+          : [];
+    if (xdrOps.length !== 1) {
+      throw new Error(
+        `Prepared transaction envelope has unexpected operation count (${xdrOps.length}); expected 1.`,
+      );
+    }
+    const opBody = xdrOps[0]!.body;
+    if (opBody.type !== "invokeHostFunction") {
+      throw new Error(
+        `Prepared transaction has unexpected operation type (${opBody.type}); expected invokeHostFunction.`,
+      );
+    }
+    const hostFn = opBody.invokeHostFunctionOp.hostFunction;
+    if (hostFn.type !== "hostFunctionTypeInvokeContract") {
+      throw new Error(
+        `Prepared transaction hostFunction type (${hostFn.type}) is not hostFunctionTypeInvokeContract.`,
+      );
+    }
+    const targetContractId = Address.fromScAddress(hostFn.invokeContract.contractAddress).toString();
+    if (!allowedContracts.has(targetContractId)) {
+      throw new Error(
+        `Prepared transaction invokes unexpected contract ${targetContractId} (allowed: ${Array.from(allowedContracts).join(", ")}).`,
+      );
+    }
+    const authEntries = opBody.invokeHostFunctionOp.auth ?? [];
+    if (authEntries.length > 4) {
+      throw new Error(
+        `Prepared transaction contains excessive Soroban auth entries (${authEntries.length}).`,
+      );
+    }
+    const transferState = { count: 0, totalUnits: 0n };
+    for (const entry of authEntries) {
+      const root = unwrapField((entry as { rootInvocation?: unknown }).rootInvocation);
+      assertAllowedAuthInvocation(root, allowedContracts, transferPolicy, transferState, 0);
+    }
+  }
+}
+
 export async function submitContractOperation(
   net: RpcNetworkConfig,
   signer: Keypair,
   operation: ReturnType<Contract["call"]>,
+  allowedContracts?: Set<string>,
+  transferPolicy?: PreparedTxTransferPolicy,
   maxResourceFeeStroops: bigint = DEFAULT_MAX_RESOURCE_FEE_STROOPS,
 ): Promise<{ txHash: string; explorerUrl: string; returnValue?: unknown }> {
   const hostFunction = (
@@ -458,6 +658,7 @@ export async function submitContractOperation(
       return rpc.assembleTransaction(rawTx, sim).build();
     });
 
+    verifyPreparedTransactionBeforeSign(prepared, allowedContracts, transferPolicy);
     prepared.sign(signer);
     sendRes = await withRpcFallback(net, "sendTransaction", async (server) => {
       const res = await server.sendTransaction(prepared);
@@ -559,6 +760,7 @@ export async function buildSignedOpenChannelTx(params: {
     return rpc.assembleTransaction(rawTx, sim).build();
   });
 
+  verifyPreparedTransactionBeforeSign(prepared, new Set([params.factoryContractId, params.assetContractId]), { maxAmountUnits: params.initialDepositUnits, maxTransferCount: 1 });
   prepared.sign(params.funderKeypair);
   return { txXdr: prepared.toXDR(), salt };
 }
@@ -599,6 +801,8 @@ export async function openChannelOnChain(params: {
       nativeToScVal(params.initialDepositUnits, { type: "i128" }),
       nativeToScVal(params.refundWaitingPeriodLedgers, { type: "u32" }),
     ),
+    new Set([params.factoryContractId, params.assetContractId]),
+    { maxAmountUnits: params.initialDepositUnits, maxTransferCount: 1 },
   );
 
   const channelId = String(res.returnValue);
@@ -615,12 +819,22 @@ export async function topUpChannelOnChain(params: {
   channelId: string;
   funderKeypair: Keypair;
   amountUnits: bigint;
+  assetContractId?: string;
 }): Promise<{ txHash: string; explorerUrl: string }> {
   const ch = new Contract(params.channelId);
+  const knownAssets = params.net.network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
+  const allowedContracts = new Set<string>([
+    params.channelId,
+    ...(params.assetContractId
+      ? [params.assetContractId]
+      : knownAssets.map((a) => a.contractId)),
+  ]);
   const res = await submitContractOperation(
     params.net,
     params.funderKeypair,
     ch.call("top_up", nativeToScVal(params.amountUnits, { type: "i128" })),
+    allowedContracts,
+    { maxAmountUnits: params.amountUnits, maxTransferCount: 1 },
   );
   return { txHash: res.txHash, explorerUrl: res.explorerUrl };
 }
@@ -635,6 +849,8 @@ export async function closeStartOnChain(params: {
     params.net,
     params.funderKeypair,
     ch.call("close_start"),
+    new Set([params.channelId]),
+    { maxAmountUnits: 0n, maxTransferCount: 0 },
   );
   return { txHash: res.txHash, explorerUrl: res.explorerUrl };
 }
@@ -649,6 +865,8 @@ export async function refundChannelOnChain(params: {
     params.net,
     params.funderKeypair,
     ch.call("refund"),
+    new Set([params.channelId]),
+    { maxAmountUnits: 0n, maxTransferCount: 0 },
   );
   return { txHash: res.txHash, explorerUrl: res.explorerUrl };
 }

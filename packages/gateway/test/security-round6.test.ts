@@ -16,6 +16,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import { createGatewayApp } from "../src/app.js";
+import { FxRateUnavailableError, StellarDexFxService, convertUsdUnitsToAssetUnits } from "../src/fx.js";
 import {
   SponsoredOpenValidationError,
   validateSponsoredOpenTransaction,
@@ -311,10 +312,85 @@ describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
     expect(recent.length).toBe(0);
   });
 
-  it("R6-6: disables Mainnet EURC by default until EUR/USD FX conversion is implemented", () => {
+  it("R6-6: keeps Mainnet EURC enabled via Stellar Mainnet EURC/USDC DEX FX oracle with staleness guard", async () => {
     const eurc = MAINNET_STABLECOINS.find((a) => a.code === "EURC");
     expect(eurc).toBeDefined();
-    expect(eurc?.enabled).toBe(false);
-    expect(validateAssetForChannel(eurc!).valid).toBe(false);
+    expect(eurc?.enabled).toBe(true);
+    expect(validateAssetForChannel(eurc!).valid).toBe(true);
+
+    // 1 EURC = $1.10 USD -> $1.10 USD prompt costs 1.00 EURC
+    expect(convertUsdUnitsToAssetUnits(11_000_000n, 1.1)).toBe(10_000_000n);
+    // Anti-arbitrage: if EUR dips to $0.95 USD -> $0.95 USD prompt costs 1.00 EURC
+    expect(convertUsdUnitsToAssetUnits(9_500_000n, 0.95)).toBe(10_000_000n);
+
+    // Verify StellarDexFxService parses Horizon strict-send, caches within TTL, and fails closed past maxStaleMs
+    let now = 1_000_000;
+    let shouldFail = false;
+    const fx = new StellarDexFxService({
+      cacheTtlMs: 60_000,
+      maxStaleMs: 120_000,
+      nowFn: () => now,
+      fetchFn: (async () => {
+        if (shouldFail) {
+          return new Response("down", { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({ _embedded: { records: [{ destination_amount: "108.5000000" }] } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+
+    const q1 = await fx.getUsdPerAsset("EURC", "mainnet");
+    expect(q1.source).toBe("stellar-mainnet-dex");
+    expect(q1.usdPerAsset).toBeCloseTo(1.085, 6);
+
+    // Horizon fails within maxStaleMs -> serves cached rate
+    shouldFail = true;
+    now += 90_000;
+    const q2 = await fx.getUsdPerAsset("EURC", "mainnet");
+    expect(q2.usdPerAsset).toBeCloseTo(1.085, 6);
+
+    // Past maxStaleMs -> fails closed with FX_RATE_STALE (never falls back to 1:1)
+    now += 60_000;
+    await expect(fx.getUsdPerAsset("EURC", "mainnet")).rejects.toThrow(FxRateUnavailableError);
+
+    // Mainnet native XLM rail uses the same keyless Horizon DEX/AMM FX oracle
+    const xlm = MAINNET_STABLECOINS.find((a) => a.code === "XLM");
+    expect(xlm).toBeDefined();
+    expect(xlm?.contractId).toBe("CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA");
+    expect(xlm?.enabled).toBe(true);
+    expect(validateAssetForChannel(xlm!).valid).toBe(true);
+    // 1 XLM = $0.25 USD -> $1.00 USD prompt costs 4.00 XLM
+    expect(convertUsdUnitsToAssetUnits(10_000_000n, 0.25)).toBe(40_000_000n);
+
+    const xlmFx = new StellarDexFxService({
+      fetchFn: (async (url: string | URL | Request) => {
+        const href = String(url);
+        expect(href).toContain("source_asset_type=native");
+        return new Response(
+          JSON.stringify({ _embedded: { records: [{ destination_amount: "1250.0000000" }] } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+    const xlmQuote = await xlmFx.getUsdPerAsset("XLM", "mainnet");
+    expect(xlmQuote.source).toBe("stellar-mainnet-dex");
+    expect(xlmQuote.usdPerAsset).toBeCloseTo(0.25, 6);
+
+    // Thin-book / dust-bid fallback rejection (MAIN-MED-1)
+    const dustFx = new StellarDexFxService({
+      fetchFn: (async (url: string | URL | Request) => {
+        const href = String(url);
+        if (href.includes("/paths/strict-send")) {
+          return new Response(JSON.stringify({ _embedded: { records: [] } }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({ bids: [{ price: "15.0", amount: "10.0" }] }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+    await expect(dustFx.getUsdPerAsset("XLM", "mainnet")).rejects.toThrow(FxRateUnavailableError);
   });
 });

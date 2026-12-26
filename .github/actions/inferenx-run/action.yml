@@ -1,0 +1,195 @@
+name: "Inferenx Spend-Capped AI Runner"
+description: "Run pay-per-token AI prompts or PR reviews in CI/CD backed by a cryptographically spend-capped Stellar Soroban MPP payment channel."
+branding:
+  icon: "shield"
+  color: "gray-dark"
+
+inputs:
+  agent-token:
+    description: "Portable scoped Inferenx Agent Token (ifx_tok_v1...) copied from inferenx.incepture.dev/app. Recommended: store in GitHub Secrets as INFERENX_AGENT_TOKEN."
+    required: false
+  channel-id:
+    description: "Soroban payment channel ID (C...) if not using agent-token."
+    required: false
+  commitment-secret:
+    description: "Scoped Ed25519 commitment secret (S...) if not using agent-token. Cannot drain the parent funder wallet."
+    required: false
+  mode:
+    description: "Execution mode: 'chat' (single prompt) or 'pr-review' (reviews current pull request diff)."
+    required: false
+    default: "chat"
+  prompt:
+    description: "Prompt text (required for mode='chat', optional custom review instructions for mode='pr-review')."
+    required: false
+    default: ""
+  model:
+    description: "OpenRouter model ID routed through Inferenx (e.g. openai/gpt-4o-mini, anthropic/claude-3.5-sonnet)."
+    required: false
+    default: "openai/gpt-4o-mini"
+  max-tokens:
+    description: "Maximum output tokens."
+    required: false
+    default: "1200"
+  max-cost-usd:
+    description: "Client-side per-run spend guardrail in USD (enforced in addition to the on-chain channel deposit cap)."
+    required: false
+    default: "0.25"
+  gateway-url:
+    description: "Optional gateway URL override (defaults to token's gatewayUrl or https://api.inferenx.incepture.dev)."
+    required: false
+    default: ""
+  network:
+    description: "Optional Stellar network override ('mainnet' | 'testnet')."
+    required: false
+    default: ""
+  post-pr-comment:
+    description: "When 'true' in pr-review mode, posts the review as a comment on the pull request (requires pull-requests: write)."
+    required: false
+    default: "false"
+  max-diff-chars:
+    description: "Maximum PR diff characters sent to the model in pr-review mode."
+    required: false
+    default: "24000"
+  cli-version:
+    description: "Exact pinned @inferenx/cli npm version to execute (never executes code from the checked-out PR workspace)."
+    required: false
+    default: "0.1.0"
+  node-version:
+    description: "Node.js version to run the Inferenx CLI."
+    required: false
+    default: "22.14.0"
+
+outputs:
+  response:
+    description: "Model response text returned by Inferenx."
+    value: ${{ steps.run.outputs.response }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Run spend-capped Inferenx inference
+      id: run
+      shell: bash
+      env:
+        INFERENX_AGENT_TOKEN: ${{ inputs.agent-token }}
+        INFERENX_CHANNEL_ID: ${{ inputs.channel-id }}
+        INFERENX_COMMITMENT_SECRET: ${{ inputs.commitment-secret }}
+        INFERENX_MODE: ${{ inputs.mode }}
+        INFERENX_PROMPT: ${{ inputs.prompt }}
+        INFERENX_MODEL: ${{ inputs.model }}
+        INFERENX_MAX_TOKENS: ${{ inputs.max-tokens }}
+        INFERENX_MAX_COST_USD: ${{ inputs.max-cost-usd }}
+        INFERENX_GATEWAY_URL: ${{ inputs.gateway-url }}
+        INFERENX_NETWORK: ${{ inputs.network }}
+        INFERENX_MAX_DIFF_CHARS: ${{ inputs.max-diff-chars }}
+        INFERENX_POST_PR_COMMENT: ${{ inputs.post-pr-comment }}
+        INFERENX_CLI_VERSION: ${{ inputs.cli-version }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+
+        if [ -z "${INFERENX_AGENT_TOKEN:-}" ] && { [ -z "${INFERENX_CHANNEL_ID:-}" ] || [ -z "${INFERENX_COMMITMENT_SECRET:-}" ]; }; then
+          echo "::error::Provide either 'agent-token' or both 'channel-id' and 'commitment-secret'."
+          exit 1
+        fi
+
+        # Validate pinned CLI version (strict semver only, never mutable tags like @latest)
+        if ! [[ "${INFERENX_CLI_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::cli-version must be an exact semver (e.g. 0.1.0), not a mutable tag."
+          exit 1
+        fi
+
+        # Mask the decoded commitmentSecret inside INFERENX_AGENT_TOKEN so it can never leak into logs
+        if [ -n "${INFERENX_AGENT_TOKEN:-}" ]; then
+          node -e '
+            const raw = (process.env.INFERENX_AGENT_TOKEN || "").trim();
+            if (!raw.startsWith("ifx_tok_v1.")) process.exit(0);
+            try {
+              const b64 = raw.slice("ifx_tok_v1.".length).replace(/-/g, "+").replace(/_/g, "/");
+              const parsed = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
+              if (typeof parsed.commitmentSecret === "string" && parsed.commitmentSecret.length > 8) {
+                console.log("::add-mask::" + parsed.commitmentSecret);
+              }
+            } catch {}
+          '
+        fi
+
+        # Convert max-cost-usd to 7-decimal Stellar base units safely using Node
+        MAX_COST_UNITS=$(node -e '
+          const v = Number(process.env.INFERENX_MAX_COST_USD || "0.25");
+          if (!Number.isFinite(v) || v <= 0) { console.error("Invalid max-cost-usd"); process.exit(1); }
+          console.log(String(Math.ceil(v * 1e7)));
+        ')
+
+        PROMPT_TEXT="${INFERENX_PROMPT:-}"
+        if [ "$INFERENX_MODE" = "pr-review" ]; then
+          BASE_REF="${GITHUB_BASE_REF:-main}"
+          git fetch --no-tags --depth=1 origin "$BASE_REF" >/dev/null 2>&1 || true
+          DIFF=$(git diff "origin/${BASE_REF}...HEAD" -- ':!pnpm-lock.yaml' ':!package-lock.json' ':!yarn.lock' | head -c "${INFERENX_MAX_DIFF_CHARS:-24000}" || true)
+          if [ -z "$DIFF" ]; then
+            echo "No diff found against origin/${BASE_REF}; skipping review."
+            echo "response=No diff to review." >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          EXTRA="${PROMPT_TEXT:-Focus on correctness bugs, security regressions, edge cases, and missing tests. Be concise and cite file paths and line numbers.}"
+          PROMPT_TEXT=$(printf "Review this pull request diff.\n\nInstructions: %s\n\nDiff:\n\`\`\`diff\n%s\n\`\`\`" "$EXTRA" "$DIFF")
+        fi
+
+        if [ -z "$PROMPT_TEXT" ]; then
+          echo "::error::Input 'prompt' is required when mode='chat'."
+          exit 1
+        fi
+
+        # Never pass commitment secrets on argv; CLI reads INFERENX_AGENT_TOKEN / INFERENX_COMMITMENT_SECRET from env
+        ARGS=(chat "$PROMPT_TEXT" --model "$INFERENX_MODEL" --max-tokens "$INFERENX_MAX_TOKENS" --max-cost-units "$MAX_COST_UNITS")
+        if [ -n "${INFERENX_GATEWAY_URL:-}" ]; then
+          ARGS+=(--gateway "$INFERENX_GATEWAY_URL")
+        fi
+        if [ -n "${INFERENX_NETWORK:-}" ]; then
+          ARGS+=(--network "$INFERENX_NETWORK")
+        fi
+        if [ -n "${INFERENX_CHANNEL_ID:-}" ]; then
+          ARGS+=(--channel "$INFERENX_CHANNEL_ID")
+        fi
+
+        # Never execute code from the untrusted checked-out PR workspace ($GITHUB_WORKSPACE).
+        # Always run the exact pinned @inferenx/cli npm version.
+        OUT_FILE=$(mktemp)
+        npx -y "@inferenx/cli@${INFERENX_CLI_VERSION}" "${ARGS[@]}" > "$OUT_FILE"
+
+        # Use a cryptographic per-run delimiter to prevent $GITHUB_OUTPUT heredoc injection
+        EOF_DELIM="INFERENX_$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"
+        {
+          echo "response<<${EOF_DELIM}"
+          cat "$OUT_FILE"
+          echo ""
+          echo "${EOF_DELIM}"
+        } >> "$GITHUB_OUTPUT"
+
+        if [ "$INFERENX_MODE" = "pr-review" ] && [ "$INFERENX_POST_PR_COMMENT" = "true" ] && [ -n "${GITHUB_EVENT_PATH:-}" ]; then
+          PR_NUMBER=$(node -e '
+            const fs = require("node:fs");
+            const ev = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+            console.log(ev.pull_request?.number ?? "");
+          ')
+          if [ -n "$PR_NUMBER" ]; then
+            BODY_FILE=$(mktemp)
+            {
+              echo "### Inferenx Spend-Capped PR Review"
+              echo ""
+              cat "$OUT_FILE"
+              echo ""
+              echo "---"
+              echo "_Metered over a cryptographically spend-capped Stellar Soroban MPP channel via [Inferenx](https://inferenx.incepture.dev)._"
+            } > "$BODY_FILE"
+            gh pr comment "$PR_NUMBER" --body-file "$BODY_FILE"
+            rm -f "$BODY_FILE"
+          fi
+        fi
+
+        rm -f "$OUT_FILE"

@@ -3,6 +3,8 @@ import { InferenxClient } from "@inferenx/sdk-client";
 import {
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
+  decodeAgentToken,
+  encodeAgentToken,
   formatBaseUnitsToDecimal,
   parseDecimalToUnits,
   type L1Network,
@@ -10,7 +12,8 @@ import {
 import { Keypair } from "@stellar/stellar-sdk";
 import { runAgentCommand } from "./agent.js";
 import { runCheckoutCommand } from "./checkout-cmd.js";
-import { defaultSessionPath, loadSession, saveSession } from "./session.js";
+import { startInferenxProxy } from "./proxy.js";
+import { defaultSessionPath, loadSession, saveSession, type CliSessionState } from "./session.js";
 import { runWalletCommand } from "./wallet.js";
 
 export interface CliIo {
@@ -113,11 +116,16 @@ function printHelp(io: CliIo): void {
       "                                                       Manage policy-enforced Soroban AgentWallet smart accounts",
       "  agent    run \"<goal>\" [--workspace <dir>] [--wallet C...] [--out report.md]",
       "                                                       Run the autonomous tool-using agent over Inferenx MPP",
+      "  proxy    [--port 4020] [--host 127.0.0.1] [--api-key <token>] [--passthrough-mpp]",
+      "                                                       Start local OpenAI-compatible proxy (Cursor/Cline/Aider/n8n)",
+      "  import-token <ifx_tok_v1...>                         Import scoped Agent Token into local session.json",
+      "  export-token                                         Export active channel as a scoped Agent Token",
       "",
       "Global options:",
       "  --gateway <url>      Gateway base URL (default: $INFERENX_GATEWAY_URL or http://localhost:8787)",
       "  --network <net>      Stellar network: testnet | mainnet",
-      "  --session <path>     Session file path (default: ~/.inferenx/session.json)",
+      "  --session <path>     Session file path (default: OS config dir or $INFERENX_SESSION_FILE)",
+      "  --token <token>      Scoped Agent Token (or $INFERENX_AGENT_TOKEN env var; no session file needed)",
       "",
     ].join("\n"),
   );
@@ -150,7 +158,61 @@ export async function runCli(
   }
 
   const sessionPath = getStringFlag(flags, "session") ?? defaultSessionPath();
-  const rawSaved = loadSession(sessionPath);
+
+  const readTokenInput = (positional?: string): string => {
+    const fileFlag = getStringFlag(flags, "token-file");
+    if (fileFlag) {
+      return readFileSync(fileFlag, "utf8").trim();
+    }
+    const cliFlag = getStringFlag(flags, "token");
+    if (positional || cliFlag) {
+      io.stderr(
+        "[inferenx] Warning: passing an Agent Token via CLI argv can expose your scoped commitment secret in shell history or process listings. Prefer INFERENX_AGENT_TOKEN or --token-file.\n",
+      );
+      return (positional ?? cliFlag ?? "").trim();
+    }
+    return (process.env.INFERENX_AGENT_TOKEN ?? "").trim();
+  };
+
+  if (command === "import-token") {
+    const rawToken = readTokenInput(positionals[0]);
+    if (!rawToken) {
+      throw new Error("Provide a scoped Agent Token: inferenx import-token ifx_tok_v1...");
+    }
+    const decoded = decodeAgentToken(rawToken);
+    saveSession(
+      {
+        gatewayUrl: decoded.gatewayUrl,
+        network: decoded.network,
+        channelId: decoded.channelId,
+        assetCode: decoded.assetCode,
+        commitmentSecret: decoded.commitmentSecret,
+        updatedAt: new Date().toISOString(),
+      },
+      sessionPath,
+    );
+    io.stdout(`Imported scoped Inferenx Agent Token for ${decoded.channelId} (${decoded.network} · ${decoded.assetCode})\n`);
+    io.stdout(`  Gateway: ${decoded.gatewayUrl}\n`);
+    io.stdout(`  Session: ${sessionPath}\n`);
+    return 0;
+  }
+
+  const rawTokenInput = readTokenInput();
+  const tokenSession: CliSessionState | null = rawTokenInput
+    ? (() => {
+        const d = decodeAgentToken(rawTokenInput);
+        return {
+          gatewayUrl: d.gatewayUrl,
+          network: d.network,
+          channelId: d.channelId,
+          assetCode: d.assetCode,
+          commitmentSecret: d.commitmentSecret,
+          updatedAt: new Date().toISOString(),
+        };
+      })()
+    : null;
+
+  const rawSaved = tokenSession ?? loadSession(sessionPath);
   const explicitNet = getStringFlag(flags, "network");
   const saved = explicitNet && rawSaved?.network && rawSaved.network !== explicitNet ? null : rawSaved;
 
@@ -379,6 +441,29 @@ export async function runCli(
     return 0;
   }
 
+  if (command === "export-token") {
+    const commitmentSecret = readSecretFlagOrFile(
+      flags,
+      "commitment-secret",
+      "commitment-secret-file",
+      "INFERENX_COMMITMENT_SECRET",
+      saved?.commitmentSecret ?? "",
+      io.stderr,
+    );
+    if (!channelId || !commitmentSecret) {
+      throw new Error("No active channel + commitment secret to export. Run `inferenx open` or pass --channel and --commitment-secret.");
+    }
+    const token = encodeAgentToken({
+      network,
+      gatewayUrl,
+      channelId,
+      assetCode: saved?.assetCode ?? (network === "mainnet" ? "USDC" : "XLM"),
+      commitmentSecret,
+    });
+    io.stdout(token + "\n");
+    return 0;
+  }
+
   if (command === "chat") {
     const prompt = positionals.join(" ").trim();
     if (!prompt) {
@@ -408,12 +493,35 @@ export async function runCli(
         ]
       : [{ role: "user" as const, content: prompt }];
 
+    const maxCostUnitsPerRequest = getStringFlag(flags, "max-cost-units")
+      ? BigInt(getStringFlag(flags, "max-cost-units")!)
+      : undefined;
+    const maxDeltaUnitsPerCheckpoint = getStringFlag(flags, "max-delta-units")
+      ? BigInt(getStringFlag(flags, "max-delta-units")!)
+      : undefined;
+
+    let expectedGatewayPublicKey =
+      getStringFlag(flags, "gateway-public-key") ?? process.env.GATEWAY_RECIPIENT_PUBLIC_KEY?.trim() ?? undefined;
+    if (!expectedGatewayPublicKey) {
+      try {
+        const health = (await client.getHealth()) as { gatewayRecipientPublicKey?: string };
+        if (typeof health.gatewayRecipientPublicKey === "string") {
+          expectedGatewayPublicKey = health.gatewayRecipientPublicKey;
+        }
+      } catch {
+        // Best-effort health lookup; receipt verification will still check embedded key
+      }
+    }
+
     const result = await client.chatCompletionsStream({
       channelId,
       commitmentKeypair: Keypair.fromSecret(commitmentSecret),
       model,
       messages,
       maxTokens,
+      expectedGatewayPublicKey,
+      maxCostUnitsPerRequest,
+      maxDeltaUnitsPerCheckpoint,
       onToken: (tok) => io.stdout(tok),
       onCheckpoint: (cp) => {
         io.stderr(
@@ -561,6 +669,92 @@ export async function runCli(
     }
 
     io.stdout(`Run \`inferenx dispute --wait\` or call refund() once refund_waiting_period elapses.\n`);
+    return 0;
+  }
+
+  if (command === "proxy") {
+    const commitmentSecret = readSecretFlagOrFile(
+      flags,
+      "commitment-secret",
+      "commitment-secret-file",
+      "INFERENX_COMMITMENT_SECRET",
+      saved?.commitmentSecret ?? "",
+      io.stderr,
+    );
+    if (!commitmentSecret) {
+      throw new Error(
+        "Missing commitment secret. Run `inferenx open` first, or set INFERENX_COMMITMENT_SECRET / --commitment-secret-file.",
+      );
+    }
+
+    const host = getStringFlag(flags, "host", "127.0.0.1")!;
+    const portRaw = getStringFlag(flags, "port", "4020")!;
+    const port = Number(portRaw);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`Invalid --port value: ${portRaw}`);
+    }
+    const apiKey =
+      getStringFlag(flags, "api-key") ?? process.env.INFERENX_PROXY_API_KEY?.trim() ?? undefined;
+    const allowRemote = Boolean(flags["allow-remote"]);
+    const passthroughMpp = Boolean(flags["passthrough-mpp"]);
+    const maxCostUnitsPerRequest = getStringFlag(flags, "max-cost-units")
+      ? BigInt(getStringFlag(flags, "max-cost-units")!)
+      : undefined;
+    const maxDeltaUnitsPerCheckpoint = getStringFlag(flags, "max-delta-units")
+      ? BigInt(getStringFlag(flags, "max-delta-units")!)
+      : undefined;
+
+    const corsOrigins = getStringFlag(flags, "cors-origin")
+      ?.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    let expectedGatewayPublicKey =
+      getStringFlag(flags, "gateway-public-key") ?? process.env.GATEWAY_RECIPIENT_PUBLIC_KEY?.trim() ?? undefined;
+    if (!expectedGatewayPublicKey) {
+      try {
+        const health = (await client.getHealth()) as { gatewayRecipientPublicKey?: string };
+        if (typeof health.gatewayRecipientPublicKey === "string") {
+          expectedGatewayPublicKey = health.gatewayRecipientPublicKey;
+        }
+      } catch {
+        // Ignore if gateway /health is temporarily unreachable
+      }
+    }
+
+    const running = await startInferenxProxy({
+      client,
+      gatewayUrl,
+      network,
+      channelId,
+      assetCode: saved?.assetCode ?? (network === "mainnet" ? "USDC" : "XLM"),
+      commitmentKeypair: Keypair.fromSecret(commitmentSecret),
+      host,
+      port,
+      allowRemote,
+      apiKey,
+      corsOrigins,
+      expectedGatewayPublicKey,
+      passthroughMpp,
+      maxCostUnitsPerRequest,
+      maxDeltaUnitsPerCheckpoint,
+      log: io.stderr,
+    });
+
+    io.stdout(`Inferenx local OpenAI-compatible proxy listening on ${running.baseUrl}/v1\n`);
+    io.stdout(`  Gateway:  ${gatewayUrl} (${network})\n`);
+    io.stdout(`  Channel:  ${channelId}\n`);
+    io.stdout(`  Session:  ${sessionPath}\n`);
+    io.stdout(`  Usage:    export OPENAI_BASE_URL=${running.baseUrl}/v1\n`);
+    io.stdout(`            export OPENAI_API_KEY=${apiKey ? "<your-proxy-api-key>" : running.apiKey}\n`);
+    io.stdout(`Press Ctrl+C to stop.\n`);
+
+    await new Promise<void>((resolve) => {
+      const shutdown = () => {
+        void running.close().finally(() => resolve());
+      };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
+    });
     return 0;
   }
 

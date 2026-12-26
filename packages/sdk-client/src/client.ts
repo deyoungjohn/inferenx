@@ -1,5 +1,6 @@
 import {
   MppCheckpointEventSchema,
+  SignedMppReceiptSchema,
   signChannelAuthHeaders,
   verifyReceipt,
   type ChatContentPart,
@@ -782,6 +783,7 @@ export class InferenxClient {
     channelId: string;
     commitmentKeypair: Keypair;
     mode?: "stream-checkpoint" | "turn-based";
+    expectedGatewayPublicKey?: string;
     maxCostUnitsPerRequest?: bigint;
     maxDeltaUnitsPerCheckpoint?: bigint;
   }): typeof fetch {
@@ -819,9 +821,28 @@ export class InferenxClient {
         return { ...init, headers };
       };
 
+      const verifyReceiptHeader = (res: Response): Response => {
+        if (!params.expectedGatewayPublicKey) return res;
+        const rawReceipt = res.headers.get("x-inferenx-receipt");
+        if (!rawReceipt) return res;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(rawReceipt);
+        } catch {
+          throw new Error("Gateway returned malformed x-inferenx-receipt header.");
+        }
+        const checked = SignedMppReceiptSchema.safeParse(parsed);
+        if (!checked.success || !verifyReceipt(checked.data, params.expectedGatewayPublicKey)) {
+          throw new Error(
+            `Gateway x-inferenx-receipt signature failed verification against pinned key ${params.expectedGatewayPublicKey}.`,
+          );
+        }
+        return res;
+      };
+
       const firstRes = await this.fetchImpl(input, buildInit());
       if (firstRes.status !== 402) {
-        return firstRes;
+        return verifyReceiptHeader(firstRes);
       }
 
       const challenge = (await firstRes.json()) as {
@@ -851,7 +872,7 @@ export class InferenxClient {
         params.commitmentKeypair,
       );
 
-      return this.fetchImpl(input, buildInit());
+      return verifyReceiptHeader(await this.fetchImpl(input, buildInit()));
     };
   }
 }

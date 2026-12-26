@@ -1,6 +1,24 @@
 {
   "name": "@inferenx/shared",
   "version": "0.1.0",
+  "description": "Shared schemas, Stellar Mainnet/Testnet asset definitions, and Ed25519 channel auth primitives for Inferenx.",
+  "license": "MIT",
+  "homepage": "https://inferenx.incepture.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/deyoungjohn/inferenx.git",
+    "directory": "packages/shared"
+  },
+  "keywords": [
+    "inferenx",
+    "stellar",
+    "soroban",
+    "mpp",
+    "schemas"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "exports": {
@@ -8,6 +26,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./agent-token": {
+      "types": "./dist/agent-token.d.ts",
+      "import": "./dist/agent-token.js",
+      "default": "./dist/agent-token.js"
     }
   },
   "files": [

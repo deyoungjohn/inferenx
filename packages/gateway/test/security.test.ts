@@ -334,4 +334,130 @@ describe("Security audit regression suite (Critical & High findings)", () => {
     expect(res.headers.get("access-control-allow-origin")).not.toBe("*");
     expect(res.headers.get("access-control-allow-origin")).not.toBe("https://evil.example");
   });
+
+  it("exposes inferenx_prepare_open_channel and enforces payload-bound single-use nonce auth on /mcp", async () => {
+    const { app, commitmentKp } = setup();
+    await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        channelId: CHANNEL_ID,
+        commitmentKey: commitmentKp.publicKey(),
+        assetCode: "USDC",
+        assetContract: ALLOWED_TOKEN,
+      }),
+    });
+
+    const listRes = await app.request("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    const listJson = (await listRes.json()) as {
+      result: { tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }> };
+    };
+    const prepTool = listJson.result.tools.find((t) => t.name === "inferenx_prepare_open_channel");
+    expect(prepTool).toBeDefined();
+    expect(prepTool?.inputSchema.properties).toHaveProperty("funderPublicKey");
+    expect(prepTool?.inputSchema.properties).toHaveProperty("commitmentPublicKey");
+    expect(prepTool?.inputSchema.properties).toHaveProperty("sponsored");
+
+    const ts = String(Date.now());
+    const nonce = "nonce-unique-123456";
+    const model = "openai/gpt-4o-mini";
+    const canonicalBody = JSON.stringify({
+      channelId: CHANNEL_ID,
+      model,
+      prompt: "Hello world",
+      systemPrompt: "",
+      maxTokens: 64,
+      authNonce: nonce,
+    });
+    const sigHeaders = signChannelAuthHeaders({
+      method: "POST",
+      path: "/mcp/inferenx_chat",
+      channelId: CHANNEL_ID,
+      commitmentKeypair: commitmentKp,
+      body: canonicalBody,
+      timestamp: ts,
+    });
+    const sigHex = sigHeaders["x-inferenx-auth-sig"]!;
+
+    // 1. Tampered prompt MUST be rejected (body hash mismatch)
+    const tamperedRes = await app.request("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "inferenx_chat",
+          arguments: {
+            channelId: CHANNEL_ID,
+            model,
+            prompt: "Tampered prompt!",
+            maxTokens: 64,
+            authTimestamp: ts,
+            authNonce: nonce,
+            authSignatureHex: sigHex,
+          },
+        },
+      }),
+    });
+    const tamperedJson = (await tamperedRes.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+    expect(tamperedJson.result.isError).toBe(true);
+    expect(tamperedJson.result.content[0]?.text).toMatch(/Unauthorized/i);
+
+    // 2. Valid signed request passes auth (reaches 402 payment required with structured guidance)
+    const validRes = await app.request("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: {
+          name: "inferenx_chat",
+          arguments: {
+            channelId: CHANNEL_ID,
+            model,
+            prompt: "Hello world",
+            maxTokens: 64,
+            authTimestamp: ts,
+            authNonce: nonce,
+            authSignatureHex: sigHex,
+          },
+        },
+      }),
+    });
+    const validJson = (await validRes.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+    expect(validJson.result.content[0]?.text).toMatch(/PAYMENT_REQUIRED/i);
+
+    // 3. Replaying the exact same authNonce MUST be rejected
+    const replayRes = await app.request("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: {
+          name: "inferenx_chat",
+          arguments: {
+            channelId: CHANNEL_ID,
+            model,
+            prompt: "Hello world",
+            maxTokens: 64,
+            authTimestamp: ts,
+            authNonce: nonce,
+            authSignatureHex: sigHex,
+          },
+        },
+      }),
+    });
+    const replayJson = (await replayRes.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+    expect(replayJson.result.isError).toBe(true);
+    expect(replayJson.result.content[0]?.text).toMatch(/replay detected/i);
+  });
 });

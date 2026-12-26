@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import {
+  AccountPublicKeySchema,
   ContractIdSchema,
+  DEFAULT_AUTH_MAX_SKEW_MS,
   UnitsStringSchema,
   calculateTokenCostUnits,
   formatBaseUnitsToDecimal,
@@ -52,6 +54,13 @@ interface JsonRpcRequest {
 const PROTOCOL_VERSION = "2025-03-26";
 const SERVER_INFO = { name: "inferenx-mcp", version: "0.1.0" };
 
+const AuthNonceSchema = z
+  .string()
+  .trim()
+  .min(8, "authNonce must be at least 8 characters")
+  .max(128, "authNonce must be at most 128 characters")
+  .regex(/^[A-Za-z0-9._-]+$/, "authNonce must contain only [A-Za-z0-9._-]");
+
 const McpChatArgsSchema = z.object({
   channelId: ContractIdSchema,
   prompt: z.string().trim().min(1).max(32_000),
@@ -59,6 +68,7 @@ const McpChatArgsSchema = z.object({
   systemPrompt: z.string().max(8_000).optional(),
   maxTokens: z.number().int().min(1).max(32_768).default(512),
   authTimestamp: z.string().regex(/^\d+$/),
+  authNonce: AuthNonceSchema,
   authSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i),
   commitmentCumulativeUnits: UnitsStringSchema.optional(),
   commitmentSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i).optional(),
@@ -67,6 +77,7 @@ const McpChatArgsSchema = z.object({
 const McpAuthChannelArgsSchema = z.object({
   channelId: ContractIdSchema,
   authTimestamp: z.string().regex(/^\d+$/),
+  authNonce: AuthNonceSchema,
   authSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i),
 });
 
@@ -74,6 +85,55 @@ const McpCloseChannelArgsSchema = McpAuthChannelArgsSchema.extend({
   finalCommitmentUnits: UnitsStringSchema.optional(),
   finalCommitmentSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i).optional(),
 });
+
+const McpPrepareOpenChannelArgsSchema = z.object({
+  funderPublicKey: AccountPublicKeySchema,
+  commitmentPublicKey: AccountPublicKeySchema,
+  depositDecimal: z.string().trim().min(1).max(32),
+  assetCode: z.string().trim().min(1).max(16).optional(),
+  refundWaitingPeriodLedgers: z.number().int().min(1).max(1_000_000).optional(),
+  sponsored: z.boolean().optional().default(false),
+});
+
+function buildMcpChatCanonicalBody(params: {
+  channelId: string;
+  model: string;
+  prompt: string;
+  systemPrompt?: string;
+  maxTokens: number;
+  authNonce: string;
+}): string {
+  return JSON.stringify({
+    channelId: params.channelId,
+    model: params.model,
+    prompt: params.prompt,
+    systemPrompt: params.systemPrompt ?? "",
+    maxTokens: params.maxTokens,
+    authNonce: params.authNonce,
+  });
+}
+
+function buildMcpSettleCanonicalBody(params: {
+  channelId: string;
+  authNonce: string;
+}): string {
+  return JSON.stringify({
+    channelId: params.channelId,
+    authNonce: params.authNonce,
+  });
+}
+
+function buildMcpCloseCanonicalBody(params: {
+  channelId: string;
+  finalCommitmentUnits?: string;
+  authNonce: string;
+}): string {
+  return JSON.stringify({
+    channelId: params.channelId,
+    finalCommitmentUnits: params.finalCommitmentUnits ?? "",
+    authNonce: params.authNonce,
+  });
+}
 
 function buildToolList(isTestnet: boolean) {
   const tools = [
@@ -102,6 +162,43 @@ function buildToolList(isTestnet: boolean) {
             description: "If true, return only free-tier models (default true on Testnet).",
           },
         },
+      },
+    },
+    {
+      name: "inferenx_prepare_open_channel",
+      description:
+        "Non-custodial Mainnet & Testnet onboarding: simulates and returns an unsigned Soroban Factory::open transaction XDR ready for the user's wallet or CLI to sign and submit (supports zero-XLM-gas sponsored=true fee-bump mode). Private keys never leave the caller.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          funderPublicKey: {
+            type: "string",
+            description: "56-character G... Stellar funder public key that will sign and fund the channel.",
+          },
+          commitmentPublicKey: {
+            type: "string",
+            description:
+              "56-character G... Ed25519 commitment public key generated locally by the agent (keep the S... secret local).",
+          },
+          depositDecimal: {
+            type: "string",
+            description: "Initial deposit in decimal asset units (e.g. '0.50' USDC on Mainnet, '1.0' XLM on Testnet).",
+          },
+          assetCode: {
+            type: "string",
+            description: "Asset symbol (Mainnet: USDC, PYUSD, USDT0, USDe, EURC, XLM; Testnet: XLM, USDC, EURC).",
+          },
+          refundWaitingPeriodLedgers: {
+            type: "integer",
+            description: "Unilateral dispute waiting period in ledgers (defaults to gateway minimum).",
+          },
+          sponsored: {
+            type: "boolean",
+            description:
+              "If true, builds a fee=0 inner transaction ready to sign and POST to /v1/channels/sponsor-open for zero-XLM-gas onboarding.",
+          },
+        },
+        required: ["funderPublicKey", "commitmentPublicKey", "depositDecimal"],
       },
     },
     ...(isTestnet
@@ -168,10 +265,15 @@ function buildToolList(isTestnet: boolean) {
             type: "string",
             description: "Unix epoch milliseconds signed for proof-of-possession.",
           },
+          authNonce: {
+            type: "string",
+            description:
+              "Single-use random nonce (8..128 chars, [A-Za-z0-9._-]) bound into the request signature to prevent replay.",
+          },
           authSignatureHex: {
             type: "string",
             description:
-              "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_chat:<channelId>:<authTimestamp>:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.",
+              "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_chat:<channelId>:<authTimestamp>:<sha256Hex(JSON.stringify({channelId,model,prompt,systemPrompt,maxTokens,authNonce}))> (use '' for omitted systemPrompt, resolved default model, and default maxTokens=512).",
           },
           commitmentCumulativeUnits: {
             type: "string",
@@ -182,7 +284,7 @@ function buildToolList(isTestnet: boolean) {
             description: "Optional 64-byte hex ed25519 signature for commitmentCumulativeUnits.",
           },
         },
-        required: ["channelId", "prompt", "authTimestamp", "authSignatureHex"],
+        required: ["channelId", "prompt", "authTimestamp", "authNonce", "authSignatureHex"],
       },
     },
     {
@@ -200,13 +302,17 @@ function buildToolList(isTestnet: boolean) {
             type: "string",
             description: "Unix epoch milliseconds signed for proof-of-possession.",
           },
+          authNonce: {
+            type: "string",
+            description: "Single-use random nonce (8..128 chars, [A-Za-z0-9._-]) to prevent replay.",
+          },
           authSignatureHex: {
             type: "string",
             description:
-              "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_settle_channel:<channelId>:<authTimestamp>:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.",
+              "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_settle_channel:<channelId>:<authTimestamp>:<sha256Hex(JSON.stringify({channelId,authNonce}))>.",
           },
         },
-        required: ["channelId", "authTimestamp", "authSignatureHex"],
+        required: ["channelId", "authTimestamp", "authNonce", "authSignatureHex"],
       },
     },
     {
@@ -224,10 +330,14 @@ function buildToolList(isTestnet: boolean) {
             type: "string",
             description: "Unix epoch milliseconds signed for proof-of-possession.",
           },
+          authNonce: {
+            type: "string",
+            description: "Single-use random nonce (8..128 chars, [A-Za-z0-9._-]) to prevent replay.",
+          },
           authSignatureHex: {
             type: "string",
             description:
-              "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_close_channel:<channelId>:<authTimestamp>:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.",
+              "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_close_channel:<channelId>:<authTimestamp>:<sha256Hex(JSON.stringify({channelId,finalCommitmentUnits,authNonce}))> (use '' when finalCommitmentUnits is omitted).",
           },
           finalCommitmentUnits: {
             type: "string",
@@ -240,7 +350,7 @@ function buildToolList(isTestnet: boolean) {
               "Optional 64-byte hex ed25519 commitment signature over Channel::prepare_commitment(finalCommitmentUnits) paired with finalCommitmentUnits.",
           },
         },
-        required: ["channelId", "authTimestamp", "authSignatureHex"],
+        required: ["channelId", "authTimestamp", "authNonce", "authSignatureHex"],
       },
     },
   ];
@@ -280,6 +390,27 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
   const { config, store, chain, upstream, modelCatalog, receiptSigner } = deps;
   const fxService: FxRateService = deps.fxService ?? new StellarDexFxService();
   const faucetBuckets = new Map<string, { count: number; resetAt: number }>();
+  const usedAuthNonces = new Map<string, number>();
+  const nonceTtlMs = DEFAULT_AUTH_MAX_SKEW_MS * 2;
+
+  const consumeAuthNonce = (channelId: string, nonce: string): boolean => {
+    const now = Date.now();
+    if (usedAuthNonces.size > 10_000) {
+      for (const [k, exp] of usedAuthNonces.entries()) {
+        if (now >= exp) usedAuthNonces.delete(k);
+      }
+      if (usedAuthNonces.size > 50_000) {
+        usedAuthNonces.clear();
+      }
+    }
+    const key = `${channelId}:${nonce}`;
+    const existing = usedAuthNonces.get(key);
+    if (existing !== undefined && now < existing) {
+      return false;
+    }
+    usedAuthNonces.set(key, now + nonceTtlMs);
+    return true;
+  };
 
   app.get("/mcp", (c) => {
     return c.json({
@@ -365,6 +496,165 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           const items = models.slice(0, limit).map(serializeModelPricing);
           const payload = { network: config.network, count: items.length, models: items };
           return c.json(jsonRpcOk(id, toolOk(JSON.stringify(payload, null, 2), payload)), 200);
+        }
+
+        if (toolName === "inferenx_prepare_open_channel") {
+          const parsed = McpPrepareOpenChannelArgsSchema.safeParse(args);
+          if (!parsed.success) {
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(
+                  `Invalid arguments for inferenx_prepare_open_channel: ${parsed.error.issues[0]?.message ?? "validation failed"}`,
+                ),
+              ),
+              200,
+            );
+          }
+          if (!config.rpcUrl) {
+            return c.json(
+              jsonRpcOk(id, toolErr("Gateway is missing CHAIN_RPC_URL for Soroban simulation.")),
+              200,
+            );
+          }
+          const {
+            funderPublicKey,
+            commitmentPublicKey,
+            depositDecimal,
+            assetCode,
+            refundWaitingPeriodLedgers,
+            sponsored,
+          } = parsed.data;
+
+          let depositUnits: bigint;
+          try {
+            depositUnits = parseDecimalToUnits(depositDecimal, 7);
+          } catch {
+            return c.json(
+              jsonRpcOk(id, toolErr("Invalid depositDecimal format; provide a positive decimal number.")),
+              200,
+            );
+          }
+          if (depositUnits <= 0n) {
+            return c.json(jsonRpcOk(id, toolErr("depositDecimal must be greater than zero.")), 200);
+          }
+          if (depositUnits > config.maxChannelDepositUnits) {
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(
+                  `Requested deposit (${depositUnits.toString()} units) exceeds gateway cap (${config.maxChannelDepositUnits.toString()} units).`,
+                ),
+              ),
+              200,
+            );
+          }
+
+          const requestedCode = (
+            assetCode ?? (config.network === "mainnet" ? "USDC" : "XLM")
+          ).toUpperCase();
+          const asset = config.assets.find((a) => {
+            const code = a.code.toUpperCase();
+            return (
+              code === requestedCode ||
+              (requestedCode === "XLM" && code === "NATIVE") ||
+              (requestedCode === "NATIVE" && code === "XLM")
+            );
+          });
+          if (!asset) {
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(
+                  `Unsupported ${config.network} asset "${requestedCode}". Supported: ${config.assets.map((a) => (a.code === "NATIVE" ? "XLM" : a.code)).join(", ")}.`,
+                ),
+              ),
+              200,
+            );
+          }
+
+          const waitLedgers = refundWaitingPeriodLedgers ?? config.minRefundWaitingPeriodLedgers;
+          if (waitLedgers < config.minRefundWaitingPeriodLedgers) {
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(
+                  `refundWaitingPeriodLedgers (${waitLedgers}) must be >= ${config.minRefundWaitingPeriodLedgers} on ${config.network}.`,
+                ),
+              ),
+              200,
+            );
+          }
+
+          const server = new rpc.Server(config.rpcUrl);
+          const networkPassphrase =
+            config.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
+          const funderAccount = await server.getAccount(funderPublicKey);
+          const factory = new Contract(config.channelFactoryContract);
+          const salt = randomBytes(32);
+          const commitmentRawPubKey = Keypair.fromPublicKey(commitmentPublicKey).rawPublicKey();
+
+          const rawTx = new TransactionBuilder(funderAccount, {
+            fee: sponsored ? "0" : config.network === "mainnet" ? "100000" : "10000",
+            networkPassphrase,
+          })
+            .addOperation(
+              factory.call(
+                "open",
+                nativeToScVal(salt, { type: "bytes" }),
+                nativeToScVal(asset.contractId, { type: "address" }),
+                nativeToScVal(funderPublicKey, { type: "address" }),
+                nativeToScVal(commitmentRawPubKey, { type: "bytes" }),
+                nativeToScVal(config.gatewayRecipientPublicKey, { type: "address" }),
+                nativeToScVal(depositUnits, { type: "i128" }),
+                nativeToScVal(waitLedgers, { type: "u32" }),
+              ),
+            )
+            .setTimeout(300)
+            .build();
+
+          const sim = await server.simulateTransaction(rawTx);
+          if (rpc.Api.isSimulationError(sim)) {
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(`Soroban Factory::open simulation failed: ${sim.error}`),
+              ),
+              200,
+            );
+          }
+          const assembled = rpc.assembleTransaction(rawTx, sim).build();
+          const predictedChannelId = sim.result?.retval
+            ? String(scValToNative(sim.result.retval))
+            : undefined;
+          const displayAsset = asset.code === "NATIVE" ? "XLM" : asset.code;
+          const out = {
+            network: config.network,
+            networkPassphrase,
+            factoryContractId: config.channelFactoryContract,
+            assetCode: displayAsset,
+            assetContractId: asset.contractId,
+            funderPublicKey,
+            commitmentPublicKey,
+            recipientPublicKey: config.gatewayRecipientPublicKey,
+            depositUnits: depositUnits.toString(),
+            refundWaitingPeriodLedgers: waitLedgers,
+            sponsored,
+            ...(predictedChannelId ? { predictedChannelId } : {}),
+            unsignedTxXdr: assembled.toXDR(),
+            nextSteps: sponsored
+              ? [
+                  "1. Sign unsignedTxXdr with your funder wallet (Freighter/Varial/CLI) without paying XLM gas.",
+                  "2. POST the signed XDR to /v1/channels/sponsor-open to have Inferenx fee-bump and submit it on-chain.",
+                  "3. POST { channelId, commitmentKey: commitmentPublicKey, assetCode } to /v1/channels/register.",
+                ]
+              : [
+                  "1. Sign and submit unsignedTxXdr with your funder wallet (Freighter/Varial/CLI) on Stellar.",
+                  "2. POST { channelId, commitmentKey: commitmentPublicKey, assetCode } to /v1/channels/register.",
+                  "3. Call inferenx_chat signing requests locally with your commitmentSecret (or use npx @inferenx/mcp-server).",
+                ],
+          };
+          return c.json(jsonRpcOk(id, toolOk(JSON.stringify(out, null, 2), out)), 200);
         }
 
         if (toolName === "inferenx_open_testnet_channel") {
@@ -570,6 +860,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             systemPrompt,
             maxTokens,
             authTimestamp,
+            authNonce,
             authSignatureHex,
             commitmentCumulativeUnits,
             commitmentSignatureHex,
@@ -600,16 +891,31 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!stored || stored.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} is not registered.`)), 200);
           }
+          const canonicalBody = buildMcpChatCanonicalBody({
+            channelId,
+            model: modelId,
+            prompt,
+            systemPrompt,
+            maxTokens,
+            authNonce,
+          });
           const auth = verifyChannelAuthHeaders({
             method: "POST",
             path: "/mcp/inferenx_chat",
             channelId,
             commitmentPublicKey: stored.commitmentKey,
+            body: canonicalBody,
             timestamp: authTimestamp,
             signatureHex: authSignatureHex,
           });
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
+          }
+          if (!consumeAuthNonce(channelId, authNonce)) {
+            return c.json(
+              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
+              200,
+            );
           }
           if (stored.status !== "OPEN" || stored.closeEffectiveAtLedger !== null) {
             return c.json(
@@ -780,7 +1086,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               200,
             );
           }
-          const { channelId, authTimestamp, authSignatureHex } = parsed.data;
+          const { channelId, authTimestamp, authNonce, authSignatureHex } = parsed.data;
           const stored = await store.getChannel(channelId);
           if (!stored || stored.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
@@ -790,11 +1096,18 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             path: "/mcp/inferenx_settle_channel",
             channelId,
             commitmentPublicKey: stored.commitmentKey,
+            body: buildMcpSettleCanonicalBody({ channelId, authNonce }),
             timestamp: authTimestamp,
             signatureHex: authSignatureHex,
           });
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
+          }
+          if (!consumeAuthNonce(channelId, authNonce)) {
+            return c.json(
+              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
+              200,
+            );
           }
           if (stored.status !== "OPEN") {
             return c.json(
@@ -852,6 +1165,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           const {
             channelId,
             authTimestamp,
+            authNonce,
             authSignatureHex,
             finalCommitmentUnits,
             finalCommitmentSignatureHex,
@@ -865,11 +1179,18 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             path: "/mcp/inferenx_close_channel",
             channelId,
             commitmentPublicKey: existing.commitmentKey,
+            body: buildMcpCloseCanonicalBody({ channelId, finalCommitmentUnits, authNonce }),
             timestamp: authTimestamp,
             signatureHex: authSignatureHex,
           });
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
+          }
+          if (!consumeAuthNonce(channelId, authNonce)) {
+            return c.json(
+              jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
+              200,
+            );
           }
 
           let closeAmountOverride: bigint | null = null;

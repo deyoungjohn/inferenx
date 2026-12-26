@@ -91,9 +91,15 @@ export function createInferenxAgentPlugin(
 
   const maxDepositUnits = config.maxDepositUnits ?? 50_000_000n;
   const maxChannelsPerSession = config.maxChannelsPerSession ?? 1;
-  const allowedFactories = config.allowedFactoryContracts
-    ? new Set(config.allowedFactoryContracts.map((c) => c.trim()))
-    : null;
+  const defaultFactory =
+    network === "mainnet"
+      ? "CB6EPALRD6YWCPQCY7DYP7VTTIHOH6ZT3E4OLZD3GD3XNLIUJ5LFBJUO"
+      : "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
+  const allowedFactories = new Set(
+    (config.allowedFactoryContracts ?? [defaultFactory])
+      .map((c) => c.trim())
+      .filter((c) => c.length > 0),
+  );
   let channelsOpenedInSession = 0;
   let activeChannelId = config.channelId ?? "";
   let activeCommitmentSecret = config.commitmentSecret ?? "";

@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
-import type { L1Network } from "@inferenx/shared";
+import {
+  MAINNET_STABLECOINS,
+  TESTNET_ASSETS,
+  type L1Network,
+} from "@inferenx/shared";
 import {
   Account,
+  Address,
   Asset,
   Contract,
   Keypair,
@@ -197,7 +202,72 @@ const MAX_PREPARED_TX_FEE_STROOPS = 5_000_000n; // 0.50 XLM hard cap against mal
  * - Ensures at most 1 operation and, when `allowedContracts` is provided, every Soroban
  *   auth invocation targets only an expected contract ID (blocking injected unauthorized calls).
  */
-function verifyPreparedTransactionBeforeSign(
+interface AuthInvocationLike {
+  function?: unknown;
+  fn?: unknown;
+  subInvocations?: unknown;
+}
+
+interface AuthFunctionLike {
+  type?: string;
+  switch?: () => { name?: string };
+  contractFn?: unknown;
+}
+
+function unwrapField<T>(val: T | (() => T)): T {
+  return typeof val === "function" ? (val as () => T)() : val;
+}
+
+function assertAllowedAuthInvocation(
+  invocation: unknown,
+  allowedContracts: Set<string>,
+  depth = 0,
+): void {
+  if (depth > 8) {
+    throw new Error("Prepared transaction Soroban auth invocation tree exceeds max nesting depth.");
+  }
+  if (!invocation || typeof invocation !== "object") {
+    throw new Error("Prepared transaction contains malformed Soroban auth invocation.");
+  }
+  const invObj = invocation as AuthInvocationLike;
+  const rawFn = invObj.function !== undefined ? unwrapField(invObj.function) : unwrapField(invObj.fn);
+  if (!rawFn || typeof rawFn !== "object") {
+    throw new Error("Prepared transaction Soroban auth invocation is missing function descriptor.");
+  }
+  const fnObj = rawFn as AuthFunctionLike;
+  const fnType = fnObj.type ?? fnObj.switch?.()?.name;
+  if (fnType !== "sorobanAuthorizedFunctionTypeContractFn") {
+    throw new Error(
+      `Prepared transaction contains unauthorized Soroban auth function type (${String(fnType ?? "unknown")}).`,
+    );
+  }
+  const rawContractFn = unwrapField(fnObj.contractFn);
+  if (!rawContractFn || typeof rawContractFn !== "object") {
+    throw new Error("Prepared transaction Soroban auth contractFn payload is missing.");
+  }
+  const rawAddr = unwrapField(
+    (rawContractFn as { contractAddress?: unknown }).contractAddress,
+  );
+  if (!rawAddr) {
+    throw new Error("Prepared transaction Soroban auth contractAddress is missing.");
+  }
+  const contractId = Address.fromScAddress(
+    rawAddr as Parameters<typeof Address.fromScAddress>[0],
+  ).toString();
+  if (!allowedContracts.has(contractId)) {
+    throw new Error(
+      `Prepared transaction authorizes unexpected contract ${contractId} (allowed: ${Array.from(allowedContracts).join(", ")}).`,
+    );
+  }
+  const rawSubs = unwrapField(invObj.subInvocations);
+  if (Array.isArray(rawSubs)) {
+    for (const sub of rawSubs) {
+      assertAllowedAuthInvocation(sub, allowedContracts, depth + 1);
+    }
+  }
+}
+
+export function verifyPreparedTransactionBeforeSign(
   prepared: ReturnType<TransactionBuilder["build"]>,
   allowedContracts?: Set<string>,
 ): void {
@@ -213,19 +283,45 @@ function verifyPreparedTransactionBeforeSign(
     );
   }
   if (allowedContracts && allowedContracts.size > 0) {
-    const op = prepared.operations[0] as {
-      type?: string;
-      auth?: Array<{
-        rootInvocation?: () => {
-          function?: () => {
-            switch?: () => { name?: string };
-            contractFn?: () => { contractAddress?: () => { contractId?: () => Uint8Array } };
-          };
-        };
-      }>;
-    };
-    if (op.type === "invokeHostFunction" && Array.isArray(op.auth) && op.auth.length > 4) {
-      throw new Error(`Prepared transaction contains excessive Soroban auth entries (${op.auth.length}).`);
+    const envelope = prepared.toEnvelope();
+    const xdrOps =
+      envelope.type === "envelopeTypeTx"
+        ? envelope.v1.tx.operations
+        : envelope.type === "envelopeTypeTxV0"
+          ? envelope.v0.tx.operations
+          : [];
+    if (xdrOps.length !== 1) {
+      throw new Error(
+        `Prepared transaction envelope has unexpected operation count (${xdrOps.length}); expected 1.`,
+      );
+    }
+    const opBody = xdrOps[0]!.body;
+    if (opBody.type !== "invokeHostFunction") {
+      throw new Error(
+        `Prepared transaction has unexpected operation type (${opBody.type}); expected invokeHostFunction.`,
+      );
+    }
+    const hostFn = opBody.invokeHostFunctionOp.hostFunction;
+    if (hostFn.type !== "hostFunctionTypeInvokeContract") {
+      throw new Error(
+        `Prepared transaction hostFunction type (${hostFn.type}) is not hostFunctionTypeInvokeContract.`,
+      );
+    }
+    const targetContractId = Address.fromScAddress(hostFn.invokeContract.contractAddress).toString();
+    if (!allowedContracts.has(targetContractId)) {
+      throw new Error(
+        `Prepared transaction invokes unexpected contract ${targetContractId} (allowed: ${Array.from(allowedContracts).join(", ")}).`,
+      );
+    }
+    const authEntries = opBody.invokeHostFunctionOp.auth ?? [];
+    if (authEntries.length > 4) {
+      throw new Error(
+        `Prepared transaction contains excessive Soroban auth entries (${authEntries.length}).`,
+      );
+    }
+    for (const entry of authEntries) {
+      const root = unwrapField((entry as { rootInvocation?: unknown }).rootInvocation);
+      assertAllowedAuthInvocation(root, allowedContracts, 0);
     }
   }
 }
@@ -234,6 +330,7 @@ export async function submitContractOperation(
   net: RpcNetworkConfig,
   signer: Keypair,
   operation: ReturnType<Contract["call"]>,
+  allowedContracts?: Set<string>,
 ): Promise<{ txHash: string; explorerUrl: string; returnValue?: unknown }> {
   let sendRes: rpc.Api.SendTransactionResponse | undefined;
   for (let attempt = 1; attempt <= 4; attempt += 1) {
@@ -249,7 +346,7 @@ export async function submitContractOperation(
       return server.prepareTransaction(rawTx);
     });
 
-    verifyPreparedTransactionBeforeSign(prepared);
+    verifyPreparedTransactionBeforeSign(prepared, allowedContracts);
     prepared.sign(signer);
     sendRes = await withRpcFallback(net, "sendTransaction", async (server) => {
       const res = await server.sendTransaction(prepared);
@@ -376,6 +473,7 @@ export async function openChannelOnChain(params: {
       nativeToScVal(params.initialDepositUnits, { type: "i128" }),
       nativeToScVal(params.refundWaitingPeriodLedgers, { type: "u32" }),
     ),
+    new Set([params.factoryContractId, params.assetContractId]),
   );
 
   const channelId = String(res.returnValue);
@@ -392,12 +490,21 @@ export async function topUpChannelOnChain(params: {
   channelId: string;
   funderKeypair: Keypair;
   amountUnits: bigint;
+  assetContractId?: string;
 }): Promise<{ txHash: string; explorerUrl: string }> {
   const ch = new Contract(params.channelId);
+  const knownAssets = params.net.network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
+  const allowedContracts = new Set<string>([
+    params.channelId,
+    ...(params.assetContractId
+      ? [params.assetContractId]
+      : knownAssets.map((a) => a.contractId)),
+  ]);
   const res = await submitContractOperation(
     params.net,
     params.funderKeypair,
     ch.call("top_up", nativeToScVal(params.amountUnits, { type: "i128" })),
+    allowedContracts,
   );
   return { txHash: res.txHash, explorerUrl: res.explorerUrl };
 }
@@ -412,6 +519,7 @@ export async function closeStartOnChain(params: {
     params.net,
     params.funderKeypair,
     ch.call("close_start"),
+    new Set([params.channelId]),
   );
   return { txHash: res.txHash, explorerUrl: res.explorerUrl };
 }
@@ -426,6 +534,7 @@ export async function refundChannelOnChain(params: {
     params.net,
     params.funderKeypair,
     ch.call("refund"),
+    new Set([params.channelId]),
   );
   return { txHash: res.txHash, explorerUrl: res.explorerUrl };
 }

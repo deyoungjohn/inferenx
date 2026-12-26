@@ -14,6 +14,7 @@ from inferenx import (
     CHANNEL_AUTH_SIGNATURE_HEADER,
     CHANNEL_AUTH_TIMESTAMP_HEADER,
     InferenxOriginMismatchError,
+    InferenxReceiptVerificationError,
     InferenxSpendCapError,
     verify_receipt,
     InferenxTransport,
@@ -256,6 +257,106 @@ class InferenxPythonTransportTests(unittest.TestCase):
         self.assertTrue(verify_receipt(receipt, gw_pub))
         self.assertFalse(verify_receipt(receipt, "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"))
 
+
+
+    def test_runtime_receipt_verification_sse_and_header(self) -> None:
+        seed, _ = make_test_stellar_seed()
+        gw_seed, gw_priv = make_test_stellar_seed()
+        gw_pub = stellar_public_key_from_seed(gw_seed)
+
+        canonical_obj = {
+            "channelId": CHANNEL_ID,
+            "completionTokens": 6,
+            "costUnits": "100",
+            "cumulativeCommittedUnits": "500",
+            "model": "openai/gpt-4o-mini",
+            "promptTokens": 4,
+            "requestId": "req-rt-1",
+            "timestamp": "2026-12-26T00:00:00.000Z",
+        }
+        msg = ("inferenx:receipt:v1:" + json.dumps(canonical_obj, separators=(",", ":"))).encode("utf-8")
+        good_receipt = {
+            **canonical_obj,
+            "gatewayPublicKey": gw_pub,
+            "gatewaySignature": gw_priv.sign(msg).hex(),
+        }
+        bad_receipt = {**good_receipt, "costUnits": "999999"}
+
+        # 1. Valid SSE mpp_receipt updates last_receipt_verified=True
+        sse_good = (
+            'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'
+            f'event: mpp_receipt\ndata: {json.dumps(good_receipt)}\n\n'
+            "data: [DONE]\n\n"
+        )
+        t_good = InferenxTransport(
+            channel_id=CHANNEL_ID,
+            commitment_secret=seed,
+            expected_gateway_public_key=gw_pub,
+            inner=httpx.MockTransport(
+                lambda req: httpx.Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    content=sse_good.encode("utf-8"),
+                )
+            ),
+        )
+        with httpx.Client(transport=t_good) as client:
+            with client.stream(
+                "POST",
+                "https://api.inferenx.incepture.dev/v1/chat/completions",
+                json={"model": "openai/gpt-4o-mini", "messages": [], "stream": True},
+            ) as res:
+                res.read()
+        self.assertTrue(t_good.last_receipt_verified)
+
+        # 2. Tampered SSE mpp_receipt raises InferenxReceiptVerificationError when pinned
+        sse_bad = (
+            'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'
+            f'event: mpp_receipt\ndata: {json.dumps(bad_receipt)}\n\n'
+            "data: [DONE]\n\n"
+        )
+        t_bad = InferenxTransport(
+            channel_id=CHANNEL_ID,
+            commitment_secret=seed,
+            expected_gateway_public_key=gw_pub,
+            inner=httpx.MockTransport(
+                lambda req: httpx.Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    content=sse_bad.encode("utf-8"),
+                )
+            ),
+        )
+        with httpx.Client(transport=t_bad) as client:
+            with self.assertRaises(InferenxReceiptVerificationError):
+                with client.stream(
+                    "POST",
+                    "https://api.inferenx.incepture.dev/v1/chat/completions",
+                    json={"model": "openai/gpt-4o-mini", "messages": [], "stream": True},
+                ) as res:
+                    res.read()
+        self.assertFalse(t_bad.last_receipt_verified)
+
+        # 3. Non-streaming x-inferenx-receipt header verified & enforced when pinned
+        t_hdr = InferenxTransport(
+            channel_id=CHANNEL_ID,
+            commitment_secret=seed,
+            expected_gateway_public_key=gw_pub,
+            inner=httpx.MockTransport(
+                lambda req: httpx.Response(
+                    200,
+                    headers={"x-inferenx-receipt": json.dumps(bad_receipt)},
+                    json={"choices": []},
+                )
+            ),
+        )
+        with httpx.Client(transport=t_hdr) as client:
+            with self.assertRaises(InferenxReceiptVerificationError):
+                client.post(
+                    "https://api.inferenx.incepture.dev/v1/chat/completions",
+                    json={"model": "openai/gpt-4o-mini", "messages": []},
+                )
+        self.assertFalse(t_hdr.last_receipt_verified)
 
 if __name__ == "__main__":
     unittest.main()

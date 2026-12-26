@@ -51,12 +51,11 @@ function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host.trim().toLowerCase());
 }
 
+const LOOPBACK_HOST_HEADER_RE = /^(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/i;
+
 function isAllowedLoopbackHostHeader(hostHeader: string | undefined): boolean {
-  if (!hostHeader) return true;
-  const cleaned = hostHeader.trim().toLowerCase();
-  if (cleaned.startsWith("[::1]")) return true;
-  const hostname = cleaned.split(":")[0] ?? "";
-  return LOOPBACK_HOSTS.has(hostname);
+  if (!hostHeader) return false;
+  return LOOPBACK_HOST_HEADER_RE.test(hostHeader.trim());
 }
 
 function matchesApiKey(authHeader: string | undefined, expected: string): boolean {

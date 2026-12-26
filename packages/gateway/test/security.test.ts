@@ -492,4 +492,86 @@ describe("Security audit regression suite (Critical & High findings)", () => {
     expect(noNonceJson.result.isError).toBe(true);
     expect(noNonceJson.result.content[0]?.text).toMatch(/authNonce/i);
   });
+
+  it("enforces GET /mcp 405 (F03), MCP input validation (F14), A2A streaming=false (F15), and native tool_calls schema (F02)", async () => {
+    const { app, commitmentKp } = setup();
+
+    // F03: GET /mcp returns 405 Method Not Allowed with Allow header
+    const getMcp = await app.request("/mcp", { method: "GET" });
+    expect(getMcp.status).toBe(405);
+    expect(getMcp.headers.get("allow")).toContain("POST");
+
+    // F14: params: null returns JSON-RPC -32602 (NOT HTTP 500)
+    const nullParamsRes = await app.request("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/list", params: null }),
+    });
+    expect(nullParamsRes.status).toBe(200);
+    const nullParamsJson = (await nullParamsRes.json()) as { error?: { code: number } };
+    expect(nullParamsJson.error?.code).toBe(-32602);
+
+    // F14: limit: "abc" returns explicit tool error
+    const badLimitRes = await app.request("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 11,
+        method: "tools/call",
+        params: { name: "inferenx_list_models", arguments: { limit: "abc" } },
+      }),
+    });
+    expect(badLimitRes.status).toBe(200);
+    const badLimitJson = (await badLimitRes.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+    expect(badLimitJson.result.isError).toBe(true);
+    expect(badLimitJson.result.content[0]?.text).toMatch(/limit/i);
+
+    // F15: A2A card capabilities.streaming is false
+    const a2aRes = await app.request("/.well-known/agent.json", { method: "GET" });
+    expect(a2aRes.status).toBe(200);
+    const a2aJson = (await a2aRes.json()) as { capabilities?: { streaming?: boolean } };
+    expect(a2aJson.capabilities?.streaming).toBe(false);
+
+    // F02: Chat completions accepts tools, tool_choice, response_format, and role: "tool" without 400
+    await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        channelId: CHANNEL_ID,
+        commitmentKey: commitmentKp.publicKey(),
+        assetCode: "USDC",
+        assetContract: ALLOWED_TOKEN,
+      }),
+    });
+    const toolBody = JSON.stringify({
+      model: "openai/gpt-4o-mini",
+      messages: [
+        { role: "user", content: "What is 2+2?" },
+        { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "add", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "call_1", content: "4" },
+      ],
+      tools: [{ type: "function", function: { name: "add", parameters: { type: "object" } } }],
+      tool_choice: "auto",
+      response_format: { type: "json_object" },
+      stream: false,
+    });
+    const toolRes = await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-inferenx-channel-id": CHANNEL_ID,
+        ...signChannelAuthHeaders({
+          method: "POST",
+          path: "/v1/chat/completions",
+          channelId: CHANNEL_ID,
+          commitmentKeypair: commitmentKp,
+          body: toolBody,
+        }),
+      },
+      body: toolBody,
+    });
+    // Should pass validation and reach 402 payment required (NOT 400 invalid schema)
+    expect(toolRes.status).toBe(402);
+  });
 });

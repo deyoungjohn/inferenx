@@ -153,4 +153,30 @@ describe("@inferenx/cli", () => {
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("handles --version, unknown commands, invalid --network, and --deposit 0 before channel lookup (F11/F12)", async () => {
+    let out = "";
+    let err = "";
+    const io = {
+      stdout: (s: string) => {
+        out += s;
+      },
+      stderr: (s: string) => {
+        err += s;
+      },
+    };
+
+    expect(await runCli(["--version"], io)).toBe(0);
+    expect(out).toContain("inferenx 0.1.2");
+
+    out = "";
+    err = "";
+    expect(await runCli(["nonexistent-cmd"], io)).toBe(1);
+    expect(err).toContain("Unknown command: nonexistent-cmd");
+
+    await expect(runCli(["open", "--network", "manget"], io)).rejects.toThrow(/Invalid --network/i);
+    await expect(runCli(["open", "--network", "testnet", "--deposit", "0"], io)).rejects.toThrow(
+      /deposit must be greater than zero/i,
+    );
+  });
 });

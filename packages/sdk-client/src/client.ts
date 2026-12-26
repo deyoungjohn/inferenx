@@ -135,6 +135,29 @@ export class InferenxClient {
   private readonly knownCommitmentKeys = new Map<string, Keypair>();
   private readonly lastSignedUnits = new Map<string, bigint>();
   private readonly commitChains = new Map<string, Promise<unknown>>();
+  private readonly inFlightStreams = new Map<string, number>();
+
+  /**
+   * Cryptographically verifies that this commitment keypair previously signed `claimedUnits`
+   * by checking the gateway-supplied Ed25519 signature against deterministic RFC 8032 output.
+   * Prevents a malicious gateway from spoofing a high baseline after a signer restart to bypass spend caps.
+   */
+  private async verifyOwnedCommitmentProof(
+    channelId: string,
+    claimedUnits: bigint,
+    claimedSignatureHex: string | undefined,
+    commitmentKeypair: Keypair,
+  ): Promise<boolean> {
+    if (claimedUnits <= 0n || !claimedSignatureHex || !/^[0-9a-f]{128}$/i.test(claimedSignatureHex)) {
+      return false;
+    }
+    try {
+      const expectedSig = await this.commitmentSigner(channelId, claimedUnits, commitmentKeypair);
+      return expectedSig.toLowerCase() === claimedSignatureHex.toLowerCase();
+    } catch {
+      return false;
+    }
+  }
 
   constructor(options: InferenxClientOptions) {
     this.gatewayUrl = options.gatewayUrl.replace(/\/+$/, "");
@@ -535,16 +558,33 @@ export class InferenxClient {
     let bodyStr: string | undefined;
 
     // Default exactBilled=true when a commitment keypair is available: signs a final
-    // commitment matching max(billedUnits, withdrawnUnits) so cooperative close neither
-    // overpays surplus pre-committed buffer nor fails on unpaid reasoning usage.
+    // commitment matching max(billedUnits, withdrawnUnits) ONLY when targetUnits <= verifiedCeiling
+    // so cooperative close avoids overpayment without allowing a malicious gateway to drain the channel.
     if (kp && options?.exactBilled !== false) {
       try {
         const status = await this.getChannelStatus(channelId);
         const billedUnits = BigInt(String(status.billedUnits ?? "0"));
         const withdrawnUnits = BigInt(String(status.withdrawnUnits ?? "0"));
         const committedUnits = BigInt(String(status.latestCommittedUnits ?? "0"));
+        const latestSigHex =
+          typeof status.latestSignatureHex === "string" ? status.latestSignatureHex : undefined;
+
+        let verifiedCeiling = this.lastSignedUnits.get(channelId) ?? 0n;
+        if (committedUnits > verifiedCeiling && latestSigHex) {
+          const proven = await this.verifyOwnedCommitmentProof(
+            channelId,
+            committedUnits,
+            latestSigHex,
+            kp,
+          );
+          if (proven) {
+            verifiedCeiling = committedUnits;
+            this.lastSignedUnits.set(channelId, committedUnits);
+          }
+        }
+
         const targetUnits = billedUnits > withdrawnUnits ? billedUnits : withdrawnUnits;
-        if (targetUnits > 0n && targetUnits !== committedUnits) {
+        if (targetUnits > 0n && targetUnits < verifiedCeiling) {
           const finalSig = await this.commitmentSigner(channelId, targetUnits, kp);
           bodyStr = JSON.stringify({
             finalCommitmentUnits: targetUnits.toString(),
@@ -593,191 +633,232 @@ export class InferenxClient {
       params.maxCostUnitsPerRequest ?? DEFAULT_MAX_COST_UNITS_PER_REQUEST;
     const maxDeltaUnitsPerCheckpoint =
       params.maxDeltaUnitsPerCheckpoint ?? DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT;
-    let requestBaselineUnits = this.lastSignedUnits.get(params.channelId) ?? 0n;
+    const prevInFlight = this.inFlightStreams.get(params.channelId) ?? 0;
+    this.inFlightStreams.set(params.channelId, prevInFlight + 1);
 
-    const payload = JSON.stringify({
-      model: params.model,
-      messages: params.messages,
-      max_tokens: params.maxTokens,
-      temperature: params.temperature,
-      stream: true,
-    });
+    try {
+      let requestBaselineUnits = this.lastSignedUnits.get(params.channelId) ?? 0n;
 
-    const buildHeaders = (): Record<string, string> => ({
-      "content-type": "application/json",
-      "x-inferenx-channel-id": params.channelId,
-      "x-mpp-mode": mode,
-      ...signChannelAuthHeaders({
-        method: "POST",
-        path: "/v1/chat/completions",
-        channelId: params.channelId,
-        commitmentKeypair: params.commitmentKeypair,
-        body: payload,
-      }),
-    });
+      const payload = JSON.stringify({
+        model: params.model,
+        messages: params.messages,
+        max_tokens: params.maxTokens,
+        temperature: params.temperature,
+        stream: true,
+      });
 
-    let res = await this.fetchImpl(`${this.gatewayUrl}/v1/chat/completions`, {
-      method: "POST",
-      headers: buildHeaders(),
-      body: payload,
-    });
+      const buildHeaders = (): Record<string, string> => ({
+        "content-type": "application/json",
+        "x-inferenx-channel-id": params.channelId,
+        "x-mpp-mode": mode,
+        ...signChannelAuthHeaders({
+          method: "POST",
+          path: "/v1/chat/completions",
+          channelId: params.channelId,
+          commitmentKeypair: params.commitmentKeypair,
+          body: payload,
+        }),
+      });
 
-    // Retry 402 up to 3 times so parallel calls sharing one channel seamlessly
-    // absorb higher cumulative commitments from sibling requests.
-    for (let attempt = 0; attempt < 3 && res.status === 402; attempt += 1) {
-      const challenge = (await res.json()) as {
-        requiredCumulativeUnits?: string;
-        currentCommittedUnits?: string;
-      };
-      if (!challenge.requiredCumulativeUnits) {
-        throw new Error(`Received 402 without requiredCumulativeUnits: ${JSON.stringify(challenge)}`);
-      }
-      // Hydrate baseline after process restart so existing channels with >2M committed
-      // units are not falsely rejected by the per-request / per-checkpoint delta cap.
-      if (challenge.currentCommittedUnits) {
-        const serverCurrent = BigInt(challenge.currentCommittedUnits);
-        if (!this.lastSignedUnits.has(params.channelId)) {
-          this.lastSignedUnits.set(params.channelId, serverCurrent);
-          requestBaselineUnits = serverCurrent;
-        } else if (serverCurrent > (this.lastSignedUnits.get(params.channelId) ?? 0n)) {
-          this.lastSignedUnits.set(params.channelId, serverCurrent);
-          if (attempt > 0) {
-            requestBaselineUnits = serverCurrent;
-          }
-        }
-      }
-
-      const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
-      this.assertWithinSpendCap(
-        params.channelId,
-        requiredUnits,
-        requestBaselineUnits,
-        maxCostUnitsPerRequest,
-        maxDeltaUnitsPerCheckpoint,
-      );
-
-      await this.submitCommitment(
-        params.channelId,
-        requiredUnits,
-        params.commitmentKeypair,
-      );
-
-      res = await this.fetchImpl(`${this.gatewayUrl}/v1/chat/completions`, {
+      let res = await this.fetchImpl(`${this.gatewayUrl}/v1/chat/completions`, {
         method: "POST",
         headers: buildHeaders(),
         body: payload,
       });
-    }
 
-    if (!res.ok || !res.body) {
-      throw new Error(`chatCompletionsStream failed (${res.status}): ${await res.text()}`);
-    }
+      // Retry 402 with concurrent-call headroom so parallel requests sharing one channel
+      // converge cleanly without exhausting retries or cutting off mid-answer.
+      const maxAttempts = Math.max(5, (this.inFlightStreams.get(params.channelId) ?? 1) + 2);
+      for (let attempt = 0; attempt < maxAttempts && res.status === 402; attempt += 1) {
+        const challenge = (await res.json()) as {
+          requiredCumulativeUnits?: string;
+          currentCommittedUnits?: string;
+          currentCommittedSignatureHex?: string;
+          requiredDeltaUnits?: string;
+        };
+        if (!challenge.requiredCumulativeUnits) {
+          throw new Error(`Received 402 without requiredCumulativeUnits: ${JSON.stringify(challenge)}`);
+        }
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let currentEvent = "message";
-    let content = "";
-    let finishReason = "stop";
-    let receivedDone = false;
-    const checkpoints: MppCheckpointEvent[] = [];
-    let receipt: SignedMppReceipt | null = null;
-    let receiptVerified = false;
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (line === "") {
-            currentEvent = "message";
-            continue;
+        // Only hydrate baseline after a process restart when the gateway proves we actually
+        // signed `currentCommittedUnits` (prevents malicious-gateway spend-cap bypass).
+        if (!this.lastSignedUnits.has(params.channelId) && challenge.currentCommittedUnits) {
+          const claimedCurrent = BigInt(challenge.currentCommittedUnits);
+          if (claimedCurrent > 0n) {
+            const proven = await this.verifyOwnedCommitmentProof(
+              params.channelId,
+              claimedCurrent,
+              challenge.currentCommittedSignatureHex,
+              params.commitmentKeypair,
+            );
+            if (proven) {
+              this.lastSignedUnits.set(params.channelId, claimedCurrent);
+              requestBaselineUnits = claimedCurrent;
+            }
           }
-          if (line.startsWith("event:")) {
-            currentEvent = line.slice(6).trim();
-            continue;
+        }
+
+        const requiredUnits = BigInt(challenge.requiredCumulativeUnits);
+        const activeCount = this.inFlightStreams.get(params.channelId) ?? 1;
+        const localCommitted = this.lastSignedUnits.get(params.channelId) ?? requestBaselineUnits;
+        let targetCommitUnits = requiredUnits;
+
+        // When multiple requests are in flight on the same channel, pre-commit headroom
+        // for sibling calls while strictly respecting per-checkpoint and per-request spend caps.
+        if (activeCount > 1) {
+          const singleDelta =
+            challenge.requiredDeltaUnits && BigInt(challenge.requiredDeltaUnits) > 0n
+              ? BigInt(challenge.requiredDeltaUnits)
+              : requiredUnits > localCommitted
+                ? requiredUnits - localCommitted
+                : 0n;
+          const desired = requiredUnits + singleDelta * BigInt(activeCount - 1);
+          const capByDelta = localCommitted + maxDeltaUnitsPerCheckpoint;
+          const capByReq = requestBaselineUnits + maxCostUnitsPerRequest;
+          const maxSafe = capByDelta < capByReq ? capByDelta : capByReq;
+          if (desired > targetCommitUnits && maxSafe > targetCommitUnits) {
+            targetCommitUnits = desired < maxSafe ? desired : maxSafe;
           }
-          if (line.startsWith("data:")) {
-            const dataStr = line.slice(5).trim();
-            if (dataStr === "[DONE]") {
-              receivedDone = true;
+        }
+
+        this.assertWithinSpendCap(
+          params.channelId,
+          targetCommitUnits,
+          requestBaselineUnits,
+          maxCostUnitsPerRequest,
+          maxDeltaUnitsPerCheckpoint,
+        );
+
+        await this.submitCommitment(
+          params.channelId,
+          targetCommitUnits,
+          params.commitmentKeypair,
+        );
+
+        res = await this.fetchImpl(`${this.gatewayUrl}/v1/chat/completions`, {
+          method: "POST",
+          headers: buildHeaders(),
+          body: payload,
+        });
+      }
+
+      if (!res.ok || !res.body) {
+        throw new Error(`chatCompletionsStream failed (${res.status}): ${await res.text()}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let currentEvent = "message";
+      let content = "";
+      let finishReason = "stop";
+      let receivedDone = false;
+      const checkpoints: MppCheckpointEvent[] = [];
+      let receipt: SignedMppReceipt | null = null;
+      let receiptVerified = false;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (line === "") {
+              currentEvent = "message";
               continue;
             }
-            const parsed = JSON.parse(dataStr) as Record<string, unknown>;
+            if (line.startsWith("event:")) {
+              currentEvent = line.slice(6).trim();
+              continue;
+            }
+            if (line.startsWith("data:")) {
+              const dataStr = line.slice(5).trim();
+              if (dataStr === "[DONE]") {
+                receivedDone = true;
+                continue;
+              }
+              const parsed = JSON.parse(dataStr) as Record<string, unknown>;
 
-            if (currentEvent === "mpp_checkpoint") {
-              const cp = MppCheckpointEventSchema.parse(parsed);
-              if (cp.channelId !== params.channelId) {
-                throw new Error(
-                  `Refusing to sign checkpoint for mismatched channelId (${cp.channelId} !== ${params.channelId})`,
+              if (currentEvent === "mpp_checkpoint") {
+                const cp = MppCheckpointEventSchema.parse(parsed);
+                if (cp.channelId !== params.channelId) {
+                  throw new Error(
+                    `Refusing to sign checkpoint for mismatched channelId (${cp.channelId} !== ${params.channelId})`,
+                  );
+                }
+                const requiredUnits = BigInt(cp.requiredCumulativeUnits);
+                this.assertWithinSpendCap(
+                  params.channelId,
+                  requiredUnits,
+                  requestBaselineUnits,
+                  maxCostUnitsPerRequest,
+                  maxDeltaUnitsPerCheckpoint,
                 );
-              }
-              const requiredUnits = BigInt(cp.requiredCumulativeUnits);
-              this.assertWithinSpendCap(
-                params.channelId,
-                requiredUnits,
-                requestBaselineUnits,
-                maxCostUnitsPerRequest,
-                maxDeltaUnitsPerCheckpoint,
-              );
-              checkpoints.push(cp);
-              params.onCheckpoint?.(cp);
-              await this.submitCommitment(
-                params.channelId,
-                requiredUnits,
-                params.commitmentKeypair,
-              );
-            } else if (currentEvent === "mpp_receipt") {
-              receipt = parsed as unknown as SignedMppReceipt;
-              receiptVerified = verifyReceipt(receipt, params.expectedGatewayPublicKey);
-              params.onReceipt?.(receipt, receiptVerified);
-            } else if (currentEvent === "error") {
-              const errMsg =
-                typeof parsed.message === "string"
-                  ? parsed.message
-                  : typeof parsed.error === "string"
-                    ? parsed.error
-                    : JSON.stringify(parsed);
-              throw new Error(`Upstream stream error: ${errMsg}`);
-            } else {
-              const choices = parsed.choices as
-                | Array<{ delta?: { content?: string }; finish_reason?: string | null }>
-                | undefined;
-              const first = choices?.[0];
-              if (first?.delta?.content) {
-                content += first.delta.content;
-                params.onToken?.(first.delta.content);
-              }
-              if (first?.finish_reason) {
-                finishReason = first.finish_reason;
+                checkpoints.push(cp);
+                params.onCheckpoint?.(cp);
+                await this.submitCommitment(
+                  params.channelId,
+                  requiredUnits,
+                  params.commitmentKeypair,
+                );
+              } else if (currentEvent === "mpp_receipt") {
+                receipt = parsed as unknown as SignedMppReceipt;
+                receiptVerified = verifyReceipt(receipt, params.expectedGatewayPublicKey);
+                params.onReceipt?.(receipt, receiptVerified);
+              } else if (currentEvent === "error") {
+                const errMsg =
+                  typeof parsed.message === "string"
+                    ? parsed.message
+                    : typeof parsed.error === "string"
+                      ? parsed.error
+                      : JSON.stringify(parsed);
+                throw new Error(`Upstream stream error: ${errMsg}`);
+              } else {
+                const choices = parsed.choices as
+                  | Array<{ delta?: { content?: string }; finish_reason?: string | null }>
+                  | undefined;
+                const first = choices?.[0];
+                if (first?.delta?.content) {
+                  content += first.delta.content;
+                  params.onToken?.(first.delta.content);
+                }
+                if (first?.finish_reason) {
+                  finishReason = first.finish_reason;
+                }
               }
             }
           }
         }
+      } finally {
+        reader.releaseLock();
       }
+
+      if (!receivedDone && !receipt) {
+        throw new Error(
+          `Upstream stream terminated prematurely without completion or receipt (finishReason=${finishReason}, contentLength=${content.length}).`,
+        );
+      }
+
+      return {
+        content,
+        finishReason,
+        checkpoints,
+        receipt,
+        receiptVerified,
+      };
     } finally {
-      reader.releaseLock();
+      const cur = this.inFlightStreams.get(params.channelId) ?? 1;
+      if (cur <= 1) {
+        this.inFlightStreams.delete(params.channelId);
+      } else {
+        this.inFlightStreams.set(params.channelId, cur - 1);
+      }
     }
-
-    if (!receivedDone && !receipt) {
-      throw new Error(
-        `Upstream stream terminated prematurely without completion or receipt (finishReason=${finishReason}, contentLength=${content.length}).`,
-      );
-    }
-
-    return {
-      content,
-      finishReason,
-      checkpoints,
-      receipt,
-      receiptVerified,
-    };
   }
 
   /**

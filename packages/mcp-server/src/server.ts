@@ -242,11 +242,17 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         maxTokens: args.maxTokens,
       });
 
+      const emptyWarning =
+        result.content.trim().length === 0
+          ? `Model ${args.model} returned empty visible text (finishReason=${result.finishReason}). Try increasing maxTokens or selecting a non-reasoning model.`
+          : undefined;
+
       return {
         channelId,
         model: args.model,
         content: result.content,
         finishReason: result.finishReason,
+        ...(emptyWarning ? { warning: emptyWarning } : {}),
         checkpointsCount: result.checkpoints.length,
         receipt: result.receipt,
         receiptVerified: result.receiptVerified,

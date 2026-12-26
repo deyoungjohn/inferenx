@@ -1,5 +1,6 @@
 import type { ChatContentPart } from "@inferenx/shared";
 import type { GatewayConfig } from "./config.js";
+import { isHeavyReasoningModel } from "./models.js";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -260,12 +261,15 @@ export class OpenRouterUpstreamProvider implements UpstreamProvider {
         ...(req.responseFormat !== undefined ? { response_format: req.responseFormat } : {}),
         stream: true,
         stream_options: { include_usage: true },
-        // Cap internal reasoning budget so reasoning models never burn 100% of max_tokens
-        // leaving an empty answer, and keep exclude=false so reasoning deltas increment
-        // live SSE checkpoint metering (parseOpenAiSseStream strips reasoning from visible content).
-        reasoning: req.maxTokens
-          ? { max_tokens: Math.max(64, Math.floor(req.maxTokens * 0.5)), exclude: false }
-          : { effort: "medium", exclude: false },
+        // Only send explicit reasoning budget to heavy-reasoning models (e.g. Nemotron, R1, QwQ, o1/o3).
+        // Sending `reasoning` to non-reasoning models like Gemma 26B can inadvertently enable thinking mode.
+        ...(isHeavyReasoningModel(req.model)
+          ? {
+              reasoning: req.maxTokens
+                ? { max_tokens: Math.max(64, Math.floor(req.maxTokens * 0.5)), exclude: false }
+                : { effort: "medium", exclude: false },
+            }
+          : {}),
       }),
       signal,
     });

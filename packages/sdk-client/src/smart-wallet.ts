@@ -171,12 +171,26 @@ export function verifySmartWalletSimulationAuth(
 
   const rootArgsRaw = (expectedInvokeArgs as unknown as { args?: xdr.ScVal[] | (() => xdr.ScVal[]) }).args;
   const rootScArgs = typeof rootArgsRaw === "function" ? rootArgsRaw() : (rootArgsRaw ?? []);
+  const expectedTokenAddr =
+    expectedFnName === "open" && rootScArgs[1] ? String(scValToNative(rootScArgs[1])) : undefined;
   const expectedChannelAmount =
     expectedFnName === "open" && rootScArgs[5]
       ? BigInt(scValToNative(rootScArgs[5]))
       : expectedFnName === "top_up" && rootScArgs[0]
         ? BigInt(scValToNative(rootScArgs[0]))
         : undefined;
+  const getContractAddr = (args: xdr.InvokeContractArgs): string => {
+    const raw = (args as unknown as { contractAddress?: xdr.ScAddress | (() => xdr.ScAddress) })
+      .contractAddress;
+    const scAddr = typeof raw === "function" ? raw() : raw;
+    if (!scAddr) throw new Error("Missing contractAddress on InvokeContractArgs");
+    return Address.fromScAddress(scAddr).toString();
+  };
+  const rootContractAddr = getContractAddr(expectedInvokeArgs);
+
+  let transferCount = 0;
+  let ctorCount = 0;
+  let deployedChannelAddr: string | undefined;
 
   const inspectSubInvocation = (sub: unknown, depth: number): void => {
     if (depth > 2) {
@@ -216,10 +230,23 @@ export function verifySmartWalletSimulationAuth(
     const nested = Array.isArray(nestedRaw) ? nestedRaw : [];
 
     if (childFnName === "__constructor" && expectedFnName === "open") {
+      ctorCount += 1;
+      if (ctorCount > 1) {
+        throw new Error(
+          "Security violation: multiple __constructor sub-invocations attached to Smart Account Factory::open.",
+        );
+      }
+      deployedChannelAddr = getContractAddr(childArgs);
       for (const n of nested) inspectSubInvocation(n, depth + 1);
       return;
     }
     if (childFnName === "transfer") {
+      transferCount += 1;
+      if (transferCount > 1) {
+        throw new Error(
+          `Security violation: multiple transfer sub-invocations (${transferCount}) attached to Smart Account "${expectedFnName}".`,
+        );
+      }
       if (nested.length > 0) {
         throw new Error(
           "Security violation: Smart Account transfer sub-invocation cannot contain nested sub-invocations.",
@@ -227,16 +254,38 @@ export function verifySmartWalletSimulationAuth(
       }
       const cArgsRaw = (childArgs as unknown as { args?: xdr.ScVal[] | (() => xdr.ScVal[]) }).args;
       const cScArgs = typeof cArgsRaw === "function" ? cArgsRaw() : (cArgsRaw ?? []);
-      if (cScArgs[0] && String(scValToNative(cScArgs[0])) !== walletContractId) {
+      if (cScArgs.length !== 3) {
+        throw new Error(
+          `Security violation: Smart Account transfer sub-invocation must have 3 args (got ${cScArgs.length}).`,
+        );
+      }
+      const childTokenAddr = getContractAddr(childArgs);
+      const childFrom = String(scValToNative(cScArgs[0]!));
+      const childTo = String(scValToNative(cScArgs[1]!));
+      const transferAmt = BigInt(scValToNative(cScArgs[2]!));
+
+      if (expectedTokenAddr && childTokenAddr !== expectedTokenAddr) {
+        throw new Error(
+          `Security violation: Smart Account transfer token (${childTokenAddr}) does not match Factory::open token (${expectedTokenAddr}).`,
+        );
+      }
+      if (childFrom !== walletContractId) {
         throw new Error("Security violation: sub-invocation transfer source does not match Smart Account.");
       }
-      if (expectedChannelAmount !== undefined && cScArgs[2]) {
-        const transferAmt = BigInt(scValToNative(cScArgs[2]));
-        if (transferAmt !== expectedChannelAmount) {
-          throw new Error(
-            `Security violation: sub-invocation transfer amount (${transferAmt}) does not match "${expectedFnName}" amount (${expectedChannelAmount}).`,
-          );
-        }
+      if (expectedFnName === "top_up" && childTo !== rootContractAddr) {
+        throw new Error(
+          `Security violation: Smart Account top_up transfer recipient (${childTo}) does not match channel (${rootContractAddr}).`,
+        );
+      }
+      if (expectedFnName === "open" && deployedChannelAddr && childTo !== deployedChannelAddr) {
+        throw new Error(
+          `Security violation: Smart Account open transfer recipient (${childTo}) does not match deployed channel (${deployedChannelAddr}).`,
+        );
+      }
+      if (expectedChannelAmount === undefined || transferAmt !== expectedChannelAmount) {
+        throw new Error(
+          `Security violation: sub-invocation transfer amount (${transferAmt}) does not match "${expectedFnName}" amount (${expectedChannelAmount}).`,
+        );
       }
       return;
     }
@@ -310,7 +359,8 @@ export function verifySmartWalletSimulationAuth(
     }
   }
 
-  if (!allowChannelChildren && walletAuthCount > 1) {
+  // R3-MED-1: A single contract call requires at most 1 root Smart Account authorization entry.
+  if (walletAuthCount > 1) {
     throw new Error(
       `Security violation: RPC simulation returned ${walletAuthCount} Smart Account auth entries for "${expectedFnName}" (expected at most 1).`,
     );

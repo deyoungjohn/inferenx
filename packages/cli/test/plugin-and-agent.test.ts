@@ -13,6 +13,7 @@ import { InferenxClient } from "@inferenx/sdk-client";
 import { Keypair } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
 import {
+  assertNotSymlinkPath,
   extractPartialFinishMarkdown,
   jailPath,
   parseAgentActionJson,
@@ -532,6 +533,12 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
       expect(resolveTrustedChainCli("soroban")).toBe("soroban");
       expect(() => resolveTrustedChainCli("/tmp/evil-stealer")).toThrow(/CHAIN_CLI/i);
       expect(() => resolveTrustedChainCli("../bin/stellar")).toThrow(/invalid CHAIN_CLI/i);
+
+      // R3-LOW-2: assertNotSymlinkPath blocks BOTH live and dangling symlinks
+      const danglingLink = join(tmpDir, "dangling-report.md");
+      symlinkSync(join(tmpDir, "does-not-exist-yet.md"), danglingLink);
+      expect(() => assertNotSymlinkPath(danglingLink)).toThrow(/refusing to write through symlink/i);
+      expect(() => assertNotSymlinkPath(join(tmpDir, "fresh-report.md"))).not.toThrow();
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

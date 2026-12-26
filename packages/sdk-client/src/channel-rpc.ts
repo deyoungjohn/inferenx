@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { L1Network } from "@inferenx/shared";
 import {
   Account,
+  Address,
   Asset,
   Contract,
   Keypair,
@@ -72,6 +73,16 @@ function decodeFnName(args: xdr.InvokeContractArgs): string {
   return Buffer.isBuffer(val) ? val.toString("utf8") : String(val ?? "");
 }
 
+function extractInvokeContractAddress(args: xdr.InvokeContractArgs): string {
+  const raw = (args as unknown as { contractAddress?: xdr.ScAddress | (() => xdr.ScAddress) })
+    .contractAddress;
+  const scAddr = typeof raw === "function" ? raw() : raw;
+  if (!scAddr) {
+    throw new Error("Missing contractAddress on InvokeContractArgs");
+  }
+  return Address.fromScAddress(scAddr).toString();
+}
+
 function verifyAllowedChannelSubInvocations(
   rootFnName: string,
   rootArgs: xdr.InvokeContractArgs,
@@ -87,16 +98,25 @@ function verifyAllowedChannelSubInvocations(
     return;
   }
 
-  const expectedArgsList = ((rootArgs as unknown as { args?: xdr.ScVal[] | (() => xdr.ScVal[]) }).args);
+  const expectedArgsList = (rootArgs as unknown as { args?: xdr.ScVal[] | (() => xdr.ScVal[]) }).args;
   const rootScArgs = typeof expectedArgsList === "function" ? expectedArgsList() : (expectedArgsList ?? []);
-  // Factory::open(salt, token, from, commitment_key, to, amount, wait) -> amount is index 5
-  // Channel::top_up(amount) -> amount is index 0
+  // Factory::open(salt, token, from, commitment_key, to, amount, wait)
+  // Channel::top_up(amount)
+  const expectedTokenAddr =
+    rootFnName === "open" && rootScArgs[1] ? String(scValToNative(rootScArgs[1])) : undefined;
+  const expectedFromAddr =
+    rootFnName === "open" && rootScArgs[2] ? String(scValToNative(rootScArgs[2])) : undefined;
   const expectedAmount =
     rootFnName === "open" && rootScArgs[5]
       ? BigInt(scValToNative(rootScArgs[5]))
       : rootFnName === "top_up" && rootScArgs[0]
         ? BigInt(scValToNative(rootScArgs[0]))
         : undefined;
+  const rootContractAddr = extractInvokeContractAddress(rootArgs);
+
+  let transferCount = 0;
+  let ctorCount = 0;
+  let deployedChannelAddr: string | undefined;
 
   const inspectSub = (sub: unknown, depth: number): void => {
     if (depth > 2) {
@@ -108,22 +128,60 @@ function verifyAllowedChannelSubInvocations(
     }
     const childName = decodeFnName(contractFn);
     if (childName === "__constructor" && rootFnName === "open") {
+      ctorCount += 1;
+      if (ctorCount > 1) {
+        throw new Error("Security violation: multiple __constructor sub-invocations attached to Factory::open.");
+      }
+      deployedChannelAddr = extractInvokeContractAddress(contractFn);
       for (const n of nested) inspectSub(n, depth + 1);
       return;
     }
     if (childName === "transfer") {
+      transferCount += 1;
+      if (transferCount > 1) {
+        throw new Error(
+          `Security violation: multiple transfer sub-invocations (${transferCount}) attached to "${rootFnName}".`,
+        );
+      }
       if (nested.length > 0) {
         throw new Error("Security violation: token::transfer sub-invocation cannot contain nested sub-invocations.");
       }
       const childArgsRaw = (contractFn as unknown as { args?: xdr.ScVal[] | (() => xdr.ScVal[]) }).args;
       const childScArgs = typeof childArgsRaw === "function" ? childArgsRaw() : (childArgsRaw ?? []);
-      if (expectedAmount !== undefined && childScArgs[2]) {
-        const transferAmt = BigInt(scValToNative(childScArgs[2]));
-        if (transferAmt !== expectedAmount) {
-          throw new Error(
-            `Security violation: sub-invocation transfer amount (${transferAmt}) does not match "${rootFnName}" amount (${expectedAmount}).`,
-          );
-        }
+      if (childScArgs.length !== 3) {
+        throw new Error(
+          `Security violation: token::transfer sub-invocation must have exactly 3 args (got ${childScArgs.length}).`,
+        );
+      }
+      const childTokenAddr = extractInvokeContractAddress(contractFn);
+      const childFrom = String(scValToNative(childScArgs[0]!));
+      const childTo = String(scValToNative(childScArgs[1]!));
+      const transferAmt = BigInt(scValToNative(childScArgs[2]!));
+
+      if (expectedTokenAddr && childTokenAddr !== expectedTokenAddr) {
+        throw new Error(
+          `Security violation: sub-invocation transfer token (${childTokenAddr}) does not match Factory::open token (${expectedTokenAddr}).`,
+        );
+      }
+      if (expectedFromAddr && childFrom !== expectedFromAddr) {
+        throw new Error(
+          `Security violation: sub-invocation transfer source (${childFrom}) does not match Factory::open funder (${expectedFromAddr}).`,
+        );
+      }
+      if (rootFnName === "top_up" && childTo !== rootContractAddr) {
+        throw new Error(
+          `Security violation: top_up transfer recipient (${childTo}) does not match channel contract (${rootContractAddr}).`,
+        );
+      }
+      if (rootFnName === "open" && deployedChannelAddr && childTo !== deployedChannelAddr) {
+        throw new Error(
+          `Security violation: open transfer recipient (${childTo}) does not match deployed channel (${deployedChannelAddr}).`,
+        );
+      }
+      if (expectedAmount === undefined || transferAmt !== expectedAmount) {
+        throw new Error(
+          `Security violation: sub-invocation transfer amount (${transferAmt}) does not match "${rootFnName}" amount (${expectedAmount}).`,
+        );
       }
       return;
     }

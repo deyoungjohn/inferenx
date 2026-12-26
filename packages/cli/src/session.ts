@@ -10,6 +10,7 @@ export interface CliSessionState {
   assetCode: string;
   funderSecret?: string;
   commitmentSecret: string;
+  gatewayRecipientPublicKey?: string;
   contractUrl?: string;
   updatedAt: string;
 }

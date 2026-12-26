@@ -577,5 +577,152 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
     expect(res.body).toBe("hi");
     // Forged receipt signed by rogueGateway MUST fail verification when pinned to realGateway!
     expect(res.receiptVerified).toBe(false);
+
+    // R3-LOW-1: If expectedGatewayPublicKey cannot be resolved (/health fails), receiptVerified MUST fail closed (false)!
+    const unpinnedRes = await executeStellarCheckout({
+      url: "https://testnet-api.inferenx.incepture.dev/v1/chat/completions",
+      method: "POST",
+      body: JSON.stringify({ model: "openai/gpt-4o-mini", stream: true, messages: [] }),
+      channelId: "CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL",
+      commitmentKeypair: commitKp,
+      fetchImpl: async (input) => {
+        if (String(input).endsWith("/health")) {
+          return new Response("Unavailable", { status: 503 });
+        }
+        return new Response(sseBody, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    });
+    expect(unpinnedRes.receiptVerified).toBe(false);
+  });
+
+  it("R3-MED-1: caps open/top_up sub-invocation transfers to 1 and binds token & recipient", () => {
+    const factoryId = "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
+    const walletId = "CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL";
+    const channelId = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
+    const xlmToken = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+    const usdcToken = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
+    const merchant = Keypair.random().publicKey();
+    const attacker = Keypair.random().publicKey();
+
+    const factory = new Contract(factoryId);
+    const openOp = factory.call(
+      "open",
+      nativeToScVal(Buffer.alloc(32, 1), { type: "bytes" }),
+      nativeToScVal(xlmToken, { type: "address" }),
+      nativeToScVal(walletId, { type: "address" }),
+      nativeToScVal(Keypair.random().rawPublicKey(), { type: "bytes" }),
+      nativeToScVal(merchant, { type: "address" }),
+      nativeToScVal(1_000_000n, { type: "i128" }),
+      nativeToScVal(10, { type: "u32" }),
+    );
+    const openHf = (openOp as unknown as { body: { invokeHostFunctionOp: { hostFunction: xdr.HostFunction } } }).body.invokeHostFunctionOp.hostFunction;
+    const openIc = (openHf as unknown as { invokeContract: xdr.InvokeContractArgs }).invokeContract;
+
+    const makeTransferIc = (tok: string, from: string, to: string, amt: bigint) => {
+      const op = new Contract(tok).call(
+        "transfer",
+        nativeToScVal(from, { type: "address" }),
+        nativeToScVal(to, { type: "address" }),
+        nativeToScVal(amt, { type: "i128" }),
+      );
+      const hf = (op as unknown as { body: { invokeHostFunctionOp: { hostFunction: xdr.HostFunction } } }).body.invokeHostFunctionOp.hostFunction;
+      return (hf as unknown as { invokeContract: xdr.InvokeContractArgs }).invokeContract;
+    };
+
+    const validTransfer = makeTransferIc(xlmToken, walletId, channelId, 1_000_000n);
+    const wrongTokenTransfer = makeTransferIc(usdcToken, walletId, channelId, 1_000_000n);
+
+    const wrapOpenSubs = (subs: xdr.InvokeContractArgs[]) =>
+      new xdr.SorobanAuthorizationEntry({
+        credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+          new xdr.SorobanAddressCredentials({
+            address: new Address(walletId).toScAddress(),
+            nonce: 1n,
+            signatureExpirationLedger: 100,
+            signature: xdr.ScVal.scvVoid(),
+          }),
+        ),
+        rootInvocation: new xdr.SorobanAuthorizedInvocation({
+          function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(openIc),
+          subInvocations: subs.map(
+            (s) =>
+              new xdr.SorobanAuthorizedInvocation({
+                function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(s),
+                subInvocations: [],
+              }),
+          ),
+        }),
+      });
+
+    // 1. Single valid transfer passes both Smart Wallet and EOA verifiers
+    expect(() => verifySmartWalletSimulationAuth([wrapOpenSubs([validTransfer])], walletId, openHf)).not.toThrow();
+    expect(() =>
+      verifyEoaSimulationAuthAndFee({
+        rawAuthEntries: [wrapOpenSubs([validTransfer])],
+        expectedHostFunction: openHf,
+        minResourceFee: "100000",
+      }),
+    ).not.toThrow();
+
+    // 2. Duplicate 2x transfer of expectedAmount MUST throw in both verifiers
+    expect(() =>
+      verifySmartWalletSimulationAuth([wrapOpenSubs([validTransfer, validTransfer])], walletId, openHf),
+    ).toThrow(/multiple transfer sub-invocations/i);
+    expect(() =>
+      verifyEoaSimulationAuthAndFee({
+        rawAuthEntries: [wrapOpenSubs([validTransfer, validTransfer])],
+        expectedHostFunction: openHf,
+        minResourceFee: "100000",
+      }),
+    ).toThrow(/multiple transfer sub-invocations/i);
+
+    // 3. Wrong token contract (USDC instead of XLM) MUST throw in both verifiers
+    expect(() =>
+      verifySmartWalletSimulationAuth([wrapOpenSubs([wrongTokenTransfer])], walletId, openHf),
+    ).toThrow(/does not match Factory::open token/i);
+    expect(() =>
+      verifyEoaSimulationAuthAndFee({
+        rawAuthEntries: [wrapOpenSubs([wrongTokenTransfer])],
+        expectedHostFunction: openHf,
+        minResourceFee: "100000",
+      }),
+    ).toThrow(/does not match Factory::open token/i);
+
+    // 4. Duplicate root Smart Account auth entries on Factory::open MUST throw
+    expect(() =>
+      verifySmartWalletSimulationAuth(
+        [wrapOpenSubs([]), wrapOpenSubs([])],
+        walletId,
+        openHf,
+      ),
+    ).toThrow(/expected at most 1/i);
+
+    // 5. top_up transfer to attacker instead of channelId MUST throw
+    const topUpOp = new Contract(channelId).call("top_up", nativeToScVal(500_000n, { type: "i128" }));
+    const topUpHf = (topUpOp as unknown as { body: { invokeHostFunctionOp: { hostFunction: xdr.HostFunction } } }).body.invokeHostFunctionOp.hostFunction;
+    const topUpIc = (topUpHf as unknown as { invokeContract: xdr.InvokeContractArgs }).invokeContract;
+    const badTopUpTransfer = makeTransferIc(xlmToken, walletId, attacker, 500_000n);
+    const badTopUpEntry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(topUpIc),
+        subInvocations: [
+          new xdr.SorobanAuthorizedInvocation({
+            function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(badTopUpTransfer),
+            subInvocations: [],
+          }),
+        ],
+      }),
+    });
+    expect(() =>
+      verifyEoaSimulationAuthAndFee({
+        rawAuthEntries: [badTopUpEntry],
+        expectedHostFunction: topUpHf,
+        minResourceFee: "100000",
+      }),
+    ).toThrow(/does not match channel contract/i);
   });
 });

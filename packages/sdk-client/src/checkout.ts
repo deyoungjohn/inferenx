@@ -707,7 +707,10 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
               }
             } else if (currentEvent === "mpp_receipt") {
               receipt = parsed as unknown as SignedMppReceipt;
-              receiptVerified = verifyReceipt(receipt, expectedGatewayPublicKey);
+              // R3-LOW-1: Fail closed when expectedGatewayPublicKey cannot be pinned.
+              receiptVerified = expectedGatewayPublicKey
+                ? verifyReceipt(receipt, expectedGatewayPublicKey)
+                : false;
             } else if (currentEvent === "error") {
               const errMsg =
                 typeof parsed.message === "string"
@@ -1331,7 +1334,10 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     if (receiptHeader) {
       try {
         receipt = JSON.parse(receiptHeader) as SignedMppReceipt;
-        receiptVerified = verifyReceipt(receipt, expectedGatewayPublicKey);
+        // R3-LOW-1: Fail closed when expectedGatewayPublicKey cannot be pinned.
+        receiptVerified = expectedGatewayPublicKey
+          ? verifyReceipt(receipt, expectedGatewayPublicKey)
+          : false;
       } catch {
         // Ignore malformed receipt header
       }

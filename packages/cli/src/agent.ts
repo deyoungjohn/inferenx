@@ -112,6 +112,24 @@ const SENSITIVE_DIR_SEGMENTS = new Set([
 
 const MAX_TOOL_READ_FILE_BYTES = 1_048_576; // 1 MB R2-MED-2 OOM/DoS ceiling
 
+/**
+ * R3-LOW-2 defense: checks `lstatSync` directly (catching BOTH live and dangling symlinks)
+ * before writing output files.
+ */
+export function assertNotSymlinkPath(filePath: string): void {
+  try {
+    const st = lstatSync(filePath);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Security block: refusing to write through symlink at ${filePath}`);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return;
+    }
+    throw err;
+  }
+}
+
 export function isSensitiveWorkspacePath(relOrAbsPath: string): boolean {
   const parts = relOrAbsPath.split(/[\\/]+/).filter(Boolean);
   for (const part of parts) {
@@ -1028,9 +1046,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
           totalSpentUnits += imgCost;
           imageUsed = true;
           if (imgRes.data[0]?.b64_json) {
-            if (existsSync(imgOutPath) && lstatSync(imgOutPath).isSymbolicLink()) {
-              throw new Error(`Security block: refusing to overwrite symlink at ${imgOutPath}`);
-            }
+            assertNotSymlinkPath(imgOutPath);
             mkdirSync(dirname(imgOutPath), { recursive: true });
             writeFileSync(imgOutPath, Buffer.from(imgRes.data[0].b64_json, "base64"));
             generatedImages.push(imgOutPath);
@@ -1202,9 +1218,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
     "",
   ].join("\n");
 
-  if (existsSync(outPath) && lstatSync(outPath).isSymbolicLink()) {
-    throw new Error(`Security block: refusing to overwrite symlink at ${outPath}`);
-  }
+  assertNotSymlinkPath(outPath);
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, fullReport, "utf8");
 

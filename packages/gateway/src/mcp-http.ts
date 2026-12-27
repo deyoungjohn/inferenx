@@ -8,6 +8,8 @@ import {
   formatBaseUnitsToDecimal,
   parseDecimalToUnits,
   verifyChannelAuthHeaders,
+  formatCostLimitNotice,
+  type CostLimitNotice,
 } from "@inferenx/shared";
 import {
   Account,
@@ -31,6 +33,7 @@ import {
 } from "./fx.js";
 import { type ModelCatalog, serializeModelPricing } from "./models.js";
 import { runNonStreamingCompletion } from "./sse-meter.js";
+import { RequestCostLimit } from "./cost-limit.js";
 import type { GatewayDrain } from "./drain.js";
 import { STREAM_IN_FLIGHT_MESSAGE, type ChannelStore } from "./store.js";
 import { estimateMessagesPromptTokens, type UpstreamProvider } from "./upstream.js";
@@ -73,6 +76,7 @@ const McpChatArgsSchema = z.object({
   model: z.string().min(1).optional(),
   systemPrompt: z.string().max(8_000).optional(),
   maxTokens: z.number().int().min(1).max(32_768).default(512),
+  maxCostUnits: UnitsStringSchema.refine((s) => BigInt(s) > 0n, "must be positive").optional(),
   authTimestamp: z.string().regex(/^\d+$/),
   authNonce: AuthNonceSchema,
   authSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i),
@@ -107,6 +111,7 @@ function buildMcpChatCanonicalBody(params: {
   prompt: string;
   systemPrompt?: string;
   maxTokens: number;
+  maxCostUnits?: string;
   authNonce: string;
 }): string {
   return JSON.stringify({
@@ -115,6 +120,8 @@ function buildMcpChatCanonicalBody(params: {
     prompt: params.prompt,
     systemPrompt: params.systemPrompt ?? "",
     maxTokens: params.maxTokens,
+    // Only present when used, so signatures from clients that predate it stay valid.
+    ...(params.maxCostUnits !== undefined ? { maxCostUnits: params.maxCostUnits } : {}),
     authNonce: params.authNonce,
   });
 }
@@ -267,6 +274,11 @@ function buildToolList(isTestnet: boolean) {
             type: "integer",
             description: "Maximum output tokens (1..32768, default 512).",
           },
+          maxCostUnits: {
+            type: "string",
+            description:
+              "Optional limit on what this request may cost, in the channel asset's base units (10000000 units = 1 USDC or 1 XLM). If the answer reaches it, the answer stops early and the result says so, with options. No limit when omitted.",
+          },
           authTimestamp: {
             type: "string",
             description: "Unix epoch milliseconds signed for proof-of-possession.",
@@ -279,7 +291,7 @@ function buildToolList(isTestnet: boolean) {
           authSignatureHex: {
             type: "string",
             description:
-              "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_chat:<channelId>:<authTimestamp>:<sha256Hex(JSON.stringify({channelId,model,prompt,systemPrompt,maxTokens,authNonce}))> (use '' for omitted systemPrompt, resolved default model, and default maxTokens=512).",
+              "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_chat:<channelId>:<authTimestamp>:<sha256Hex(JSON.stringify({channelId,model,prompt,systemPrompt,maxTokens,authNonce}))> (use '' for omitted systemPrompt, resolved default model, and default maxTokens=512; if you pass maxCostUnits, add it between maxTokens and authNonce).",
           },
           commitmentCumulativeUnits: {
             type: "string",
@@ -903,7 +915,8 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             channelId,
             prompt,
             systemPrompt,
-            maxTokens,
+            maxTokens: requestedMaxTokens,
+            maxCostUnits,
             authTimestamp,
             authNonce,
             authSignatureHex,
@@ -946,7 +959,8 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               model: modelId,
               prompt,
               systemPrompt,
-              maxTokens,
+              maxTokens: requestedMaxTokens,
+              maxCostUnits,
               authNonce,
             }),
             timestamp: authTimestamp,
@@ -1026,15 +1040,34 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           }
 
           const promptTokensEstimate = estimateMessagesPromptTokens(messages);
-          const turnCostUnits = convertUsdUnitsToAssetUnits(
-            calculateTokenCostUnits(
+          const costOf = (promptTokens: number, completionTokens: number): bigint =>
+            convertUsdUnitsToAssetUnits(
+              calculateTokenCostUnits(
+                promptTokens,
+                completionTokens,
+                model.inputPriceUnitsPer1M,
+                model.outputPriceUnitsPer1M,
+              ),
+              usdPerAsset,
+            );
+          let costLimit: RequestCostLimit | undefined;
+          if (maxCostUnits !== undefined) {
+            const planned = RequestCostLimit.plan({
+              maxCostUnits: BigInt(maxCostUnits),
               promptTokensEstimate,
-              maxTokens,
-              model.inputPriceUnitsPer1M,
-              model.outputPriceUnitsPer1M,
-            ),
-            usdPerAsset,
-          );
+              requestedMaxTokens,
+              cost: costOf,
+            });
+            if (!planned.ok) {
+              return c.json(
+                jsonRpcOk(id, toolErr(formatCostLimitNotice(planned.notice), planned.notice)),
+                200,
+              );
+            }
+            costLimit = planned.limit;
+          }
+          const maxTokens = costLimit?.maxTokens ?? requestedMaxTokens;
+          const turnCostUnits = costOf(promptTokensEstimate, maxTokens);
 
           const reservationId = randomUUID();
           const reservation = await store.reserveBudget(channelId, turnCostUnits, reservationId);
@@ -1080,6 +1113,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               receiptSigner,
               reservationId,
               drain: deps.drain,
+              costLimit,
             });
           } catch (upstreamErr) {
             const rawMsg = upstreamErr instanceof Error ? upstreamErr.message : String(upstreamErr);
@@ -1123,12 +1157,19 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             reasoningTokens > 0
               ? `${usage.prompt_tokens ?? 0} prompt + ${usage.completion_tokens ?? 0} completion (incl. ${reasoningTokens} reasoning) = ${usage.total_tokens ?? 0} total`
               : `${usage.prompt_tokens ?? 0} prompt + ${usage.completion_tokens ?? 0} completion = ${usage.total_tokens ?? 0} total`;
+          const costLimitNotice = result.body.inferenx_cost_limit as CostLimitNotice | undefined;
           const emptyAnswerWarning =
-            answerText.length === 0
+            answerText.length === 0 && !costLimitNotice
               ? `Warning: ${model.id} returned empty visible text (finish_reason=${finishReason}). Reasoning models may exhaust maxTokens on internal thinking — try increasing maxTokens or selecting a model with reasonsHeavily=false.`
               : null;
           const receiptSummary = [
-            answerText || `[No visible text returned — ${emptyAnswerWarning}]`,
+            answerText ||
+              (costLimitNotice
+                ? "[No visible text: the cost limit was used up before the model wrote an answer. Reasoning models think first, so try a higher limit or a model with reasonsHeavily=false.]"
+                : `[No visible text returned — ${emptyAnswerWarning}]`),
+            ...(costLimitNotice
+              ? ["", "---", "**Cost limit**", formatCostLimitNotice(costLimitNotice)]
+              : []),
             "",
             "---",
             "**Inferenx Metering & Signed Ed25519 Receipt**",
@@ -1161,6 +1202,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
                 assetCode: displayAsset,
                 finishReason,
                 ...(emptyAnswerWarning ? { warning: emptyAnswerWarning } : {}),
+                ...(costLimitNotice ? { costLimit: costLimitNotice } : {}),
                 billedUnitsTotal: billedTotal.toString(),
                 committedUnitsTotal: committed.toString(),
                 remainingDepositUnits: remainingDeposit.toString(),

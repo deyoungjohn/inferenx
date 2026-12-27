@@ -31,7 +31,7 @@ inputs:
     required: false
     default: "1200"
   max-cost-usd:
-    description: "Client-side per-run spend guardrail in USD (enforced in addition to the on-chain channel deposit cap)."
+    description: "Most one run may cost in USD (in addition to the on-chain channel deposit cap). An answer that reaches it stops early, and the log says so."
     required: false
     default: "0.25"
   gateway-url:

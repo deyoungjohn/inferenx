@@ -53,6 +53,7 @@ import {
   runNonStreamingCompletion,
   type MeteringOptions,
 } from "./sse-meter.js";
+import { RequestCostLimit, costLimitErrorBody, imageCostLimitNotice } from "./cost-limit.js";
 import type { GatewayDrain } from "./drain.js";
 import {
   STREAM_IN_FLIGHT_MESSAGE,
@@ -62,6 +63,7 @@ import {
 import {
   createUpstreamProvider,
   estimateMessagesPromptTokens,
+  estimateTextTokens,
   type UpstreamProvider,
 } from "./upstream.js";
 
@@ -1682,8 +1684,37 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         503,
       );
     }
+    let costLimit: RequestCostLimit | undefined;
+    if (body.max_cost_units !== undefined) {
+      const planned = RequestCostLimit.plan({
+        maxCostUnits: BigInt(body.max_cost_units),
+        promptTokensEstimate:
+          promptTokensEstimate + (body.tools ? estimateTextTokens(JSON.stringify(body.tools)) : 0),
+        requestedMaxTokens: effectiveMaxTokens,
+        cost: (promptTokens, completionTokens) =>
+          convertUsdUnitsToAssetUnits(
+            calculateTokenCostUnits(
+              promptTokens,
+              completionTokens,
+              model.inputPriceUnitsPer1M,
+              model.outputPriceUnitsPer1M,
+            ),
+            chatUsdPerAsset,
+          ),
+      });
+      if (!planned.ok) return c.json(costLimitErrorBody(planned.notice), 400);
+      costLimit = planned.limit;
+    }
+    const maxTokens = costLimit?.maxTokens ?? effectiveMaxTokens;
     const effectiveInitialTurnCostUnits = convertUsdUnitsToAssetUnits(
-      initialTurnCostUnits,
+      maxTokens < initialWindowTokens
+        ? calculateTokenCostUnits(
+            promptTokensEstimate,
+            maxTokens,
+            model.inputPriceUnitsPer1M,
+            model.outputPriceUnitsPer1M,
+          )
+        : initialTurnCostUnits,
       chatUsdPerAsset,
     );
 
@@ -1743,7 +1774,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     const upstreamReq = {
       model: model.id,
       messages: body.messages,
-      maxTokens: effectiveMaxTokens,
+      maxTokens,
       temperature: body.temperature,
       ...(body.tools ? { tools: body.tools } : {}),
       ...(body.tool_choice !== undefined ? { toolChoice: body.tool_choice } : {}),
@@ -1766,6 +1797,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         metering,
         reservationId,
         drain: deps.drain,
+        costLimit,
       });
 
       return new Response(stream, {
@@ -1792,6 +1824,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       receiptSigner,
       reservationId,
       drain: deps.drain,
+      costLimit,
     });
 
     c.header("X-Inferenx-Channel-Id", channelId);
@@ -1928,6 +1961,14 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       estimatedCostUnits,
       imgUsdPerAsset,
     );
+    if (body.max_cost_units !== undefined) {
+      const notice = imageCostLimitNotice(
+        BigInt(body.max_cost_units),
+        effectiveEstimatedCostUnits,
+        imageCount,
+      );
+      if (notice) return c.json(costLimitErrorBody(notice), 400);
+    }
 
     const reservationId = randomUUID();
     const reservation = await store.reserveBudget(

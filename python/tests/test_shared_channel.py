@@ -206,5 +206,107 @@ class CommitmentTests(unittest.TestCase):
         self.assertEqual(gateway.commit_failures, [401])
 
 
+NOTICE = {
+    "code": "COST_LIMIT_REACHED",
+    "message": "Stopped early.",
+    "maxCostUnits": "5000",
+    "costUnits": "4900",
+    "options": [{"action": "raise_limit", "description": "Raise it.", "maxCostUnits": "9000"}],
+}
+
+
+class CostLimitTests(unittest.TestCase):
+    def run_chat(self, response, *, use_async: bool, body: dict | None = None, **kwargs):
+        """Returns the body the gateway received, the reply text and the reported notices."""
+        sent: list[httpx.Request] = []
+        notices: list[dict] = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            if request.method != "POST":
+                return httpx.Response(200, json={"data": []})
+            sent.append(request)
+            return response()
+
+        options = _options({"on_cost_limit": notices.append, **kwargs})
+        inner = httpx.MockTransport(handle)
+        payload = {"model": "cheap", **(body or {})}
+        if use_async:
+
+            async def run() -> str:
+                transport = AsyncInferenxTransport(inner=inner, **options)
+                async with httpx.AsyncClient(transport=transport) as client:
+                    return (await client.post(CHAT_URL, json=payload)).text
+
+            text = asyncio.run(run())
+        else:
+            with httpx.Client(transport=InferenxTransport(inner=inner, **options)) as client:
+                text = client.post(CHAT_URL, json=payload).text
+        self.assertEqual(int(sent[0].headers["content-length"]), len(sent[0].content))
+        return json.loads(sent[0].content), text, notices
+
+    def test_sends_the_limit_and_reports_every_kind_of_notice(self) -> None:
+        final = {"choices": [{"finish_reason": "cost_limit"}], "inferenx_cost_limit": NOTICE}
+        refused = {**NOTICE, "code": "COST_LIMIT_TOO_LOW"}
+        cases = {
+            "json": (lambda: httpx.Response(200, json=final), NOTICE),
+            "stream": (
+                lambda: httpx.Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    content=f"data: {json.dumps(final)}\n\ndata: [DONE]\n\n".encode(),
+                ),
+                NOTICE,
+            ),
+            "refused": (
+                lambda: httpx.Response(400, json={"error": {"message": "x"}, **refused}),
+                refused,
+            ),
+        }
+        for name, (response, expected) in cases.items():
+            for use_async in (False, True):
+                with self.subTest(name, use_async=use_async):
+                    body, text, notices = self.run_chat(
+                        response, use_async=use_async, max_cost_units_per_request=5000
+                    )
+                    self.assertEqual(body["max_cost_units"], "5000")
+                    self.assertEqual(notices, [expected])
+                    self.assertIn("COST_LIMIT", text)
+
+    def test_the_lower_limit_wins_and_none_is_sent_by_default(self) -> None:
+        def ok() -> httpx.Response:
+            return httpx.Response(200, json={"ok": True})
+
+        def sent_limit(own: str | None, limit: int | None) -> object:
+            body = {"max_cost_units": own} if own else {}
+            sent, _, _ = self.run_chat(
+                ok, use_async=False, body=body, max_cost_units_per_request=limit
+            )
+            return sent.get("max_cost_units")
+
+        self.assertIsNone(sent_limit(None, None))
+        self.assertEqual(sent_limit("300", 5000), "300")
+        self.assertEqual(sent_limit("9000", 5000), "5000")
+        self.assertEqual(sent_limit("300", None), "300")
+
+    def test_logs_a_warning_when_no_callback_is_given(self) -> None:
+        with self.assertLogs("inferenx", "WARNING") as logs:
+            self.run_chat(
+                lambda: httpx.Response(200, json={"inferenx_cost_limit": NOTICE}),
+                use_async=False,
+                max_cost_units_per_request=5000,
+                on_cost_limit=None,
+            )
+        self.assertIn("Stopped early.", logs.output[0])
+        self.assertIn("- Raise it.", logs.output[0])
+
+    def test_parallel_requests_do_not_trip_each_others_limit(self) -> None:
+        gateway = FakeGateway()
+        transport = gateway.transport(max_cost_units_per_request=150)
+        with ThreadPoolExecutor(6) as pool:
+            codes = list(pool.map(lambda _: chat(transport), range(6)))
+        self.assertEqual(codes, [200] * 6)
+        self.assertLessEqual(gateway.committed, 6 * 150)
+
+
 if __name__ == "__main__":
     unittest.main()

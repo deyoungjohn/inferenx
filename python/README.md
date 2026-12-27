@@ -39,7 +39,23 @@ print(resp.choices[0].message.content)
 
 ## Spend caps
 
-By default a request may spend up to 16 times its quoted worst-case price (from the model's price and `max_tokens`), with a minimum of $0.05 and a maximum of $1.00. Channels in XLM always use the maximum. Set `max_cost_units_per_request` to choose your own limit.
+By default a request may spend up to 16 times its quoted worst-case price (from the model's price and `max_tokens`), with a minimum of $0.05 and a maximum of $1.00. Channels in XLM always use the maximum. This only bounds what the transport signs, and never stops an answer.
+
+Set `max_cost_units_per_request` to limit what each request may cost. The gateway then stops an answer that reaches the limit:
+
+- The answer ends with `finish_reason="cost_limit"`. It is incomplete, but this is not an error.
+- The reason and your options (raise the limit, continue from the partial answer, use a cheaper model) are logged as a warning on the `inferenx` logger. To handle them yourself, pass `on_cost_limit=callback`; it receives the notice as a dict.
+- If the limit cannot cover the prompt and a short answer, the request is refused with HTTP 400 `COST_LIMIT_TOO_LOW` and nothing is billed.
+
+```python
+transport = InferenxTransport(
+    ...,
+    max_cost_units_per_request=20_000,  # 0.002 USDC
+    on_cost_limit=lambda notice: print(notice["message"], notice["options"]),
+)
+```
+
+To set a lower limit for one request, pass `extra_body={"max_cost_units": "5000"}`.
 
 ## LangChain / LangGraph / CrewAI
 

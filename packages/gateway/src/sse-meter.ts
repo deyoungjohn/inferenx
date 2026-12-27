@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import {
   calculateTokenCostUnits,
   signReceipt,
+  type CostLimitNotice,
   type MppCheckpointEvent,
   type SignedMppReceipt,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import { convertUsdUnitsToAssetUnits } from "./fx.js";
+import type { RequestCostLimit } from "./cost-limit.js";
 import type { InternalModelConfig } from "./models.js";
 import type { GatewayDrain } from "./drain.js";
 import { keepReservationAlive, type ChannelStore } from "./store.js";
@@ -93,6 +95,8 @@ export interface StreamMeterContext {
   /** Lease ID the initial budget was reserved under. */
   reservationId?: string;
   drain?: GatewayDrain;
+  /** Set when the caller limited what this request may cost. */
+  costLimit?: RequestCostLimit;
 }
 
 function formatOpenAiChunk(
@@ -101,6 +105,7 @@ function formatOpenAiChunk(
   content: string | null,
   finishReason: string | null,
   toolCalls?: Array<Record<string, unknown>>,
+  costLimitNotice?: CostLimitNotice | null,
 ): string {
   const delta: Record<string, unknown> = {};
   if (content !== null) delta.content = content;
@@ -117,6 +122,7 @@ function formatOpenAiChunk(
         finish_reason: finishReason,
       },
     ],
+    ...(costLimitNotice ? { inferenx_cost_limit: costLimitNotice } : {}),
   };
   return `data: ${JSON.stringify(payload)}\n\n`;
 }
@@ -222,6 +228,37 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         }
       };
 
+      /** Sends the final chunk, explaining itself when the caller's cost limit ended the answer. */
+      const enqueueFinish = (
+        finishReason: string,
+        promptTokens: number,
+        completionTokens: number,
+      ): void => {
+        const concluded = ctx.costLimit?.conclude({
+          finishReason,
+          completionTokens,
+          costUnits: convertUsdUnitsToAssetUnits(
+            calculateTokenCostUnits(
+              promptTokens,
+              completionTokens,
+              ctx.model.inputPriceUnitsPer1M,
+              ctx.model.outputPriceUnitsPer1M,
+            ),
+            ctx.usdPerAsset ?? 1,
+          ),
+        });
+        enqueue(
+          formatOpenAiChunk(
+            requestId,
+            ctx.model.id,
+            null,
+            concluded?.finishReason ?? finishReason,
+            undefined,
+            concluded?.notice,
+          ),
+        );
+      };
+
       const inFlight = ctx.drain?.begin();
       const onShutdown = () => abortController.abort();
       inFlight?.signal.addEventListener("abort", onShutdown, { once: true });
@@ -232,6 +269,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
       let finalCompletionTokens = 0;
       let receivedDone = false;
       let paymentAborted = false;
+      let costLimitAborted = false;
       let reconciled = false;
       let nextCheckpointAt = ctx.metering.checkpointIntervalTokens;
 
@@ -258,9 +296,24 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
               );
             }
 
+            // Providers normally stop at maxTokens themselves. Streamed counts are estimates, so only
+            // step in when one has clearly ignored it.
+            if (
+              ctx.costLimit &&
+              emittedTokens >= ctx.costLimit.maxTokens * 2 + ctx.metering.checkpointIntervalTokens
+            ) {
+              costLimitAborted = true;
+              abortController.abort();
+              break;
+            }
+
             // Mode A: enforce mid-stream checkpoints with atomic incremental reservation (R4-4)
             if (ctx.mode === "stream-checkpoint" && emittedTokens >= nextCheckpointAt) {
-              const targetOutputTokens = emittedTokens + ctx.metering.checkpointIntervalTokens;
+              // Never ask for credit beyond what a cost limit lets this answer use.
+              const targetOutputTokens = Math.min(
+                emittedTokens + ctx.metering.checkpointIntervalTokens,
+                ctx.costLimit?.maxTokens ?? Number.POSITIVE_INFINITY,
+              );
               const projectedTurnCost = convertUsdUnitsToAssetUnits(
                 calculateTokenCostUnits(
                   ctx.promptTokensEstimate,
@@ -348,7 +401,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
             receivedDone = true;
             finalPromptTokens = chunk.promptTokens;
             finalCompletionTokens = chunk.completionTokens;
-            enqueue(formatOpenAiChunk(requestId, ctx.model.id, null, chunk.finishReason));
+            enqueueFinish(chunk.finishReason, chunk.promptTokens, chunk.completionTokens);
           }
         }
 
@@ -360,6 +413,8 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
           finalCompletionTokens = Math.max(finalCompletionTokens, emittedTokens);
           if (inFlight?.signal.aborted) {
             enqueue(formatOpenAiChunk(requestId, ctx.model.id, null, "gateway_shutdown"));
+          } else if (costLimitAborted) {
+            enqueueFinish("length", finalPromptTokens, finalCompletionTokens);
           }
         }
 
@@ -495,6 +550,8 @@ export async function runNonStreamingCompletion(ctx: {
   receiptSigner: Keypair;
   reservationId?: string;
   drain?: GatewayDrain;
+  /** Set when the caller limited what this request may cost. */
+  costLimit?: RequestCostLimit;
 }): Promise<{
   body: Record<string, unknown>;
   receipt: SignedMppReceipt;
@@ -580,6 +637,12 @@ export async function runNonStreamingCompletion(ctx: {
       ctx.receiptSigner,
     );
 
+    const concluded = ctx.costLimit?.conclude({
+      finishReason,
+      completionTokens,
+      costUnits: exactCostUnits,
+    });
+
     const toolCallsList =
       accumulatedToolCalls.size > 0
         ? Array.from(accumulatedToolCalls.entries())
@@ -602,9 +665,10 @@ export async function runNonStreamingCompletion(ctx: {
               content: toolCallsList && !content ? null : content,
               ...(toolCallsList ? { tool_calls: toolCallsList } : {}),
             },
-            finish_reason: finishReason,
+            finish_reason: concluded?.finishReason ?? finishReason,
           },
         ],
+        ...(concluded?.notice ? { inferenx_cost_limit: concluded.notice } : {}),
         usage: {
           prompt_tokens: promptTokens,
           completion_tokens: completionTokens,

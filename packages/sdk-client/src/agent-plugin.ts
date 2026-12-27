@@ -1,6 +1,7 @@
 import {
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
+  formatCostLimitNotice,
   parseDecimalToUnits,
   type L1Network,
 } from "@inferenx/shared";
@@ -238,6 +239,9 @@ export function createInferenxAgentPlugin(
         model,
         channelId,
         finishReason: res.finishReason,
+        ...(res.costLimit
+          ? { costLimit: res.costLimit, notice: formatCostLimitNotice(res.costLimit) }
+          : {}),
         checkpoints: res.checkpoints.length,
         receipt: res.receipt,
         receiptVerified: res.receiptVerified,

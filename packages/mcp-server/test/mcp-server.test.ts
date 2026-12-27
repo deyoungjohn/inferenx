@@ -64,7 +64,11 @@ describe("@inferenx/mcp-server 6-tool suite", () => {
       config,
       store: new InMemoryChannelStore(),
       chain,
-      upstream: new MockUpstreamProvider({ chunkDelayMs: 1, promptTokens: 12 }),
+      upstream: new MockUpstreamProvider({
+        chunkDelayMs: 1,
+        promptTokens: 12,
+        tokens: ["Inferenx ", "meters ", "every ", "streamed ", "token.", ...Array(40).fill(" More")],
+      }),
       receiptSigner: gatewayKp,
       metering: { checkpointIntervalTokens: 4, checkpointDeadlineMs: 1500, graceTokens: 2 },
     });
@@ -102,6 +106,16 @@ describe("@inferenx/mcp-server 6-tool suite", () => {
     expect(String(chatRes.content)).toContain("Inferenx meters every streamed token");
     expect(chatRes.receiptVerified).toBe(true);
     expect(Number(chatRes.checkpointsCount)).toBeGreaterThanOrEqual(2);
+
+    // A cost limit that stops the answer is explained in the result.
+    const limited = await handlers.chat({
+      prompt: "Explain pay-per-token inference",
+      model: "anthropic/claude-sonnet-4",
+      maxCostUnits: "4000",
+    });
+    expect(limited.finishReason).toBe("cost_limit");
+    expect(limited.warning).toMatch(/Stopped early[\s\S]*Options:/);
+    expect(limited.costLimit).toMatchObject({ code: "COST_LIMIT_REACHED", maxCostUnits: "4000" });
 
     // 3. inferenx_channel_status
     const statusRes = await handlers.channelStatus({});

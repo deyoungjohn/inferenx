@@ -1,10 +1,13 @@
 import {
+  CostLimitNoticeSchema,
+  formatCostLimitNotice,
   MppCheckpointEventSchema,
   SignedMppReceiptSchema,
   calculateTokenCostUnits,
   signChannelAuthHeaders,
   verifyReceipt,
   type ChatContentPart,
+  type CostLimitNotice,
   type L1Network,
   type MppCheckpointEvent,
   type SignedMppReceipt,
@@ -38,6 +41,8 @@ export interface ClientRetryEvent {
 
 export interface InferenxClientOptions {
   gatewayUrl: string;
+  /** Default `maxCostUnitsPerRequest` for every request this client makes. */
+  maxCostUnitsPerRequest?: bigint;
   network?: L1Network;
   rpcUrl?: string;
   fallbackRpcUrl?: string;
@@ -77,13 +82,19 @@ export interface StreamChatParams {
   temperature?: number;
   mode?: "stream-checkpoint" | "turn-based";
   expectedGatewayPublicKey?: string;
-  /** Maximum cumulative spend increase allowed for a single request (default 10_000_000n = $1.00). */
+  /**
+   * Most this request may cost, in base units. The gateway stops an answer that reaches it and
+   * explains why in `costLimit`; a request it cannot cover at all throws `CostLimitError`.
+   * The client also refuses to sign for more. Unset: answers are never stopped for cost, and only
+   * a price-based ceiling on signatures applies.
+   */
   maxCostUnitsPerRequest?: bigint;
   /** Maximum single checkpoint delta allowed to be auto-signed (default 2_000_000n = $0.20). */
   maxDeltaUnitsPerCheckpoint?: bigint;
   onToken?: (token: string) => void;
   onCheckpoint?: (checkpoint: MppCheckpointEvent) => void;
   onReceipt?: (receipt: SignedMppReceipt, verified: boolean) => void;
+  onCostLimit?: (notice: CostLimitNotice) => void;
 }
 
 export interface StreamChatResult {
@@ -92,6 +103,16 @@ export interface StreamChatResult {
   checkpoints: MppCheckpointEvent[];
   receipt: SignedMppReceipt | null;
   receiptVerified: boolean;
+  /** Set when `maxCostUnitsPerRequest` cut the answer short (`finishReason` is "cost_limit"). */
+  costLimit: CostLimitNotice | null;
+}
+
+/** The gateway refused a request before running it because its cost limit was too low. */
+export class CostLimitError extends Error {
+  constructor(readonly notice: CostLimitNotice) {
+    super(formatCostLimitNotice(notice));
+    this.name = "CostLimitError";
+  }
 }
 
 export interface GenerateImageParams {
@@ -160,21 +181,54 @@ interface SpendGuard {
   release: () => void;
 }
 
+/** Reads the notice the gateway attaches when a cost limit shaped an answer. */
+function readCostLimitNotice(payload: unknown): CostLimitNotice | null {
+  const raw = (payload as { inferenx_cost_limit?: unknown } | null)?.inferenx_cost_limit;
+  if (raw === undefined) return null;
+  const parsed = CostLimitNoticeSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+async function throwIfCostLimited(res: Response): Promise<void> {
+  if (res.status !== 400) return;
+  const parsed = CostLimitNoticeSchema.safeParse(await res.clone().json().catch(() => null));
+  if (parsed.success) throw new CostLimitError(parsed.data);
+}
+
+/** Adds a cost limit to a JSON request body, keeping a lower one the caller already set. */
+function applyCostLimit(
+  body: string,
+  limit: bigint | undefined,
+): { body: string; limit: bigint | undefined } {
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(body) as Record<string, unknown>;
+  } catch {
+    return { body, limit };
+  }
+  const own = /^[1-9]\d*$/.test(String(parsed.max_cost_units))
+    ? BigInt(String(parsed.max_cost_units))
+    : undefined;
+  if (limit === undefined || (own !== undefined && own <= limit)) return { body, limit: own };
+  return { body: JSON.stringify({ ...parsed, max_cost_units: limit.toString() }), limit };
+}
+
 export class InferenxClient {
   private readonly gatewayUrl: string;
   private readonly net: RpcNetworkConfig;
   private readonly fetchImpl: typeof fetch;
   private readonly onRetry?: (event: ClientRetryEvent) => void;
   private readonly commitmentSigner: CommitmentSignerFn;
+  private readonly defaultMaxCostUnits: bigint | undefined;
   private readonly knownCommitmentKeys = new Map<string, Keypair>();
   private readonly lastSignedUnits = new Map<string, bigint>();
   private readonly commitChains = new Map<string, Promise<unknown>>();
   private readonly inFlightStreams = new Map<string, number>();
   /**
-   * Highest cumulative total the default caps of requests now in flight allow. Pooling them
+   * Highest cumulative total the caps of requests now in flight allow. Pooling them
    * per channel keeps parallel calls from counting each other's spend against their own cap.
    */
-  private readonly defaultSpendCeilings = new Map<string, bigint>();
+  private readonly spendCeilings = new Map<string, bigint>();
   private readonly channelAssets = new Map<string, string>();
   private readonly catalogs = new Map<string, { at: number; data: Promise<CatalogEntry[]> }>();
 
@@ -249,6 +303,7 @@ export class InferenxClient {
       onTrustlineCreated: options.onTrustlineCreated,
     };
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.defaultMaxCostUnits = options.maxCostUnitsPerRequest;
     this.onRetry = options.onRetry;
     this.commitmentSigner =
       options.commitmentSigner ??
@@ -280,10 +335,17 @@ export class InferenxClient {
     }
   }
 
+  private resolveCostLimit(requested: bigint | undefined): bigint | undefined {
+    const limit = requested ?? this.defaultMaxCostUnits;
+    if (limit !== undefined && limit <= 0n) {
+      throw new Error(`maxCostUnitsPerRequest must be greater than zero (got ${limit}).`);
+    }
+    return limit;
+  }
+
   private spendCeiling(guard: SpendGuard): bigint {
     const own = guard.baselineUnits + guard.maxCostUnits;
-    if (guard.explicitCap) return own;
-    return this.defaultSpendCeilings.get(guard.channelId) ?? own;
+    return this.spendCeilings.get(guard.channelId) ?? own;
   }
 
   /** Starts accounting for one request. Always call `release()` when it ends. */
@@ -307,7 +369,7 @@ export class InferenxClient {
         this.inFlightStreams.set(channelId, remaining);
       } else {
         this.inFlightStreams.delete(channelId);
-        this.defaultSpendCeilings.delete(channelId);
+        this.spendCeilings.delete(channelId);
       }
     };
 
@@ -319,8 +381,8 @@ export class InferenxClient {
         (await this.estimateDefaultCostCap(channelId, params.path, params.body));
       // Read after every await: a sibling may have signed in the meantime.
       const baselineUnits = this.lastSignedUnits.get(channelId) ?? 0n;
-      const pooled = this.defaultSpendCeilings.get(channelId) ?? baselineUnits;
-      this.defaultSpendCeilings.set(channelId, pooled + maxCostUnits);
+      const pooled = this.spendCeilings.get(channelId) ?? baselineUnits;
+      this.spendCeilings.set(channelId, pooled + maxCostUnits);
       return {
         channelId,
         commitmentKeypair: params.commitmentKeypair,
@@ -419,9 +481,9 @@ export class InferenxClient {
     const raisedBy = claimedUnits - current;
     this.lastSignedUnits.set(guard.channelId, claimedUnits);
     guard.baselineUnits += raisedBy;
-    const pooled = this.defaultSpendCeilings.get(guard.channelId);
+    const pooled = this.spendCeilings.get(guard.channelId);
     if (pooled !== undefined) {
-      this.defaultSpendCeilings.set(guard.channelId, pooled + raisedBy);
+      this.spendCeilings.set(guard.channelId, pooled + raisedBy);
     }
     return true;
   }
@@ -940,19 +1002,21 @@ export class InferenxClient {
    */
   async chatCompletionsStream(params: StreamChatParams): Promise<StreamChatResult> {
     const mode = params.mode ?? "stream-checkpoint";
+    const maxCostUnits = this.resolveCostLimit(params.maxCostUnitsPerRequest);
     const payload = JSON.stringify({
       model: params.model,
       messages: params.messages,
       max_tokens: params.maxTokens,
       temperature: params.temperature,
       stream: true,
+      ...(maxCostUnits !== undefined ? { max_cost_units: maxCostUnits.toString() } : {}),
     });
     const guard = await this.openSpendGuard({
       channelId: params.channelId,
       commitmentKeypair: params.commitmentKeypair,
       path: "/v1/chat/completions",
       body: payload,
-      maxCostUnitsPerRequest: params.maxCostUnitsPerRequest,
+      maxCostUnitsPerRequest: maxCostUnits,
       maxDeltaUnitsPerCheckpoint: params.maxDeltaUnitsPerCheckpoint,
     });
 
@@ -977,6 +1041,7 @@ export class InferenxClient {
       );
 
       if (!res.ok || !res.body) {
+        await throwIfCostLimited(res);
         throw new Error(`chatCompletionsStream failed (${res.status}): ${await res.text()}`);
       }
 
@@ -990,6 +1055,7 @@ export class InferenxClient {
       const checkpoints: MppCheckpointEvent[] = [];
       let receipt: SignedMppReceipt | null = null;
       let receiptVerified = false;
+      let costLimit: CostLimitNotice | null = null;
 
       try {
         while (true) {
@@ -1047,6 +1113,11 @@ export class InferenxClient {
                 if (first?.finish_reason) {
                   finishReason = first.finish_reason;
                 }
+                const notice = readCostLimitNotice(parsed);
+                if (notice) {
+                  costLimit = notice;
+                  params.onCostLimit?.(notice);
+                }
               }
             }
           }
@@ -1067,6 +1138,7 @@ export class InferenxClient {
         checkpoints,
         receipt,
         receiptVerified,
+        costLimit,
       };
     } finally {
       guard.release();
@@ -1085,6 +1157,8 @@ export class InferenxClient {
       n: params.n ?? 1,
       response_format: params.responseFormat ?? "b64_json",
     };
+    const maxCostUnits = this.resolveCostLimit(params.maxCostUnitsPerRequest);
+    if (maxCostUnits !== undefined) requestBody.max_cost_units = maxCostUnits.toString();
     if (params.aspectRatio) requestBody.aspect_ratio = params.aspectRatio;
     if (params.resolution) requestBody.resolution = params.resolution;
     if (params.size) requestBody.size = params.size;
@@ -1095,7 +1169,7 @@ export class InferenxClient {
       commitmentKeypair: params.commitmentKeypair,
       path: "/v1/images/generations",
       body: payload,
-      maxCostUnitsPerRequest: params.maxCostUnitsPerRequest,
+      maxCostUnitsPerRequest: maxCostUnits,
       maxDeltaUnitsPerCheckpoint: params.maxDeltaUnitsPerCheckpoint,
     });
     let res: Response;
@@ -1122,6 +1196,7 @@ export class InferenxClient {
     }
 
     if (!res.ok) {
+      await throwIfCostLimited(res);
       throw new Error(`generateImage failed (${res.status}): ${await res.text()}`);
     }
 
@@ -1165,6 +1240,8 @@ export class InferenxClient {
     maxDeltaUnitsPerCheckpoint?: bigint;
     /** Forward `mpp_*` SSE events to the caller after handling them (default false). */
     passthroughMpp?: boolean;
+    /** Called when a cost limit shaped an answer. By default a warning is logged. */
+    onCostLimit?: (notice: CostLimitNotice) => void;
   }): typeof fetch {
     this.knownCommitmentKeys.set(params.channelId, params.commitmentKeypair);
     const mode = params.mode ?? "stream-checkpoint";
@@ -1178,22 +1255,32 @@ export class InferenxClient {
         // Keep default path for relative URLs
       }
       const method = (init?.method ?? "POST").toUpperCase();
+      const isInference =
+        method === "POST" && /\/v1\/(chat\/completions|images\/generations)$/.test(path);
+      const { body, limit } =
+        isInference && typeof init?.body === "string"
+          ? applyCostLimit(init.body, this.resolveCostLimit(params.maxCostUnitsPerRequest))
+          : { body: init?.body, limit: undefined };
+      const reportCostLimit =
+        params.onCostLimit ??
+        ((notice: CostLimitNotice) => console.warn(`[inferenx] ${formatCostLimitNotice(notice)}`));
 
       const buildInit = (): RequestInit => {
         const headers = new Headers(init?.headers);
         headers.set("x-inferenx-channel-id", params.channelId);
         headers.set("x-mpp-mode", mode);
+        if (body !== init?.body) headers.delete("content-length");
         const auth = signChannelAuthHeaders({
           method,
           path,
           channelId: params.channelId,
           commitmentKeypair: params.commitmentKeypair,
-          body: typeof init?.body === "string" ? init.body : "",
+          body: typeof body === "string" ? body : "",
         });
         for (const [k, v] of Object.entries(auth)) {
           headers.set(k, v);
         }
-        return { ...init, headers };
+        return { ...init, body, headers };
       };
 
       const verifyReceiptHeader = (res: Response): Response => {
@@ -1223,8 +1310,8 @@ export class InferenxClient {
         channelId: params.channelId,
         commitmentKeypair: params.commitmentKeypair,
         path,
-        body: typeof init?.body === "string" ? init.body : undefined,
-        maxCostUnitsPerRequest: params.maxCostUnitsPerRequest,
+        body: typeof body === "string" ? body : undefined,
+        maxCostUnitsPerRequest: limit,
         maxDeltaUnitsPerCheckpoint: params.maxDeltaUnitsPerCheckpoint,
       });
       let streaming = false;
@@ -1233,11 +1320,20 @@ export class InferenxClient {
           await this.sendPaying402(guard, () => this.fetchImpl(input, buildInit())),
         );
         const isSse = (res.headers.get("content-type") ?? "").includes("text/event-stream");
-        if (!res.ok || !res.body || !isSse) return res;
+        if (!res.ok || !res.body || !isSse) {
+          if (limit !== undefined) {
+            const payload: unknown = await res.clone().json().catch(() => null);
+            const refused = CostLimitNoticeSchema.safeParse(payload);
+            const notice = refused.success ? refused.data : readCostLimitNotice(payload);
+            if (notice) reportCostLimit(notice);
+          }
+          return res;
+        }
         streaming = true;
         return new Response(
           this.payStreamCheckpoints(res.body, guard, {
             passthroughMpp: params.passthroughMpp ?? false,
+            onCostLimit: reportCostLimit,
             expectedGatewayPublicKey: params.expectedGatewayPublicKey,
           }),
           { status: res.status, statusText: res.statusText, headers: res.headers },
@@ -1252,7 +1348,11 @@ export class InferenxClient {
   private payStreamCheckpoints(
     body: ReadableStream<Uint8Array>,
     guard: SpendGuard,
-    options: { passthroughMpp: boolean; expectedGatewayPublicKey?: string },
+    options: {
+      passthroughMpp: boolean;
+      expectedGatewayPublicKey?: string;
+      onCostLimit: (notice: CostLimitNotice) => void;
+    },
   ): ReadableStream<Uint8Array> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
@@ -1275,6 +1375,9 @@ export class InferenxClient {
             `Gateway mpp_receipt signature failed verification against pinned key ${options.expectedGatewayPublicKey}.`,
           );
         }
+      } else if (event === "message" && data.includes('"inferenx_cost_limit"')) {
+        const notice = readCostLimitNotice(JSON.parse(data));
+        if (notice) options.onCostLimit(notice);
       }
       return event.startsWith("mpp_") && !options.passthroughMpp ? "" : `${frame}\n\n`;
     };

@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { InferenxClient } from "@inferenx/sdk-client";
 import {
+  formatCostLimitNotice,
   MppCheckpointEventSchema,
   SignedMppReceiptSchema,
   formatBaseUnitsToDecimal,
@@ -155,6 +156,8 @@ export async function startInferenxProxy(
     maxCostUnitsPerRequest: options.maxCostUnitsPerRequest,
     maxDeltaUnitsPerCheckpoint: options.maxDeltaUnitsPerCheckpoint,
     passthroughMpp: true,
+    onCostLimit: (notice) =>
+      log(`[inferenx-proxy] [cost limit] ${formatCostLimitNotice(notice)}\n`),
   });
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {

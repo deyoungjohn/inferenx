@@ -137,12 +137,18 @@ pnpm test
 pnpm run e2e:live
 
 # 2. Full Mainnet Zero-XLM-Gas Fee-Bumped USDC E2E
-FUNDER_SECRET=S... pnpm run e2e:live -- --mainnet --asset USDC --deposit 0.05 --sponsored
+INFERENX_FUNDER_SECRET=S... pnpm run e2e:live -- --mainnet --asset USDC --deposit 0.05 --sponsored
 
 # 3. Single-command Multimodal Image + Unilateral Dispute Proof
-FUNDER_SECRET=S... pnpm run verify:dispute --mainnet --sponsored
+INFERENX_FUNDER_SECRET=S... pnpm run verify:dispute --mainnet --sponsored
 
 # 4. 1-click Testnet AgentWallet deploy + live on-chain guardrail probes
 stellar inferenx wallet deploy --network testnet --faucet --daily-budget 5.0 --max-tx 3.0 --fund 5.0
 stellar inferenx wallet verify-limits --network testnet
+
+# 5. Payments, parallel calls, cost limits and exact close, in any supported asset
+INFERENX_FUNDER_SECRET=S... pnpm exec tsx scripts/live-check.ts --mainnet --asset USDC
+
+# 6. Agent wallet: limits, inference, refund without the gateway, and withdrawal by the owner
+INFERENX_FUNDER_SECRET=S... pnpm exec tsx scripts/live-check-wallet.ts --mainnet
 ```

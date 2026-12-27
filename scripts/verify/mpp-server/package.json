@@ -1,0 +1,11 @@
+{
+  "name": "@inferenx/verify-mpp-server",
+  "private": true,
+  "type": "module",
+  "description": "A seller built with the official @stellar/mpp package. It needs an older Stellar SDK than the rest of the repository.",
+  "devDependencies": {
+    "@stellar/mpp": "^0.7.1",
+    "@stellar/stellar-sdk": "^15.1.0",
+    "mppx": "^0.6.29"
+  }
+}

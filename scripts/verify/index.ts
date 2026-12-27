@@ -1,0 +1,252 @@
+/**
+ * Runs every test of the project, times it and says what passed. See README.md here.
+ *
+ *   pnpm run verify               everything that needs no network and no money
+ *   pnpm run verify --testnet     everything, funds itself
+ *   INFERENX_FUNDER_SECRET=S... pnpm run verify --mainnet
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { arch, cpus, platform } from "node:os";
+import { join, relative } from "node:path";
+import { writeFileSync } from "node:fs";
+import { c, CANNOT_RUN, REPO_ROOT } from "./bugs/core.js";
+
+type Network = "testnet" | "mainnet";
+interface Suite {
+  id: string;
+  group: "Code" | "Security" | "Live";
+  title: string;
+  /** One or more commands. `null` means that the suite cannot run in this mode. */
+  commands: (network?: Network) => string[][] | null;
+}
+
+const script = (file: string, ...args: string[]) => ["tsx", `scripts/${file}`, ...args];
+const vitest = (name: string, ...args: string[]) => ["pnpm", "--filter", `@inferenx/${name}`, "exec", "vitest", "run", ...args];
+/** Gateway tests that play an attacker. */
+const ATTACKS = ["test/security", "test/rpc-proxy", "test/channel-guard", "test/commitment-verification", "test/rate-limit"];
+const live = (file: string, ...args: string[]) => (network?: Network) => (network ? [script(file, `--${network}`, ...args)] : null);
+
+const SUITES: Suite[] = [
+  {
+    id: "unit",
+    group: "Code",
+    title: "Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code",
+    commands: () => [
+      ...["shared", "sdk-client", "mcp-server", "cli"].map((name) => vitest(name)),
+      vitest("gateway", ...ATTACKS.flatMap((file) => ["--exclude", `${file}*`])),
+    ],
+  },
+  { id: "python-unit", group: "Code", title: "Python client tests", commands: () => [script("verify/python-tests.ts")] },
+  {
+    id: "contracts",
+    group: "Code",
+    title: "Agent wallet and wallet factory contracts, tested with the deployed channel contract",
+    commands: () => [script("verify/contracts.ts")],
+  },
+  {
+    id: "bugs",
+    group: "Code",
+    title: "Every bug we fixed, repeated with injected faults",
+    commands: () => [script("verify/bugs/index.ts")],
+  },
+  {
+    id: "threats-code",
+    group: "Security",
+    title: "Attacks on the gateway code: forgery, replay, races, theft of fees, leaks",
+    commands: () => [vitest("gateway", ...ATTACKS)],
+  },
+  { id: "threats", group: "Security", title: "Attacks on the deployed gateway and on our client", commands: live("verify/threats.ts") },
+  { id: "agents", group: "Live", title: "Two agents do real work and pay for it", commands: live("agents/index.ts") },
+  { id: "e2e", group: "Live", title: "One small agent: open, work, settle, close", commands: live("live-e2e.ts") },
+  {
+    id: "bugs-live",
+    group: "Live",
+    title: "Every bug that needs a real gateway and real contracts",
+    commands: live("verify/bugs/index.ts", "--skip-local"),
+  },
+  { id: "channel", group: "Live", title: "Parallel calls, cost limits, top-up and exact close on one channel", commands: live("verify/channel.ts") },
+  { id: "wallet", group: "Live", title: "Agent wallet: limits, inference, refund without the gateway, withdrawal", commands: live("verify/wallet.ts") },
+  {
+    id: "images",
+    group: "Live",
+    title: "Image generation, vision, and taking a deposit back without the gateway",
+    commands: (network) => (network ? [script("verify/dispute-and-images.ts", `--${network}`, ...(network === "mainnet" ? ["--sponsored"] : []))] : null),
+  },
+  { id: "payments", group: "Live", title: "Real payments to x402 and MPP servers", commands: live("verify/payments.ts") },
+  { id: "python", group: "Live", title: "Python client on a real channel", commands: live("verify/python-client.ts") },
+  { id: "web", group: "Live", title: "Web app in a real browser", commands: live("verify/web.ts") },
+];
+
+const HELP = `Usage: pnpm run verify [options]
+
+  (no option)        Everything that needs no network account and no money
+  --testnet          Everything, on Testnet. Funds itself
+  --mainnet          Everything, on Mainnet. Needs INFERENX_FUNDER_SECRET with about 12 XLM and
+                     0.50 USDC. Spends a few cents and returns the rest
+  --only <ids>       Some suites, such as --only threats,wallet
+  --skip <ids>       Leave some out
+  --quiet            Show only the result of each suite
+  --report           Write scripts/verify/results/<local|testnet|mainnet>.md
+  --list             List the suites`;
+
+const argv = process.argv.slice(2).filter((a) => a !== "--");
+const lists = new Map<string, Set<string>>();
+const flags = new Set<string>();
+for (let i = 0; i < argv.length; i += 1) {
+  const arg = argv[i]!;
+  if (["--testnet", "--mainnet", "--quiet", "--report", "--list", "--help"].includes(arg)) flags.add(arg);
+  else if ((arg === "--only" || arg === "--skip") && argv[i + 1]) {
+    const ids = argv[(i += 1)]!.split(",").map((s) => s.trim());
+    const unknown = ids.filter((id) => !SUITES.some((s) => s.id === id));
+    if (unknown.length) fail(`Unknown suite: ${unknown.join(", ")}. Use --list to see them.`);
+    lists.set(arg, new Set(ids));
+  } else fail(`Unknown or incomplete option: ${arg}\n\n${HELP}`);
+}
+
+function fail(message: string): never {
+  console.error(c.err(message));
+  process.exit(2);
+}
+
+interface Result extends Pick<Suite, "id" | "group" | "title"> {
+  outcome: "pass" | "fail" | "skip";
+  passed: number;
+  total: number;
+  seconds: number;
+  output: string;
+}
+
+/** Adds up what the different tools print about their results. */
+function count(output: string): { passed: number; total: number } {
+  const sum = { passed: 0, total: 0 };
+  for (const [, passed, total] of output.matchAll(/^(\d+) of (\d+) checks passed/gm)) {
+    sum.passed += Number(passed);
+    sum.total += Number(total);
+  }
+  for (const [, line] of output.matchAll(/^\s+Tests {2}(.+)$/gm)) {
+    const passed = Number(line!.match(/(\d+) passed/)?.[1] ?? 0);
+    sum.passed += passed;
+    sum.total += passed + Number(line!.match(/(\d+) failed/)?.[1] ?? 0);
+  }
+  const python = output.match(/^Ran (\d+) tests?/m);
+  if (python) {
+    const bad = [...output.matchAll(/(?:failures|errors)=(\d+)/g)].reduce((n, m) => n + Number(m[1]), 0);
+    sum.total += Number(python[1]);
+    sum.passed += Number(python[1]) - bad;
+  }
+  const steps = output.match(/(\d+) steps proven/);
+  if (steps) {
+    sum.passed += Number(steps[1]);
+    sum.total += Number(steps[1]);
+  }
+  return sum;
+}
+
+async function run(suite: Suite, commands: string[][]): Promise<Result> {
+  const started = Date.now();
+  let output = "";
+  let code = 0;
+  for (const [command, ...args] of commands) {
+    const exit = await new Promise<number>((resolve) => {
+      const child = spawn(command!, args, {
+        cwd: REPO_ROOT,
+        shell: process.platform === "win32",
+        // Only the live suites get to see a real key.
+        env: { ...process.env, ...(suite.commands(undefined) ? { INFERENX_FUNDER_SECRET: "" } : {}), ...(process.stdout.isTTY && !process.env.NO_COLOR ? { FORCE_COLOR: "1" } : {}) },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      for (const [stream, target] of [[child.stdout, process.stdout], [child.stderr, process.stderr]] as const) {
+        stream.on("data", (chunk: Buffer) => {
+          output += chunk.toString();
+          if (!flags.has("--quiet")) target.write(chunk);
+        });
+      }
+      child.on("error", (err) => {
+        output += `${err.message}\n`;
+        resolve(1);
+      });
+      child.on("close", (exitCode) => resolve(exitCode ?? 1));
+    });
+    code ||= exit;
+  }
+  output = output.replace(/\x1b\[[0-9;]*m/g, "");
+  const outcome = code === 0 ? "pass" : code === CANNOT_RUN ? "skip" : "fail";
+  const { id, group, title } = suite;
+  return { id, group, title, outcome, ...count(output), seconds: (Date.now() - started) / 1000, output };
+}
+
+const time = (seconds: number) => (seconds < 60 ? `${Math.round(seconds)}s` : `${Math.floor(seconds / 60)}m ${String(Math.round(seconds % 60)).padStart(2, "0")}s`);
+/** "19 of 20", or nothing for a script that is one single check. */
+const checks = (r: Result) => (r.total ? `${r.passed} of ${r.total}` : r.outcome === "pass" ? "1 of 1" : r.outcome === "skip" ? "-" : "0 of 1");
+
+function report(results: Result[], mode: string, seconds: number): string {
+  const label = { pass: "Pass", fail: "**Fail**", skip: "Not run" };
+  const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
+  const tidy = (s: string) => s.replaceAll(REPO_ROOT, ".").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  return `# Verification results: ${mode}
+
+Written by \`pnpm run verify${mode === "local" ? "" : ` --${mode}`} --report\` at commit \`${commit}\`, ${new Date().toISOString()}. ${platform()} ${arch()}, ${cpus().length} CPUs, Node ${process.versions.node}. Total time: ${time(seconds)}.
+
+| Suite | What it covers | Passed | Time | Result |
+| :--- | :--- | ---: | ---: | :--- |
+${results.map((r) => `| [\`${r.id}\`](#${r.id}) | ${r.title} | ${checks(r)} | ${time(r.seconds)} | ${label[r.outcome]} |`).join("\n")}
+
+${results.map((r) => `## ${r.id}\n\n<details><summary>${r.title}</summary>\n\n\`\`\`text\n${tidy(r.output)}\n\`\`\`\n\n</details>`).join("\n\n")}
+`;
+}
+
+async function main(): Promise<number> {
+  if (flags.has("--help")) return console.log(HELP), 0;
+  if (flags.has("--list")) {
+    for (const s of SUITES) console.log(`${c.id(s.id.padEnd(13))} ${c.label(s.group.padEnd(9))} ${s.title}`);
+    return 0;
+  }
+  if (flags.has("--testnet") && flags.has("--mainnet")) fail("Choose --testnet or --mainnet.");
+  const network = flags.has("--mainnet") ? "mainnet" : flags.has("--testnet") ? "testnet" : undefined;
+  if (network === "mainnet" && !process.env.INFERENX_FUNDER_SECRET?.trim()) {
+    fail("Set INFERENX_FUNDER_SECRET to a Mainnet account with about 12 XLM and 0.50 USDC.");
+  }
+  const mode = network ?? "local";
+  const only = lists.get("--only");
+  const chosen = SUITES.flatMap((suite) => {
+    const commands = suite.commands(network);
+    if ((only && !only.has(suite.id)) || lists.get("--skip")?.has(suite.id)) return [];
+    if (!commands && only) fail(`"${suite.id}" needs --testnet or --mainnet.`);
+    return commands ? [{ suite, commands }] : [];
+  });
+
+  console.log(c.banner(`=== Inferenx verification (${mode}): ${chosen.length} suites ===`));
+  const started = Date.now();
+  const results: Result[] = [];
+  for (const [i, { suite, commands }] of chosen.entries()) {
+    console.log(`\n${c.step(`[${i + 1}/${chosen.length}] ${suite.id}: ${suite.title}`)}`);
+    const result = await run(suite, commands);
+    results.push(result);
+    const line = `${suite.id}: ${checks(result)} passed in ${time(result.seconds)}`;
+    console.log({ pass: c.okBold(`PASS ${line}`), fail: c.err(`FAIL ${line}`), skip: c.warn(`SKIP ${suite.id}: ${result.output.trim().split("\n").at(-1)}`) }[result.outcome]);
+    if (result.outcome === "fail" && flags.has("--quiet")) console.log(result.output.split("\n").slice(-25).join("\n"));
+  }
+  const seconds = (Date.now() - started) / 1000;
+
+  console.log(`\n${c.banner("=== Summary ===")}`);
+  let group = "";
+  for (const r of results) {
+    if (r.group !== group) console.log(c.step((group = r.group)));
+    const badge = { pass: c.okBold("PASS"), fail: c.err("FAIL"), skip: c.warn("SKIP") }[r.outcome];
+    console.log(`  ${badge} ${c.value(r.id.padEnd(13))} ${checks(r).padStart(10)}  ${c.label(time(r.seconds).padStart(7))}  ${r.title}`);
+  }
+  const count = (outcome: string) => results.filter((r) => r.outcome === outcome).length;
+  const line = `${count("pass")} of ${results.length} suites passed${count("skip") ? `, ${count("skip")} not run` : ""}, ${results.reduce((n, r) => n + (r.total ? r.passed : Number(r.outcome === "pass")), 0)} checks in ${time(seconds)}.`;
+  console.log(`\n${count("fail") ? c.err(line) : count("skip") ? c.warn(line) : c.okBold(line)}`);
+  if (flags.has("--report")) {
+    const file = join(REPO_ROOT, "scripts/verify/results", `${mode}.md`);
+    writeFileSync(file, report(results, mode, seconds));
+    console.log(`${c.label("Report:")} ${c.value(relative(process.cwd(), file))}`);
+  }
+  return count("fail") ? 1 : 0;
+}
+
+main().then(
+  (exit) => process.exit(exit),
+  (err) => fail(err instanceof Error ? err.message : String(err)),
+);

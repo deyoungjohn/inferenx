@@ -19,3 +19,6 @@ backups/
 __pycache__/
 *.py[cod]
 *.egg-info/
+agent-output/
+.venv/
+contracts/*/test_snapshots/

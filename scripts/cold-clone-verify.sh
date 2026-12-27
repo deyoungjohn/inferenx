@@ -5,7 +5,7 @@ set -euo pipefail
 #
 # Usage:
 #   bash scripts/cold-clone-verify.sh               # Local build, typecheck, tests, audit + live Mainnet/Testnet probes
-#   bash scripts/cold-clone-verify.sh --testnet     # Also runs zero-secret live Testnet E2E (Friendbot + multimodal + dispute)
+#   bash scripts/cold-clone-verify.sh --testnet     # Also runs zero-secret live Testnet E2E (agents, attacks, payments, wallet, web app)
 
 RUN_TESTNET=0
 for arg in "$@"; do
@@ -13,7 +13,7 @@ for arg in "$@"; do
     --testnet) RUN_TESTNET=1 ;;
     -h|--help)
       echo "Usage: bash scripts/cold-clone-verify.sh [--testnet]"
-      echo "  --testnet   Also run zero-secret live Testnet E2E (Friendbot + verify:bugs + verify:dispute + e2e:live)"
+      echo "  --testnet   Also run zero-secret live Testnet E2E (agents, attacks, payments, wallet, web app; about 12 minutes)"
       exit 0
       ;;
     *)
@@ -33,27 +33,15 @@ fi
 pnpm -v
 
 echo ""
-echo "=== [2/5] Installing Dependencies, Building, Typechecking & Testing ==="
+echo "=== [2/5] Installing Dependencies, Building & Typechecking ==="
 pnpm install --frozen-lockfile
 pnpm run build
 pnpm run typecheck
-pnpm test
-pnpm run verify:bugs
 pnpm audit --prod --audit-level=high
 
 echo ""
-echo "=== [3/5] Running Python Transport Unit Tests (if httpx + cryptography available) ==="
-PY_BIN=""
-if [ -x python/.venv/bin/python ]; then
-  PY_BIN="python/.venv/bin/python"
-elif command -v python3 >/dev/null 2>&1; then
-  PY_BIN="python3"
-fi
-if [ -n "$PY_BIN" ] && "$PY_BIN" -c "import httpx, cryptography" >/dev/null 2>&1; then
-  PYTHONPATH=python "$PY_BIN" -m unittest discover -s python/tests -v
-else
-  echo "Skipping Python unit tests (install httpx + cryptography to run locally)."
-fi
+echo "=== [3/5] Running Every Offline Test Suite ==="
+pnpm run verify --quiet
 
 echo ""
 echo "=== [4/5] Probing Live Mainnet, Testnet & Web Endpoints ==="
@@ -86,9 +74,7 @@ rm -f /tmp/inferenx_probe_body
 echo ""
 if [ "$RUN_TESTNET" -eq 1 ]; then
   echo "=== [5/5] Running Zero-Secret Live Testnet On-Chain Verification ==="
-  pnpm run verify:bugs --testnet --skip-local
-  pnpm run verify:dispute --testnet
-  pnpm run e2e:live -- --testnet
+  pnpm run verify --testnet --quiet --skip unit,python-unit,contracts,bugs,threats-code
 else
   echo "=== [5/5] Skipping Live Testnet On-Chain E2E (pass --testnet to execute) ==="
 fi

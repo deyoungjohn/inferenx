@@ -3,14 +3,14 @@
  * from it, takes a deposit back without the gateway's help, then returns what is left to the owner.
  * Run from the repository root:
  *
- *   INFERENX_FUNDER_SECRET=S... pnpm exec tsx scripts/live-check-wallet.ts --mainnet
- *   pnpm exec tsx scripts/live-check-wallet.ts --testnet        # funds itself
+ *   INFERENX_FUNDER_SECRET=S... pnpm exec tsx scripts/verify/wallet.ts --mainnet
+ *   pnpm exec tsx scripts/verify/wallet.ts --testnet        # funds itself
  *
  * Options: --asset USDC   --amount 0.15   --model openai/gpt-4o-mini
  * The funder owns the wallet. It needs the amount in the chosen asset, plus XLM for network fees.
  */
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
-import { createPalette, sanitizeTerminalText } from "../packages/cli/src/colors.js";
+import { createPalette, sanitizeTerminalText } from "../../packages/cli/src/colors.js";
 import {
   AGENT_WALLET_FACTORIES,
   InferenxClient,
@@ -25,8 +25,8 @@ import {
   refundFromSmartWallet,
   transferFromSmartWallet,
   updateSmartWalletPolicy,
-} from "../packages/sdk-client/src/index.js";
-import { formatBaseUnitsToDecimal, parseDecimalToUnits } from "../packages/shared/src/index.js";
+} from "../../packages/sdk-client/src/index.js";
+import { formatBaseUnitsToDecimal, parseDecimalToUnits } from "../../packages/shared/src/index.js";
 
 const c = createPalette();
 const argv = process.argv.slice(2);

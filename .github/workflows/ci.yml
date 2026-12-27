@@ -56,8 +56,8 @@ jobs:
           # Runs the reservation tests against real Redis too, which covers the Lua scripts.
           TEST_REDIS_URL: redis://127.0.0.1:6379/0
 
-      - name: Verify fixed bugs (local checks)
-        run: pnpm run verify:bugs
+      - name: Run the offline verification suites
+        run: pnpm run verify --quiet --skip unit,python-unit
 
   python:
     name: Python Client Tests

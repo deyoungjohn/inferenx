@@ -1,0 +1,199 @@
+/**
+ * Spends a few thousandths of a dollar on a live gateway to check payments end to end, then closes
+ * the channel. Run from the repository root:
+ *
+ *   INFERENX_FUNDER_SECRET=S... pnpm exec tsx scripts/live-check.ts --mainnet
+ *   pnpm exec tsx scripts/live-check.ts --testnet        # funds itself
+ *
+ * Options: --deposit 0.20   --asset USDC   --model openai/gpt-4o-mini   --no-sponsor
+ * The funder needs the deposit in the chosen asset. Gas is sponsored on Mainnet by default.
+ */
+import { Keypair } from "@stellar/stellar-sdk";
+import { InferenxClient } from "../packages/sdk-client/src/index.js";
+import { formatBaseUnitsToDecimal, parseDecimalToUnits } from "../packages/shared/src/index.js";
+
+const argv = process.argv.slice(2);
+const option = (name: string): string | undefined => {
+  const i = argv.indexOf(`--${name}`);
+  return i >= 0 ? argv[i + 1] : undefined;
+};
+const mainnet = argv.includes("--mainnet");
+if (mainnet === argv.includes("--testnet")) {
+  console.error("Pass exactly one of --mainnet or --testnet.");
+  process.exit(1);
+}
+
+const network = mainnet ? "mainnet" : "testnet";
+const gatewayUrl = mainnet
+  ? "https://api.inferenx.incepture.dev"
+  : "https://testnet-api.inferenx.incepture.dev";
+const assetCode = (option("asset") ?? (mainnet ? "USDC" : "XLM")).toUpperCase();
+const deposit = parseDecimalToUnits(option("deposit") ?? "0.20");
+const model = option("model") ?? (mainnet ? "openai/gpt-4o-mini" : "nvidia/nemotron-3.5-super-vl:free");
+const sponsored = mainnet && !argv.includes("--no-sponsor");
+
+const results: Array<{ name: string; ok: boolean; detail: string }> = [];
+async function check(name: string, run: () => Promise<string>): Promise<void> {
+  const started = Date.now();
+  let ok = true;
+  let detail: string;
+  try {
+    detail = await run();
+  } catch (err) {
+    ok = false;
+    detail = err instanceof Error ? err.message : String(err);
+  }
+  results.push({ name, ok, detail });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name} (${((Date.now() - started) / 1000).toFixed(1)}s): ${detail}`);
+}
+function expect(condition: boolean, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+async function loadFunder(): Promise<Keypair> {
+  const secret = process.env.INFERENX_FUNDER_SECRET?.trim();
+  if (secret) return Keypair.fromSecret(secret);
+  if (mainnet) throw new Error("Set INFERENX_FUNDER_SECRET to a funded Mainnet key.");
+  const funder = Keypair.random();
+  const res = await fetch(`https://friendbot.stellar.org/?addr=${funder.publicKey()}`);
+  if (!res.ok) throw new Error(`Friendbot failed (${res.status})`);
+  return funder;
+}
+
+async function main(): Promise<void> {
+  const funder = await loadFunder();
+  const newClient = () => new InferenxClient({ gatewayUrl, network });
+  const client = newClient();
+  const health = (await client.getHealth()) as {
+    channelFactoryContract: string;
+    gatewayRecipientPublicKey: string;
+    minRefundWaitingPeriodLedgers?: number;
+  };
+  const assets = (await client.listAssets()) as {
+    data: Array<{ code: string; contractId: string; issuer?: string; enabled?: boolean }>;
+  };
+  const asset = assets.data.find((a) => a.code.toUpperCase() === assetCode && a.enabled !== false);
+  if (!asset) throw new Error(`${assetCode} is not enabled on ${gatewayUrl}`);
+
+  console.log(`${network}: depositing ${formatBaseUnitsToDecimal(deposit)} ${asset.code} from ${funder.publicKey()}`);
+  const { channelId, commitmentKeypair, explorerUrl } = await client.openChannel({
+    factoryContractId: health.channelFactoryContract,
+    assetContractId: asset.contractId,
+    assetCode: asset.code,
+    assetIssuer: asset.issuer || undefined,
+    funderKeypair: funder,
+    recipientPublicKey: health.gatewayRecipientPublicKey,
+    initialDepositUnits: deposit,
+    refundWaitingPeriodLedgers: health.minRefundWaitingPeriodLedgers,
+    sponsored,
+  });
+  console.log(`channel ${channelId}\nopened  ${explorerUrl}\n`);
+
+  let receiptTotal = 0n;
+  const ask = async (from: InferenxClient, prompt: string, maxTokens: number) => {
+    const r = await from.chatCompletionsStream({
+      channelId,
+      commitmentKeypair,
+      model,
+      maxTokens,
+      messages: [{ role: "user", content: prompt }],
+      expectedGatewayPublicKey: health.gatewayRecipientPublicKey,
+    });
+    if (r.receipt) receiptTotal += BigInt(r.receipt.costUnits);
+    expect(r.receiptVerified === true, "receipt did not verify");
+    expect(r.finishReason === "stop" || r.finishReason === "length", `finished with ${r.finishReason}`);
+    expect(r.content.trim().length > 0, "empty answer");
+    return r;
+  };
+  const parallel = async (clients: InferenxClient[]) => {
+    const settled = await Promise.allSettled(
+      clients.map((from, i) => ask(from, `Name one use of payment channels in 10 words. #${i}`, 300 + 50 * i)),
+    );
+    const failed = settled.filter((s): s is PromiseRejectedResult => s.status === "rejected");
+    const summary = `${settled.length - failed.length} of ${settled.length} answered`;
+    expect(failed.length === 0, `${summary}; ${failed.map((f) => String(f.reason?.message ?? f.reason)).join(" | ")}`);
+    return summary;
+  };
+
+  try {
+    await check("single call with verified receipt", async () => {
+      const r = await ask(client, "Explain payment channels in one sentence.", 300);
+      return `cost ${r.receipt?.costUnits} units`;
+    });
+    await check("long answer with mid-stream payments", async () => {
+      const r = await ask(client, "Write a 600 word essay on payment channels.", 2500);
+      expect(r.checkpoints.length > 0, "no checkpoint was needed, so nothing was tested");
+      return `${r.content.length} characters, ${r.checkpoints.length} checkpoints`;
+    });
+    await check("5 parallel calls, one signer", () => parallel(Array.from({ length: 5 }, () => client)));
+    await check("5 parallel calls, separate signers", () => parallel(Array.from({ length: 5 }, newClient)));
+    await check("metered fetch (AI SDK path)", async () => {
+      const metered = newClient().createMeteredFetch({ channelId, commitmentKeypair, passthroughMpp: true });
+      const res = await metered(`${gatewayUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model,
+          stream: true,
+          max_tokens: 2000,
+          messages: [{ role: "user", content: "Write a 400 word essay on micropayments." }],
+        }),
+      });
+      const text = await res.text();
+      const reason = /"finish_reason":"(\w+)"/.exec(text)?.[1];
+      const cost = /"costUnits":"(\d+)"/.exec(text)?.[1];
+      expect(res.ok && (reason === "stop" || reason === "length"), `status ${res.status}, finished with ${reason}`);
+      expect(cost !== undefined, "no receipt in the stream");
+      receiptTotal += BigInt(cost);
+      return `finished with ${reason}, cost ${cost} units`;
+    });
+    await check("ledger matches receipts", async () => {
+      const status = await client.getChannelStatus(channelId);
+      const billed = BigInt(String(status.billedUnits));
+      expect(billed === receiptTotal, `billed ${billed} units, receipts add up to ${receiptTotal}`);
+      return `${billed} units billed`;
+    });
+    await check("spend cap refuses to overpay", async () => {
+      const refused = await newClient()
+        .chatCompletionsStream({
+          channelId,
+          commitmentKeypair,
+          model,
+          maxTokens: 4000,
+          maxCostUnitsPerRequest: 1n,
+          messages: [{ role: "user", content: "Write a 2000 word essay." }],
+        })
+        .then(() => false, (err: Error) => /maxCostUnitsPerRequest/.test(err.message));
+      expect(refused, "a request over its cap was not refused");
+      return "refused";
+    });
+  } finally {
+    await check("close pays exactly what was billed", async () => {
+      let closed: Record<string, unknown> | undefined;
+      for (let attempt = 1; !closed; attempt += 1) {
+        try {
+          closed = await client.closeChannel(channelId, commitmentKeypair);
+        } catch (err) {
+          if (attempt >= 8 || !String(err).includes("STREAM_IN_FLIGHT")) throw err;
+          await new Promise((r) => setTimeout(r, 20_000));
+        }
+      }
+      const status = await client.getChannelStatus(channelId);
+      const paid = BigInt(String(closed.finalWithdrawnUnits));
+      expect(paid === BigInt(String(status.billedUnits)), `paid ${paid}, billed ${status.billedUnits}`);
+      return `paid ${paid} units, refunded ${formatBaseUnitsToDecimal(deposit - paid)} ${asset.code}, ${closed.explorerUrl}`;
+    });
+  }
+
+  const failed = results.filter((r) => !r.ok);
+  console.log(`\n${results.length - failed.length} of ${results.length} checks passed.`);
+  if (results.at(-1)?.ok === false) {
+    console.log(`Channel ${channelId} may still be open. Its funder can always recover the deposit with the CLI's dispute command.`);
+  }
+  if (failed.length > 0) process.exitCode = 1;
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exitCode = 1;
+});

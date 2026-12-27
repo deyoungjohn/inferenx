@@ -29,7 +29,7 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
-import { createPalette, sanitizeTerminalText } from "./colors.js";
+import { createPalette, paintHelp, sanitizeTerminalText, streamSupportsColor } from "./colors.js";
 import { defaultSessionPath, loadSession } from "./session.js";
 import {
   defaultWalletSessionPath,
@@ -470,7 +470,8 @@ function buildSystemPrompt(opts: {
 
 function printAgentHelp(io: AgentCliIo): void {
   io.stdout(
-    [
+    paintHelp(
+      [
       "Inferenx Autonomous Agent — Real Tool-Using Work Over Policy-Limited MPP Channels",
       "",
       "Usage:",
@@ -498,7 +499,9 @@ function printAgentHelp(io: AgentCliIo): void {
       '  inferenx agent run "Audit contracts/agent-wallet for authorization or budget bypass bugs" \\',
       "    --workspace ./contracts/agent-wallet --use-wallet --verify-limits --out ./audit-report.md",
       "",
-    ].join("\n"),
+      ].join("\n"),
+      createPalette(streamSupportsColor(process.stdout)),
+    ),
   );
 }
 
@@ -509,7 +512,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
     return 0;
   }
   if (subcommand !== "run") {
-    io.stderr(`Unknown agent subcommand: ${subcommand}\n`);
+    io.stderr(`${createPalette().err(`Unknown agent subcommand: ${subcommand}`)}\n`);
     printAgentHelp(io);
     return 1;
   }

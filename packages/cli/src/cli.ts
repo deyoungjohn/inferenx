@@ -13,6 +13,14 @@ import {
 import { Keypair } from "@stellar/stellar-sdk";
 import { runAgentCommand } from "./agent.js";
 import { runCheckoutCommand } from "./checkout-cmd.js";
+import {
+  createPalette,
+  paintHelp,
+  paintJson,
+  paintLinks,
+  sanitizeTerminalText,
+  streamSupportsColor,
+} from "./colors.js";
 import { startInferenxProxy } from "./proxy.js";
 import { defaultSessionPath, loadSession, saveSession, type CliSessionState } from "./session.js";
 import { runWalletCommand } from "./wallet.js";
@@ -74,8 +82,9 @@ function readSecretFlagOrFile(
   }
   const direct = getStringFlag(flags, flagName);
   if (direct) {
+    const c = createPalette(streamSupportsColor(process.stderr));
     stderr(
-      `[security warning] Passing --${flagName} on the command line exposes secrets in process listings and shell history. Prefer ${envVar} or --${fileFlagName}.\n`,
+      `${c.warn(`[security warning] Passing --${flagName} on the command line exposes secrets in process listings and shell history. Prefer ${envVar} or --${fileFlagName}.`)}\n`,
     );
     return direct;
   }
@@ -93,43 +102,42 @@ function getStringFlag(
 }
 
 function printHelp(io: CliIo): void {
-  io.stdout(
-    [
-      "Inferenx CLI — Pay-Per-Token AI Inference over Stellar MPP Channels",
-      "",
-      "Usage: inferenx <command> [options]",
-      "",
-      "Commands:",
-      "  models       [--limit 20]                            List gateway chat models & unit pricing",
-      "  image-models                                         List multimodal image models & per-image pricing",
-      "  open         [--deposit 1.0] [--asset XLM] [--sponsored] [--faucet] [--wait-ledgers N] [--no-register]",
-      "                                                       Open (& register) a Stellar channel",
-      "  chat         \"<prompt>\" [--model ...] [--image-url <url>]  Stream Mode A metered completion",
-      "  image        \"<prompt>\" [--model ...] [--out img.png]      Generate image metered over MPP channel",
-      "  status   [--channel C...]                            Inspect on-chain + off-chain state",
-      "  topup    --amount <decimal> [--channel C...]         Top up open channel on-chain",
-      "  settle   [--channel C...]                            Trigger incremental on-chain settle()",
-      "  close    [--channel C...]                            Cooperative close() + refund remainder",
-      "  dispute  [--wait] [--channel C...]                   Unilateral close_start() [+ refund()]",
-      "  checkout <url> [-X POST] [-d '...'] [--source <id>] [--wallet C...]",
-      "                                                       Pay any Stellar x402 or MPP endpoint (also `stellar checkout`)",
-      "  wallet   <deploy|status|fund|set-budget|approve-merchant|revoke-merchant|pause|verify-limits>",
-      "                                                       Manage policy-enforced Soroban AgentWallet smart accounts",
-      "  agent    run \"<goal>\" [--workspace <dir>] [--wallet C...] [--out report.md]",
-      "                                                       Run the autonomous tool-using agent over Inferenx MPP",
-      "  proxy    [--port 4020] [--host 127.0.0.1] [--api-key <token>] [--passthrough-mpp]",
-      "                                                       Start local OpenAI-compatible proxy (Cursor/Cline/Aider/n8n)",
-      "  import-token <ifx_tok_v1...>                         Import scoped Agent Token into local session.json",
-      "  export-token                                         Export active channel as a scoped Agent Token",
-      "",
-      "Global options:",
-      "  --gateway <url>      Gateway base URL (default: $INFERENX_GATEWAY_URL or http://localhost:8787)",
-      "  --network <net>      Stellar network: testnet | mainnet",
-      "  --session <path>     Session file path (default: OS config dir or $INFERENX_SESSION_FILE)",
-      "  --token <token>      Scoped Agent Token (or $INFERENX_AGENT_TOKEN env var; no session file needed)",
-      "",
-    ].join("\n"),
-  );
+  const text = [
+    "Inferenx CLI — Pay-Per-Token AI Inference over Stellar MPP Channels",
+    "",
+    "Usage: inferenx <command> [options]",
+    "",
+    "Commands:",
+    "  models       [--limit 20]                            List gateway chat models & unit pricing",
+    "  image-models                                         List multimodal image models & per-image pricing",
+    "  open         [--deposit 1.0] [--asset XLM] [--sponsored] [--faucet] [--wait-ledgers N] [--no-register]",
+    "                                                       Open (& register) a Stellar channel",
+    "  chat         \"<prompt>\" [--model ...] [--image-url <url>]  Stream Mode A metered completion",
+    "  image        \"<prompt>\" [--model ...] [--out img.png]      Generate image metered over MPP channel",
+    "  status   [--channel C...]                            Inspect on-chain + off-chain state",
+    "  topup    --amount <decimal> [--channel C...]         Top up open channel on-chain",
+    "  settle   [--channel C...]                            Trigger incremental on-chain settle()",
+    "  close    [--channel C...]                            Cooperative close() + refund remainder",
+    "  dispute  [--wait] [--channel C...]                   Unilateral close_start() [+ refund()]",
+    "  checkout <url> [-X POST] [-d '...'] [--source <id>] [--wallet C...]",
+    "                                                       Pay any Stellar x402 or MPP endpoint (also `stellar checkout`)",
+    "  wallet   <deploy|status|fund|set-budget|approve-merchant|revoke-merchant|pause|verify-limits>",
+    "                                                       Manage policy-enforced Soroban AgentWallet smart accounts",
+    "  agent    run \"<goal>\" [--workspace <dir>] [--wallet C...] [--out report.md]",
+    "                                                       Run the autonomous tool-using agent over Inferenx MPP",
+    "  proxy    [--port 4020] [--host 127.0.0.1] [--api-key <token>] [--passthrough-mpp]",
+    "                                                       Start local OpenAI-compatible proxy (Cursor/Cline/Aider/n8n)",
+    "  import-token <ifx_tok_v1...>                         Import scoped Agent Token into local session.json",
+    "  export-token                                         Export active channel as a scoped Agent Token",
+    "",
+    "Global options:",
+    "  --gateway <url>      Gateway base URL (default: $INFERENX_GATEWAY_URL or http://localhost:8787)",
+    "  --network <net>      Stellar network: testnet | mainnet",
+    "  --session <path>     Session file path (default: OS config dir or $INFERENX_SESSION_FILE)",
+    "  --token <token>      Scoped Agent Token (or $INFERENX_AGENT_TOKEN env var; no session file needed)",
+    "",
+  ].join("\n");
+  io.stdout(paintHelp(text, createPalette(streamSupportsColor(process.stdout))));
 }
 
 async function fundViaTestnetFaucet(publicKey: string): Promise<void> {
@@ -167,8 +175,9 @@ function backupExistingSession(sessionPath: string, nextChannelId: string, stder
   if (prev?.channelId && prev.channelId !== nextChannelId) {
     const backupPath = `${sessionPath}.${prev.channelId.slice(0, 12)}.bak.json`;
     saveSession(prev, backupPath);
+    const c = createPalette(streamSupportsColor(process.stderr));
     stderr(
-      `[inferenx] Backed up previous session (${prev.channelId}) to ${backupPath} before overwriting ${sessionPath}.\n`,
+      `${c.label(`[inferenx] Backed up previous session (${prev.channelId}) to ${backupPath} before overwriting ${sessionPath}.`)}\n`,
     );
   }
 }
@@ -181,6 +190,12 @@ export async function runCli(
   },
 ): Promise<number> {
   const { command, positionals, flags } = parseArgv(argv);
+  const out = createPalette(streamSupportsColor(process.stdout));
+  const err = createPalette(streamSupportsColor(process.stderr));
+  const done = (message: string) => io.stdout(`${out.okBold(message)}\n`);
+  const field = (label: string, value: string) =>
+    io.stdout(`  ${out.label(label.padEnd(11))} ${value}\n`);
+  const progress = (message: string) => io.stderr(`${err.step(message)}\n`);
   if (command === "help" || flags.help || command === "--help" || command === "-h") {
     printHelp(io);
     return 0;
@@ -190,7 +205,7 @@ export async function runCli(
     return 0;
   }
   if (!KNOWN_CLI_COMMANDS.has(command)) {
-    io.stderr(`Unknown command: ${command}\n`);
+    io.stderr(`${err.err(`Unknown command: ${command}`)}\n`);
     printHelp(io);
     return 1;
   }
@@ -210,7 +225,7 @@ export async function runCli(
     const cliFlag = getStringFlag(flags, "token");
     if (positional || cliFlag) {
       io.stderr(
-        "[inferenx] Warning: passing an Agent Token via CLI argv can expose your scoped commitment secret in shell history or process listings. Prefer INFERENX_AGENT_TOKEN or --token-file.\n",
+        `${err.warn("[inferenx] Warning: passing an Agent Token via CLI argv can expose your scoped commitment secret in shell history or process listings. Prefer INFERENX_AGENT_TOKEN or --token-file.")}\n`,
       );
       return (positional ?? cliFlag ?? "").trim();
     }
@@ -235,9 +250,9 @@ export async function runCli(
       },
       sessionPath,
     );
-    io.stdout(`Imported scoped Inferenx Agent Token for ${decoded.channelId} (${decoded.network} · ${decoded.assetCode})\n`);
-    io.stdout(`  Gateway: ${decoded.gatewayUrl}\n`);
-    io.stdout(`  Session: ${sessionPath}\n`);
+    done(`Imported scoped Inferenx Agent Token for ${decoded.channelId} (${decoded.network} · ${decoded.assetCode})`);
+    field("Gateway:", out.url(decoded.gatewayUrl));
+    field("Session:", out.id(sessionPath));
     return 0;
   }
 
@@ -352,7 +367,7 @@ export async function runCli(
     const items = (res.data ?? []).slice(0, limit);
     for (const m of items) {
       io.stdout(
-        `${m.id.padEnd(42)} in=$${m.inputPriceUsdPer1M}/1M  out=$${m.outputPriceUsdPer1M}/1M  ctx=${m.contextWindow}\n`,
+        `${out.value(m.id.padEnd(42))} ${out.label("in=")}${out.ok(`$${m.inputPriceUsdPer1M}/1M`)}  ${out.label("out=")}${out.ok(`$${m.outputPriceUsdPer1M}/1M`)}  ${out.label(`ctx=${m.contextWindow}`)}\n`,
       );
     }
     return 0;
@@ -371,7 +386,7 @@ export async function runCli(
     for (const m of res.data ?? []) {
       const tag = m.free ? "[FREE-TESTNET]" : `[${m.billingUnit}]`;
       io.stdout(
-        `${m.id.padEnd(40)} $${m.priceUsdPerImage}/img (${m.priceUnitsPerImage} units) ${tag}\n`,
+        `${out.value(m.id.padEnd(40))} ${out.ok(`$${m.priceUsdPerImage}/img`)} ${out.label(`(${m.priceUnitsPerImage} units)`)} ${out.magenta(tag)}\n`,
       );
     }
     return 0;
@@ -398,7 +413,7 @@ export async function runCli(
     } else if (useTestnetFaucet && network === "testnet") {
       funderKeypair = Keypair.random();
       funderSecret = funderKeypair.secret();
-      io.stderr(`Funding fresh Testnet account ${funderKeypair.publicKey()} via Testnet Faucet...\n`);
+      progress(`Funding fresh Testnet account ${funderKeypair.publicKey()} via Testnet Faucet...`);
       await fundViaTestnetFaucet(funderKeypair.publicKey());
     } else {
       throw new Error(
@@ -477,14 +492,14 @@ export async function runCli(
       sessionPath,
     );
 
-    io.stdout(skipRegister ? `Channel opened on-chain (gateway registration skipped)!\n` : `Channel opened & registered!\n`);
-    io.stdout(`  Channel ID: ${opened.channelId}\n`);
-    io.stdout(`  Contract:   ${opened.contractUrl}\n`);
-    io.stdout(`  Open Tx:    ${opened.explorerUrl}\n`);
+    done(skipRegister ? "Channel opened on-chain (gateway registration skipped)!" : "Channel opened & registered!");
+    field("Channel ID:", out.ok(opened.channelId));
+    field("Contract:", out.url(opened.contractUrl));
+    field("Open Tx:", out.url(opened.explorerUrl));
     if (opened.sponsored) {
-      io.stdout(`  Gas Mode:   Fee-Bumped by Gateway (0 XLM spent by agent; fee=${opened.feeChargedUnits ?? "auto"} stroops)\n`);
+      field("Gas Mode:", `Fee-Bumped by Gateway (0 XLM spent by agent; fee=${opened.feeChargedUnits ?? "auto"} stroops)`);
     }
-    io.stdout(`  Session:    ${sessionPath}\n`);
+    field("Session:", out.id(sessionPath));
     return 0;
   }
 
@@ -495,7 +510,7 @@ export async function runCli(
 
   if (command === "status") {
     const status = await client.getChannelStatus(channelId);
-    io.stdout(JSON.stringify(status, null, 2) + "\n");
+    io.stdout(paintJson(status, out) + "\n");
     return 0;
   }
 
@@ -573,6 +588,33 @@ export async function runCli(
       }
     }
 
+    // The answer goes to stdout; everything about paying for it goes to stderr. Checkpoints that
+    // arrive while a word is being written wait until it is complete.
+    const showInColor = streamSupportsColor(process.stdout);
+    const waiting: string[] = [];
+    let answerStarted = false;
+    let midLine = false;
+    const flushCheckpoints = () => {
+      if (waiting.length === 0) return;
+      if (midLine) io.stderr("\n");
+      midLine = false;
+      for (const line of waiting.splice(0)) io.stderr(line);
+    };
+    const printToken = (token: string) => {
+      if (token.length === 0) return;
+      if (!answerStarted) {
+        // Reasoning models often send blank lines before the answer itself.
+        if (token.trim().length === 0) return;
+        flushCheckpoints();
+        answerStarted = true;
+        io.stderr(`\n${err.responseHdr("--- Model Response ---")}\n`);
+      } else if (/^\s/.test(token)) {
+        flushCheckpoints();
+      }
+      io.stdout(showInColor ? out.value(sanitizeTerminalText(token)) : token);
+      midLine = !token.endsWith("\n");
+    };
+
     const result = await client.chatCompletionsStream({
       channelId,
       commitmentKeypair: Keypair.fromSecret(commitmentSecret),
@@ -582,22 +624,28 @@ export async function runCli(
       expectedGatewayPublicKey,
       maxCostUnitsPerRequest,
       maxDeltaUnitsPerCheckpoint,
-      onToken: (tok) => io.stdout(tok),
+      onToken: printToken,
       onCheckpoint: (cp) => {
-        io.stderr(
-          `\n[mpp_checkpoint] tokens=${cp.tokensEmitted} -> signed cumulative=${cp.requiredCumulativeUnits} units\n`,
+        waiting.push(
+          `${err.magenta("[mpp_checkpoint]")} ${err.label(`tokens=${cp.tokensEmitted} -> signed cumulative=${cp.requiredCumulativeUnits} units`)}\n`,
         );
+        if (!answerStarted || !midLine) flushCheckpoints();
       },
     });
 
     io.stdout("\n");
+    midLine = false;
+    if (answerStarted) io.stderr(`${err.responseHdr("----------------------")}\n`);
+    flushCheckpoints();
     if (result.costLimit) {
-      io.stderr(`[cost limit] ${formatCostLimitNotice(result.costLimit)}\n`);
+      io.stderr(`${err.warn(`[cost limit] ${formatCostLimitNotice(result.costLimit)}`)}\n`);
     }
     if (result.receipt) {
-      const dec = formatBaseUnitsToDecimal(BigInt(result.receipt.costUnits));
+      const { model: used, promptTokens, completionTokens, costUnits } = result.receipt;
+      const dec = formatBaseUnitsToDecimal(BigInt(costUnits));
+      const verified = `verified=${result.receiptVerified}`;
       io.stderr(
-        `[mpp_receipt] model=${result.receipt.model} tokens=${result.receipt.promptTokens}+${result.receipt.completionTokens} cost=${result.receipt.costUnits} units (${dec}) verified=${result.receiptVerified}\n`,
+        `${err.magenta("[mpp_receipt]")} ${err.label(`model=${used} tokens=${promptTokens}+${completionTokens}`)} ${err.value(`cost=${costUnits} units (${dec})`)} ${result.receiptVerified ? err.okBold(verified) : err.err(verified)}\n`,
       );
     }
     return 0;
@@ -628,8 +676,7 @@ export async function runCli(
     const resolution = getStringFlag(flags, "resolution");
     const outPath = getStringFlag(flags, "out", "inferenx-output.png")!;
 
-    io.stderr(`Generating image with ${model} over MPP channel ${channelId}...
-`);
+    progress(`Generating image with ${model} over MPP channel ${channelId}...`);
     const result = await client.generateImage({
       channelId,
       commitmentKeypair: Keypair.fromSecret(commitmentSecret),
@@ -644,20 +691,17 @@ export async function runCli(
     if (first?.b64_json) {
       const buf = Buffer.from(first.b64_json, "base64");
       writeFileSync(outPath, buf);
-      io.stdout(`Image saved to ${outPath} (${buf.length} bytes)
-`);
+      done(`Image saved to ${outPath} (${buf.length} bytes)`);
     } else if (first?.url) {
-      io.stdout(`Image URL: ${first.url}
-`);
+      done(`Image URL: ${first.url}`);
     }
-    io.stdout(`  Model:    ${result.model} (${result.provider})
-`);
-    io.stdout(`  Cost:     ${result.usage.cost_units} units ($${result.usage.cost_usd})
-`);
+    field("Model:", `${out.value(result.model)} ${out.label(`(${result.provider})`)}`);
+    field("Cost:", `${out.value(`${result.usage.cost_units} units`)} ${out.label(`($${result.usage.cost_usd})`)}`);
     if (result.receipt) {
-      io.stdout(
-        `  Receipt:  ${result.receipt.requestId} verified=${result.receiptVerified}
-`,
+      const verified = `verified=${result.receiptVerified}`;
+      field(
+        "Receipt:",
+        `${out.magenta(result.receipt.requestId)} ${result.receiptVerified ? out.okBold(verified) : out.err(verified)}`,
       );
     }
     return 0;
@@ -678,8 +722,8 @@ export async function runCli(
       funderKeypair: Keypair.fromSecret(funderSecret),
       amountUnits,
     });
-    io.stdout(`Top-up confirmed (+${amountUnits} units)\n`);
-    io.stdout(`  Tx: ${res.explorerUrl}\n`);
+    done(`Top-up confirmed (+${amountUnits} units)`);
+    field("Tx:", out.url(res.explorerUrl));
     return 0;
   }
 
@@ -687,8 +731,8 @@ export async function runCli(
     const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
     const kp = commitmentSecret ? Keypair.fromSecret(commitmentSecret) : undefined;
     const res = (await client.settleChannel(channelId, kp)) as Record<string, unknown>;
-    io.stdout(`Incremental settle confirmed:\n`);
-    io.stdout(`  Tx: ${String(res.explorerUrl ?? res.txHash ?? "ok")}\n`);
+    done("Incremental settle confirmed:");
+    field("Tx:", out.url(String(res.explorerUrl ?? res.txHash ?? "ok")));
     return 0;
   }
 
@@ -696,8 +740,8 @@ export async function runCli(
     const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
     const kp = commitmentSecret ? Keypair.fromSecret(commitmentSecret) : undefined;
     const res = (await client.closeChannel(channelId, kp)) as Record<string, unknown>;
-    io.stdout(`Cooperative close confirmed:\n`);
-    io.stdout(`  Tx: ${String(res.explorerUrl ?? res.txHash ?? "ok")}\n`);
+    done("Cooperative close confirmed:");
+    field("Tx:", out.url(String(res.explorerUrl ?? res.txHash ?? "ok")));
     return 0;
   }
 
@@ -708,30 +752,32 @@ export async function runCli(
     }
     const funderKeypair = Keypair.fromSecret(funderSecret);
 
-    io.stderr(`Initiating unilateral close_start() on channel ${channelId}...\n`);
+    progress(`Initiating unilateral close_start() on channel ${channelId}...`);
     const startRes = await client.closeStart({ channelId, funderKeypair });
-    io.stdout(`close_start() confirmed!\n`);
-    io.stdout(`  Close-Start Tx: ${startRes.explorerUrl}\n`);
+    done("close_start() confirmed!");
+    field("Close-Start Tx:", out.url(startRes.explorerUrl));
 
     if (flags.wait) {
       const pollMs = Number(getStringFlag(flags, "poll-ms", "6000"));
       const maxAttempts = Number(getStringFlag(flags, "max-attempts", "30"));
-      io.stderr(`Waiting for refund_waiting_period to elapse before calling refund()...\n`);
+      progress("Waiting for refund_waiting_period to elapse before calling refund()...");
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         await new Promise((r) => setTimeout(r, pollMs));
         try {
           const refundRes = await client.refundChannel({ channelId, funderKeypair });
-          io.stdout(`refund() confirmed! Remaining deposit reclaimed.\n`);
-          io.stdout(`  Refund Tx: ${refundRes.explorerUrl}\n`);
+          done("refund() confirmed! Remaining deposit reclaimed.");
+          field("Refund Tx:", out.url(refundRes.explorerUrl));
           return 0;
         } catch {
-          io.stderr(`  [attempt ${attempt}/${maxAttempts}] waiting for refund_waiting_period...\n`);
+          io.stderr(
+            `  ${err.warn(`[attempt ${attempt}/${maxAttempts}]`)} ${err.label("waiting for refund_waiting_period...")}\n`,
+          );
         }
       }
       throw new Error("Timed out waiting for refund_waiting_period to elapse.");
     }
 
-    io.stdout(`Run \`inferenx refund\` once refund_waiting_period elapses.\n`);
+    io.stdout(`Run ${out.value("`inferenx refund`")} once refund_waiting_period elapses.\n`);
     return 0;
   }
 
@@ -742,8 +788,8 @@ export async function runCli(
     }
     const funderKeypair = Keypair.fromSecret(funderSecret);
     const refundRes = await client.refundChannel({ channelId, funderKeypair });
-    io.stdout(`refund() confirmed! Remaining deposit reclaimed.\n`);
-    io.stdout(`  Refund Tx: ${refundRes.explorerUrl}\n`);
+    done("refund() confirmed! Remaining deposit reclaimed.");
+    field("Refund Tx:", out.url(refundRes.explorerUrl));
     return 0;
   }
 
@@ -812,16 +858,24 @@ export async function runCli(
       passthroughMpp,
       maxCostUnitsPerRequest,
       maxDeltaUnitsPerCheckpoint,
-      log: io.stderr,
+      log: (line) =>
+        io.stderr(
+          paintLinks(line, err)
+            .replace(/^\[inferenx-proxy\]/, (tag) => err.label(tag))
+            .replace(/\[(mpp_checkpoint|mpp_receipt)\]/, (tag) => err.magenta(tag))
+            .replace(/\[cost limit\]|stream stopped:/, (tag) => err.warn(tag))
+            .replace(/verified=false|error:/, (word) => err.err(word))
+            .replace("verified=true", (word) => err.okBold(word)),
+        ),
     });
 
-    io.stdout(`Inferenx local OpenAI-compatible proxy listening on ${running.baseUrl}/v1\n`);
-    io.stdout(`  Gateway:  ${gatewayUrl} (${network})\n`);
-    io.stdout(`  Channel:  ${channelId}\n`);
-    io.stdout(`  Session:  ${sessionPath}\n`);
-    io.stdout(`  Usage:    export OPENAI_BASE_URL=${running.baseUrl}/v1\n`);
-    io.stdout(`            export OPENAI_API_KEY=${apiKey ? "<your-proxy-api-key>" : running.apiKey}\n`);
-    io.stdout(`Press Ctrl+C to stop.\n`);
+    done(`Inferenx local OpenAI-compatible proxy listening on ${running.baseUrl}/v1`);
+    field("Gateway:", `${out.url(gatewayUrl)} ${out.label(`(${network})`)}`);
+    field("Channel:", out.ok(channelId));
+    field("Session:", out.id(sessionPath));
+    field("Usage:", out.value(`export OPENAI_BASE_URL=${running.baseUrl}/v1`));
+    field("", out.value(`export OPENAI_API_KEY=${apiKey ? "<your-proxy-api-key>" : running.apiKey}`));
+    io.stdout(`${out.label("Press Ctrl+C to stop.")}\n`);
 
     await new Promise<void>((resolve) => {
       const shutdown = () => {
@@ -833,7 +887,7 @@ export async function runCli(
     return 0;
   }
 
-  io.stderr(`Unknown command: ${command}\n`);
+  io.stderr(`${err.err(`Unknown command: ${command}`)}\n`);
   printHelp(io);
   return 1;
 }

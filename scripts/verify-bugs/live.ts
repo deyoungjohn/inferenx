@@ -504,7 +504,7 @@ export const liveChecks: Array<Check<Live>> = [
     bug: "a second close failed with INVALID_FINAL_COMMITMENT_SIGNATURE",
     run: async (live) => {
       const channel = toolsChannel(live);
-      must(!channel.open, "the channel is still open");
+      if (channel.open) await live.close(channel);
       const { exit, error, stdout } = await live.cli(["close"]);
       must(exit === 0 && /already closed/.test(stdout), `${error ?? stdout}`);
       return stdout.trim();

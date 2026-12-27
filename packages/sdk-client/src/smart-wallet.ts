@@ -18,6 +18,7 @@ import {
   getL1ExpertContractUrl,
   getL1ExpertTxUrl,
   submitContractOperation,
+  withRpcFallback,
   type RpcNetworkConfig,
 } from "./channel-rpc.js";
 
@@ -443,7 +444,6 @@ async function simulateWalletGetter<T>(
   method: string,
   args: xdr.ScVal[] = [],
 ): Promise<T> {
-  const server = new rpc.Server(net.rpcUrl);
   const contract = new Contract(contractId);
   const dummy = new Account(SIMULATION_DUMMY_ACCOUNT, "0");
   const tx = new TransactionBuilder(dummy, {
@@ -454,7 +454,9 @@ async function simulateWalletGetter<T>(
     .setTimeout(30)
     .build();
 
-  const sim = await server.simulateTransaction(tx);
+  const sim = await withRpcFallback(net, `simulate:${method}`, (server) =>
+    server.simulateTransaction(tx),
+  );
   if (rpc.Api.isSimulationError(sim) || !sim.result?.retval) {
     throw new Error(
       `Getter ${method} failed on ${contractId}: ${rpc.Api.isSimulationError(sim) ? sim.error : "empty retval"}`,
@@ -553,7 +555,16 @@ export async function getSmartWalletTokenBalance(
  * Re-simulates WITH the signed `WalletSignature` so Soroban executes `__check_auth` for real,
  * enforcing on-chain limits immediately and populating the exact persistent/instance write footprint.
  */
-export async function prepareSignedSmartWalletTransaction(params: {
+export async function prepareSignedSmartWalletTransaction(
+  params: PrepareSmartWalletTransactionParams,
+): Promise<PreparedSmartWalletTransaction> {
+  // Restarted as a whole on the fallback, so both simulations see the same ledger state.
+  return withRpcFallback(params.net, "prepareSmartWalletTransaction", (server) =>
+    prepareSmartWalletTransactionOn(server, params),
+  );
+}
+
+interface PrepareSmartWalletTransactionParams {
   net: RpcNetworkConfig;
   walletContractId: string;
   signerKeypair: Keypair;
@@ -562,12 +573,18 @@ export async function prepareSignedSmartWalletTransaction(params: {
   expirationLedgers?: number;
   fee?: string;
   maxResourceFeeStroops?: bigint;
-}): Promise<{
+}
+
+interface PreparedSmartWalletTransaction {
   assembledTx: ReturnType<ReturnType<typeof rpc.assembleTransaction>["build"]>;
   simulation: rpc.Api.SimulateTransactionSuccessResponse;
   validUntilLedgerSeq: number;
-}> {
-  const server = new rpc.Server(params.net.rpcUrl);
+}
+
+async function prepareSmartWalletTransactionOn(
+  server: rpc.Server,
+  params: PrepareSmartWalletTransactionParams,
+): Promise<PreparedSmartWalletTransaction> {
   const account = await server.getAccount(params.submitterPublicKey);
   const baseFee = params.fee ?? (params.net.network === "mainnet" ? "100000" : "10000");
 
@@ -674,7 +691,6 @@ export async function submitSmartWalletOperation(params: {
   operation: ReturnType<Contract["call"]>;
   expirationLedgers?: number;
 }): Promise<{ txHash: string; explorerUrl: string; returnValue?: unknown }> {
-  const server = new rpc.Server(params.net.rpcUrl);
   let sendRes: rpc.Api.SendTransactionResponse | undefined;
 
   for (let attempt = 1; attempt <= 4; attempt += 1) {
@@ -688,7 +704,9 @@ export async function submitSmartWalletOperation(params: {
     });
 
     assembledTx.sign(params.submitterKeypair);
-    sendRes = await server.sendTransaction(assembledTx);
+    sendRes = await withRpcFallback(params.net, "sendTransaction", (server) =>
+      server.sendTransaction(assembledTx),
+    );
     if (sendRes.status !== "ERROR" && sendRes.status !== "TRY_AGAIN_LATER") {
       break;
     }
@@ -705,7 +723,10 @@ export async function submitSmartWalletOperation(params: {
   }
 
   for (let i = 0; i < 40; i += 1) {
-    const status = await server.getTransaction(sendRes.hash);
+    const { hash } = sendRes;
+    const status = await withRpcFallback(params.net, "getTransaction", (server) =>
+      server.getTransaction(hash),
+    );
     if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
       return {
         txHash: sendRes.hash,

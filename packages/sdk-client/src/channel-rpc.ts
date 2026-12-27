@@ -391,7 +391,13 @@ export function isTransientRpcError(err: unknown): boolean {
   );
 }
 
-async function withRpcFallback<T>(
+/** A public RPC node can be out of sync and briefly not know an account that exists. */
+function isAccountNotFound(err: unknown): boolean {
+  return err instanceof Error && err.message.startsWith("Account not found");
+}
+
+/** Runs `fn` against the configured RPC, then once against the fallback if the first one let us down. */
+export async function withRpcFallback<T>(
   net: RpcNetworkConfig,
   operation: string,
   fn: (server: rpc.Server) => Promise<T>,
@@ -401,7 +407,7 @@ async function withRpcFallback<T>(
     return await fn(primary);
   } catch (err) {
     const fallback = net.fallbackRpcUrl?.trim();
-    if (!fallback || fallback === net.rpcUrl || !isTransientRpcError(err)) {
+    if (!fallback || fallback === net.rpcUrl || !(isTransientRpcError(err) || isAccountNotFound(err))) {
       throw err;
     }
     net.onRpcFallback?.({

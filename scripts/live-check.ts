@@ -9,9 +9,11 @@
  * The funder needs the deposit in the chosen asset. Gas is sponsored on Mainnet by default.
  */
 import { Keypair } from "@stellar/stellar-sdk";
+import { createPalette, sanitizeTerminalText } from "../packages/cli/src/colors.js";
 import { CostLimitError, InferenxClient } from "../packages/sdk-client/src/index.js";
 import { formatBaseUnitsToDecimal, parseDecimalToUnits } from "../packages/shared/src/index.js";
 
+const c = createPalette();
 const argv = process.argv.slice(2);
 const option = (name: string): string | undefined => {
   const i = argv.indexOf(`--${name}`);
@@ -19,7 +21,7 @@ const option = (name: string): string | undefined => {
 };
 const mainnet = argv.includes("--mainnet");
 if (mainnet === argv.includes("--testnet")) {
-  console.error("Pass exactly one of --mainnet or --testnet.");
+  console.error(c.err("Pass exactly one of --mainnet or --testnet."));
   process.exit(1);
 }
 
@@ -44,7 +46,13 @@ async function check(name: string, run: () => Promise<string>): Promise<void> {
     detail = err instanceof Error ? err.message : String(err);
   }
   results.push({ name, ok, detail });
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name} (${((Date.now() - started) / 1000).toFixed(1)}s): ${detail}`);
+  const seconds = `(${((Date.now() - started) / 1000).toFixed(1)}s)`;
+  // Errors can carry text from the network, so strip any terminal codes before colouring it.
+  const shown = sanitizeTerminalText(detail)
+    .split(/(https?:\/\/\S+)/)
+    .map((part, i) => (i % 2 === 1 ? c.url(part) : ok ? part : c.warn(part)))
+    .join("");
+  console.log(`${ok ? c.okBold("PASS") : c.err("FAIL")}  ${c.value(name)} ${c.label(seconds)}: ${shown}`);
 }
 function expect(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -75,7 +83,11 @@ async function main(): Promise<void> {
   const asset = assets.data.find((a) => a.code.toUpperCase() === assetCode && a.enabled !== false);
   if (!asset) throw new Error(`${assetCode} is not enabled on ${gatewayUrl}`);
 
-  console.log(`${network}: depositing ${formatBaseUnitsToDecimal(deposit)} ${asset.code} from ${funder.publicKey()}`);
+  console.log(c.banner(`=== Inferenx Live Check (${network.toUpperCase()}) ===`));
+  console.log(`${c.label("Gateway:")} ${c.url(gatewayUrl)}`);
+  console.log(`${c.label("Funder: ")} ${c.id(funder.publicKey())}`);
+  console.log(`${c.label("Deposit:")} ${c.value(`${formatBaseUnitsToDecimal(deposit)} ${asset.code}`)}`);
+  console.log(`${c.label("Model:  ")} ${c.value(model)}`);
   const { channelId, commitmentKeypair, explorerUrl } = await client.openChannel({
     factoryContractId: health.channelFactoryContract,
     assetContractId: asset.contractId,
@@ -87,7 +99,8 @@ async function main(): Promise<void> {
     refundWaitingPeriodLedgers: health.minRefundWaitingPeriodLedgers,
     sponsored,
   });
-  console.log(`channel ${channelId}\nopened  ${explorerUrl}\n`);
+  console.log(`${c.label("Channel:")} ${c.ok(channelId)}`);
+  console.log(`${c.label("Opened: ")} ${c.url(explorerUrl)}\n`);
 
   let receiptTotal = 0n;
   let longCost = 0n;
@@ -201,14 +214,19 @@ async function main(): Promise<void> {
   }
 
   const failed = results.filter((r) => !r.ok);
-  console.log(`\n${results.length - failed.length} of ${results.length} checks passed.`);
+  const summary = `${results.length - failed.length} of ${results.length} checks passed.`;
+  console.log(`\n${failed.length === 0 ? c.okBold(summary) : c.err(summary)}`);
   if (results.at(-1)?.ok === false) {
-    console.log(`Channel ${channelId} may still be open. Its funder can always recover the deposit with the CLI's dispute command.`);
+    console.log(
+      c.warn(
+        `Channel ${channelId} may still be open. Its funder can always recover the deposit with the CLI's dispute command.`,
+      ),
+    );
   }
   if (failed.length > 0) process.exitCode = 1;
 }
 
 main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+  console.error(c.err(sanitizeTerminalText(err instanceof Error ? err.message : String(err))));
   process.exitCode = 1;
 });

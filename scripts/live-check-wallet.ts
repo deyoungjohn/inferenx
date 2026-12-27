@@ -10,6 +10,7 @@
  * The funder owns the wallet. It needs the amount in the chosen asset, plus XLM for network fees.
  */
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
+import { createPalette, sanitizeTerminalText } from "../packages/cli/src/colors.js";
 import {
   AGENT_WALLET_FACTORIES,
   InferenxClient,
@@ -27,6 +28,7 @@ import {
 } from "../packages/sdk-client/src/index.js";
 import { formatBaseUnitsToDecimal, parseDecimalToUnits } from "../packages/shared/src/index.js";
 
+const c = createPalette();
 const argv = process.argv.slice(2);
 const option = (name: string): string | undefined => {
   const i = argv.indexOf(`--${name}`);
@@ -34,7 +36,7 @@ const option = (name: string): string | undefined => {
 };
 const mainnet = argv.includes("--mainnet");
 if (mainnet === argv.includes("--testnet")) {
-  console.error("Pass exactly one of --mainnet or --testnet.");
+  console.error(c.err("Pass exactly one of --mainnet or --testnet."));
   process.exit(1);
 }
 
@@ -60,7 +62,13 @@ async function check(name: string, run: () => Promise<string>): Promise<boolean>
     detail = err instanceof Error ? err.message : String(err);
   }
   results.push(ok);
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name} (${((Date.now() - started) / 1000).toFixed(1)}s): ${detail}`);
+  const seconds = `(${((Date.now() - started) / 1000).toFixed(1)}s)`;
+  // Errors can carry text from the network, so strip any terminal codes before colouring it.
+  const shown = sanitizeTerminalText(detail)
+    .split(/(https?:\/\/\S+)/)
+    .map((part, i) => (i % 2 === 1 ? c.url(part) : ok ? part : c.warn(part)))
+    .join("");
+  console.log(`${ok ? c.okBold("PASS") : c.err("FAIL")}  ${c.value(name)} ${c.label(seconds)}: ${shown}`);
   return ok;
 }
 function expect(condition: boolean, message: string): asserts condition {
@@ -108,7 +116,10 @@ async function main(): Promise<void> {
   const deposit = amount / 3n;
   const budget = deposit * 2n;
 
-  console.log(`${network}: using ${show(amount)} from ${owner.publicKey()}`);
+  console.log(c.banner(`=== Inferenx Agent Wallet Check (${network.toUpperCase()}) ===`));
+  console.log(`${c.label("Gateway:")} ${c.url(gatewayUrl)}`);
+  console.log(`${c.label("Owner:  ")} ${c.id(owner.publicKey())}`);
+  console.log(`${c.label("Amount: ")} ${c.value(show(amount))}`);
   const { walletContractId: wallet, explorerUrl } = await createSmartWalletViaFactory({
     net,
     walletFactoryContractId: AGENT_WALLET_FACTORIES[network],
@@ -121,7 +132,8 @@ async function main(): Promise<void> {
     approvedFactories: [health.channelFactoryContract],
     approvedTokens: [asset.contractId],
   });
-  console.log(`wallet  ${wallet}\ncreated ${explorerUrl}\n`);
+  console.log(`${c.label("Wallet: ")} ${c.ok(wallet)}`);
+  console.log(`${c.label("Created:")} ${c.url(explorerUrl)}\n`);
 
   const balance = () => getSmartWalletTokenBalance(net, wallet, asset.contractId);
   const signers = { net, walletContractId: wallet, agentKeypair: agent, submitterKeypair: owner };
@@ -285,14 +297,19 @@ async function main(): Promise<void> {
   }
 
   const passed = results.filter(Boolean).length;
-  console.log(`\n${passed} of ${results.length} checks passed.`);
+  const summary = `${passed} of ${results.length} checks passed.`;
+  console.log(`\n${passed === results.length ? c.okBold(summary) : c.err(summary)}`);
   for (const channelId of openChannels) {
-    console.log(`Channel ${channelId} still holds ${show(deposit)}. Only wallet ${wallet} can recover it, signed by its owner.`);
+    console.log(
+      c.warn(
+        `Channel ${channelId} still holds ${show(deposit)}. Only wallet ${wallet} can recover it, signed by its owner.`,
+      ),
+    );
   }
   if (passed < results.length) process.exitCode = 1;
 }
 
 main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+  console.error(c.err(sanitizeTerminalText(err instanceof Error ? err.message : String(err))));
   process.exitCode = 1;
 });

@@ -1,17 +1,70 @@
 import { signReceipt } from "@inferenx/shared";
-import { Account, Address, Contract, Keypair, Networks, TransactionBuilder, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { describe, expect, it } from "vitest";
+import { Account, Address, Contract, Keypair, Networks, TransactionBuilder, nativeToScVal, rpc, xdr } from "@stellar/stellar-sdk";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildCreateSmartWalletOperation,
   buildWalletSignatureScVal,
   detectPaymentChallenge,
   executeStellarCheckout,
+  getSmartWalletTokenBalance,
   parseAgentWalletError,
   parseWwwAuthenticatePayment,
+  prepareSignedSmartWalletTransaction,
   verifyEoaSimulationAuthAndFee,
   verifyPreparedTransactionBeforeSign,
   verifySmartWalletSimulationAuth,
 } from "../src/index.js";
+
+describe("smart-wallet RPC fallback", () => {
+  const walletId = "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
+  const tokenId = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+  const used: string[] = [];
+  const net = {
+    network: "testnet" as const,
+    rpcUrl: "https://primary.test",
+    fallbackRpcUrl: "https://fallback.test",
+    networkPassphrase: Networks.TESTNET,
+    onRpcFallback: (event: { operation: string }) => used.push(event.operation),
+  };
+  const isPrimary = (server: rpc.Server) => String(server.serverURL).includes("primary");
+  afterEach(() => {
+    vi.restoreAllMocks();
+    used.length = 0;
+  });
+
+  it("asks the fallback when the public RPC does not know an account that exists", async () => {
+    vi.spyOn(rpc.Server.prototype, "getAccount").mockImplementation(async function (
+      this: rpc.Server,
+      id: string,
+    ) {
+      throw new Error(isPrimary(this) ? `Account not found: ${id}` : "reached the fallback");
+    });
+    const owner = Keypair.random();
+    await expect(
+      prepareSignedSmartWalletTransaction({
+        net,
+        walletContractId: walletId,
+        signerKeypair: owner,
+        submitterPublicKey: owner.publicKey(),
+        operation: new Contract(tokenId).call("transfer"),
+      }),
+    ).rejects.toThrow("reached the fallback");
+    expect(used).toEqual(["prepareSmartWalletTransaction"]);
+  });
+
+  it("reads wallet state from the fallback when the public RPC is down", async () => {
+    vi.spyOn(rpc.Server.prototype, "simulateTransaction").mockImplementation(async function (
+      this: rpc.Server,
+    ) {
+      if (isPrimary(this)) throw new Error("fetch failed");
+      return {
+        result: { auth: [], retval: nativeToScVal(42n, { type: "i128" }) },
+      } as unknown as rpc.Api.SimulateTransactionSuccessResponse;
+    });
+    expect(await getSmartWalletTokenBalance(net, walletId, tokenId)).toBe(42n);
+    expect(used).toEqual(["simulate:balance"]);
+  });
+});
 
 describe("smart-wallet helpers", () => {
   it("parses AgentWallet ContractError codes cleanly", () => {

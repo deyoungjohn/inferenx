@@ -5,10 +5,10 @@ Drop-in synchronous and asynchronous `httpx` transports that connect the officia
 ## Install
 
 ```bash
-pip install "inferenx[stellar,openai]"
+pip install "inferenx[openai]"
 ```
 
-(Or from this repository before PyPI publish: `pip install -e "./python[stellar]"`.)
+(Or from this repository before PyPI publish: `pip install -e "./python[openai]"`.)
 
 ## Quick Start (`openai.OpenAI` / `AsyncOpenAI`)
 

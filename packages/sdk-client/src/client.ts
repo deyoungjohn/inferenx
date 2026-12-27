@@ -137,6 +137,8 @@ const MODEL_PRICE_CACHE_MS = 10 * 60 * 1000;
 /** Assets worth at least about $1, where USD prices are a safe upper bound in asset units. */
 const USD_PRICED_ASSETS = new Set(["USDC", "PYUSD", "USDT0", "USDE", "EURC"]);
 const MAX_402_ATTEMPTS = 12;
+const MAX_COMMIT_ATTEMPTS = 5;
+const RETRYABLE_COMMIT_STATUSES = new Set([429, 500, 502, 503, 504]);
 
 interface CatalogEntry {
   id?: string;
@@ -742,6 +744,34 @@ export class InferenxClient {
     });
   }
 
+  /** Posts a signed commitment. Commits are idempotent, so transient failures are retried. */
+  private async postCommitment(
+    channelId: string,
+    cumulativeAmountUnits: bigint,
+    signatureHex: string,
+  ): Promise<Response> {
+    const body = JSON.stringify({
+      cumulativeAmountUnits: cumulativeAmountUnits.toString(),
+      signatureHex,
+    });
+    for (let attempt = 1; ; attempt += 1) {
+      const isLast = attempt >= MAX_COMMIT_ATTEMPTS;
+      try {
+        const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}/commit`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        });
+        if (isLast || !RETRYABLE_COMMIT_STATUSES.has(res.status)) return res;
+        await res.body?.cancel();
+      } catch (err) {
+        if (isLast) throw err;
+      }
+      // 0.1-0.2 s, doubling: all attempts together stay well inside a checkpoint deadline.
+      await new Promise((r) => setTimeout(r, 100 * 2 ** (attempt - 1) * (1 + Math.random())));
+    }
+  }
+
   async submitCommitment(
     channelId: string,
     cumulativeAmountUnits: bigint,
@@ -765,14 +795,7 @@ export class InferenxClient {
         commitmentKeypair,
       );
 
-      const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}/commit`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          cumulativeAmountUnits: cumulativeAmountUnits.toString(),
-          signatureHex,
-        }),
-      });
+      const res = await this.postCommitment(channelId, cumulativeAmountUnits, signatureHex);
 
       if (!res.ok) {
         const errText = await res.text();

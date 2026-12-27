@@ -21,7 +21,7 @@ import {
 } from "@stellar/stellar-sdk";
 import type { Hono } from "hono";
 import { z } from "zod";
-import type { ChainChannelService } from "./chain-channel.js";
+import { ChainUnavailableError, type ChainChannelService } from "./chain-channel.js";
 import type { GatewayConfig } from "./config.js";
 import {
   FxRateUnavailableError,
@@ -1432,6 +1432,12 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
         return c.json(jsonRpcErr(id, -32601, `Unknown tool: ${toolName}`), 200);
       } catch (err) {
         console.error("[inferenx-mcp] Tool call failed:", err);
+        if (err instanceof ChainUnavailableError) {
+          return c.json(
+            jsonRpcOk(id, toolErr(err.message, { code: "CHAIN_UNAVAILABLE", retryable: true })),
+            200,
+          );
+        }
         return c.json(
           jsonRpcOk(id, toolErr("Tool execution failed due to an internal error.")),
           200,

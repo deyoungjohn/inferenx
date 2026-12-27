@@ -141,3 +141,32 @@ describe("default spend cap follows the request's own price", () => {
     expect(signed.at(-1)).toBe(9_600_000n);
   });
 });
+
+describe("commit retries", () => {
+  function flakyGateway(outcomes: Array<number | "network error">) {
+    const kp = Keypair.random();
+    let calls = 0;
+    const client = new InferenxClient({ gatewayUrl: "http://flaky", network: "testnet", fetchImpl: async () => {
+      const outcome = outcomes[Math.min(calls, outcomes.length - 1)]!;
+      calls += 1;
+      if (outcome === "network error") throw new TypeError("fetch failed");
+      return Response.json(outcome === 200 ? { ok: true } : { error: `E${outcome}` }, { status: outcome });
+    } });
+    return { commit: () => client.submitCommitment(CHANNEL_ID, 100n, kp), calls: () => calls };
+  }
+
+  it("retries transient failures, signing without any RPC call", async () => {
+    const gw = flakyGateway([503, 500, "network error", 200]);
+    await expect(gw.commit()).resolves.toMatchObject({ ok: true });
+    expect(gw.calls()).toBe(4);
+  });
+
+  it("does not retry a rejected signature, and gives up on a lasting outage", async () => {
+    const rejected = flakyGateway([401]);
+    await expect(rejected.commit()).rejects.toThrow(/401/);
+    expect(rejected.calls()).toBe(1);
+    const down = flakyGateway([503]);
+    await expect(down.commit()).rejects.toThrow(/503/);
+    expect(down.calls()).toBe(5);
+  });
+});

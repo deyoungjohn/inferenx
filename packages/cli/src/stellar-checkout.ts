@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli } from "./cli.js";
+import { createPalette, streamSupportsColor } from "./colors.js";
 import { runCheckoutCommand } from "./checkout-cmd.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -36,6 +37,7 @@ runner
     process.exit(code);
   })
   .catch((err) => {
-    console.error("Error:", err instanceof Error ? err.message : err);
+    const c = createPalette(streamSupportsColor(process.stderr));
+    console.error(c.err("Error:"), err instanceof Error ? err.message : err);
     process.exit(1);
   });

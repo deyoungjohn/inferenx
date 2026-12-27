@@ -23,7 +23,7 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
-import { createPalette } from "./colors.js";
+import { createPalette, paintHelp, streamSupportsColor } from "./colors.js";
 import {
   defaultWalletSessionPath,
   fundViaFriendbot,
@@ -100,7 +100,8 @@ function resolveKeypair(
 
 function printWalletHelp(io: WalletCmdIo): void {
   io.stdout(
-    [
+    paintHelp(
+      [
       "Inferenx Agent Wallet — Policy-Enforced Soroban Smart Account",
       "",
       "Usage: inferenx wallet <subcommand> [options]",
@@ -120,7 +121,9 @@ function printWalletHelp(io: WalletCmdIo): void {
       "  upgrade <C...>       Owner upgrades wallet contract WASM in-place (--wasm-hash <64-hex>)",
       "  verify-limits [C...] Simulate real on-chain attacks to prove policy rejections",
       "",
-    ].join("\n"),
+      ].join("\n"),
+      createPalette(streamSupportsColor(process.stdout)),
+    ),
   );
 }
 
@@ -146,7 +149,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
     });
     if (!ownerKp && flags.faucet && network === "testnet") {
       ownerKp = Keypair.random();
-      io.stderr(`Funding fresh Testnet owner account ${ownerKp.publicKey()} via Friendbot...\n`);
+      io.stderr(`${c.step(`Funding fresh Testnet owner account ${ownerKp.publicKey()} via Friendbot...`)}\n`);
       await fundViaFriendbot(ownerKp.publicKey());
     }
     if (!ownerKp) {
@@ -226,7 +229,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       : (getStr(flags, "wallet-factory") ?? AGENT_WALLET_FACTORIES[network]);
     let walletContractId: string;
     if (walletFactoryId) {
-      io.stderr(`Deploying AgentWallet via AgentWalletFactory ${walletFactoryId} on Stellar ${network}...\n`);
+      io.stderr(`${c.step(`Deploying AgentWallet via AgentWalletFactory ${walletFactoryId} on Stellar ${network}...`)}\n`);
       const created = await createSmartWalletViaFactory({
         net,
         walletFactoryContractId: walletFactoryId,
@@ -250,7 +253,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       }
       const cli = resolveTrustedChainCli();
       const fee = network === "mainnet" ? "100000" : "10000";
-      io.stderr(`Deploying AgentWallet smart account on Stellar ${network}...\n`);
+      io.stderr(`${c.step(`Deploying AgentWallet smart account on Stellar ${network}...`)}\n`);
 
       // HIGH-3: Never pass raw S... Owner private keys on process argv (--source-account <S...>).
       // Forward named --source identity directly, or pass secret via STELLAR_ACCOUNT env var.
@@ -302,7 +305,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
     let fundTxUrl = "";
     if (fundDec && Number(fundDec) > 0) {
       const fundUnits = parseDecimalToUnits(fundDec);
-      io.stderr(`Funding AgentWallet ${walletContractId} with ${fundDec} ${assetFlag}...\n`);
+      io.stderr(`${c.step(`Funding AgentWallet ${walletContractId} with ${fundDec} ${assetFlag}...`)}\n`);
       const funded = await fundSmartWallet({
         net,
         funderKeypair: ownerKp,
@@ -475,8 +478,10 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       tokenContractId: tokenId,
       amountUnits,
     });
-    io.stdout(`Funded AgentWallet ${walletId} with ${amountDec} ${assetCode} (+${amountUnits.toString()} units)\n`);
-    io.stdout(`  Tx: ${res.explorerUrl}\n`);
+    io.stdout(
+      `${c.okBold(`Funded AgentWallet ${walletId} with ${amountDec} ${assetCode}`)} ${c.label(`(+${amountUnits.toString()} units)`)}\n`,
+    );
+    io.stdout(`  ${c.label("Tx:")} ${c.url(res.explorerUrl)}\n`);
     return 0;
   }
 
@@ -641,7 +646,9 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
           maxTxAmountUnits: maxTxUnits,
         },
       });
-      io.stdout(`Per-token budget for ${assetFlag ?? targetToken} updated to ${amountDec} · Tx: ${res.explorerUrl}\n`);
+      io.stdout(
+        `${c.ok(`Per-token budget for ${assetFlag ?? targetToken} updated to ${amountDec}`)} ${c.label("· Tx:")} ${c.url(res.explorerUrl)}\n`,
+      );
       return 0;
     }
 
@@ -651,7 +658,9 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       ownerKeypair: ownerKp,
       action: { type: "set_daily_budget", amountUnits },
     });
-    io.stdout(`Daily budget updated to ${amountDec} · Tx: ${res.explorerUrl}\n`);
+    io.stdout(
+        `${c.ok(`Daily budget updated to ${amountDec}`)} ${c.label("· Tx:")} ${c.url(res.explorerUrl)}\n`,
+      );
     return 0;
   }
 
@@ -667,7 +676,9 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
         merchant,
       },
     });
-    io.stdout(`${subcommand} ${merchant} confirmed · Tx: ${res.explorerUrl}\n`);
+    io.stdout(
+        `${c.ok(`${subcommand} ${merchant} confirmed`)} ${c.label("· Tx:")} ${c.url(res.explorerUrl)}\n`,
+      );
     return 0;
   }
 
@@ -697,7 +708,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
     return 0;
   }
 
-  io.stderr(`Unknown wallet subcommand: ${subcommand}\n`);
+  io.stderr(`${c.err(`Unknown wallet subcommand: ${subcommand}`)}\n`);
   printWalletHelp(io);
   return 1;
 }

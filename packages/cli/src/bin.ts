@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 import { runCli } from "./cli.js";
+import { createPalette, streamSupportsColor } from "./colors.js";
 
 const cliArgs = process.argv.slice(2);
 const netIdx = cliArgs.findIndex((a) => a === "--network" || a.startsWith("--network="));
@@ -28,6 +29,7 @@ runCli(cliArgs)
     process.exit(code);
   })
   .catch((err) => {
-    console.error("Error:", err instanceof Error ? err.message : err);
+    const c = createPalette(streamSupportsColor(process.stderr));
+    console.error(c.err("Error:"), err instanceof Error ? err.message : err);
     process.exit(1);
   });

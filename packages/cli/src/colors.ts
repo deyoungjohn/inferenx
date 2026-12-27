@@ -62,3 +62,40 @@ export function sanitizeTerminalText(input: string): string {
     // Strip remaining C0/C1 control chars except \t (0x09), \n (0x0a), \r (0x0d)
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
 }
+
+/**
+ * Whether one output stream should be coloured. Checked per stream so that `inferenx chat > file`
+ * or `inferenx status | jq` get plain text while the terminal still shows colours.
+ */
+export function streamSupportsColor(stream: { isTTY?: boolean }): boolean {
+  if (process.env.NO_COLOR) return false;
+  return process.env.FORCE_COLOR === "1" || Boolean(stream.isTTY);
+}
+
+/** Colours help text: the title, section headings and command names. */
+export function paintHelp(text: string, c: ColorPalette): string {
+  return text
+    .split("\n")
+    .map((line, i) => {
+      if (i === 0) return c.banner(line);
+      if (/^\S.*:$/.test(line)) return c.step(line);
+      return line.replace(/^( {2})(\S+)/, (_, indent: string, name: string) => indent + c.value(name));
+    })
+    .join("\n");
+}
+
+/** Colours the links in a line of text. */
+export function paintLinks(text: string, c: ColorPalette): string {
+  return text.replace(/https?:\/\/\S+/g, (link) => c.url(link));
+}
+
+/** Colours the keys and values of indented JSON. */
+export function paintJson(value: unknown, c: ColorPalette): string {
+  return JSON.stringify(value, null, 2).replace(
+    /^(\s*)("(?:[^"\\]|\\.)*")(: )(.*?)(,?)$/gm,
+    (_, indent: string, key: string, colon: string, val: string, comma: string) => {
+      const painted = /^[[{]/.test(val) ? val : /^"https?:/.test(val) ? c.url(val) : c.value(val);
+      return `${indent}${c.label(key)}${colon}${painted}${comma}`;
+    },
+  );
+}

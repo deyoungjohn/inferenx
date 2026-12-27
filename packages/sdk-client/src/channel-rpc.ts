@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
+  buildCommitmentPayload,
   type L1Network,
 } from "@inferenx/shared";
 import {
@@ -18,7 +19,6 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 
-const SIMULATION_DUMMY_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 /** Default client-side ceiling on RPC-quoted Soroban resource fee (5.0 XLM = 50_000_000 stroops). */
 export const DEFAULT_MAX_RESOURCE_FEE_STROOPS = 50_000_000n;
 
@@ -890,60 +890,19 @@ export async function refundChannelOnChain(params: {
 }
 
 /**
- * Simulates Channel::prepare_commitment(amount) on Contract RPC and signs the returned
- * XDR commitment bytes with the ed25519 commitmentKeypair.
+ * Signs the payload of Channel::prepare_commitment(amount) with the ed25519 commitmentKeypair.
+ * The payload is built locally, so no RPC endpoint can slow signing down or choose what is signed.
  */
 export async function signChannelCommitment(params: {
-  net: RpcNetworkConfig;
+  net: Pick<RpcNetworkConfig, "networkPassphrase">;
   channelId: string;
   cumulativeAmountUnits: bigint;
   commitmentKeypair: Keypair;
 }): Promise<string> {
-  const ch = new Contract(params.channelId);
-  const dummy = new Account(SIMULATION_DUMMY_ACCOUNT, "0");
-
-  const simTx = new TransactionBuilder(dummy, {
-    fee: "100",
+  const payload = buildCommitmentPayload({
+    channelId: params.channelId,
+    cumulativeAmountUnits: params.cumulativeAmountUnits,
     networkPassphrase: params.net.networkPassphrase,
-  })
-    .addOperation(
-      ch.call(
-        "prepare_commitment",
-        nativeToScVal(params.cumulativeAmountUnits, { type: "i128" }),
-      ),
-    )
-    .setTimeout(30)
-    .build();
-
-  let sim: Awaited<ReturnType<rpc.Server["simulateTransaction"]>> | undefined;
-  for (let attempt = 1; attempt <= 5; attempt += 1) {
-    sim = await withRpcFallback(params.net, "prepare_commitment", (server) =>
-      server.simulateTransaction(simTx),
-    );
-    if (!rpc.Api.isSimulationError(sim) && sim.result?.retval) {
-      break;
-    }
-    const errText = rpc.Api.isSimulationError(sim) ? String(sim.error) : "empty retval";
-    const isPropagationLag =
-      errText.includes("MissingValue") ||
-      errText.includes("not found") ||
-      errText.includes("Missing");
-    if (!isPropagationLag || attempt === 5) {
-      throw new Error(`prepare_commitment simulation failed on ${params.channelId}: ${errText}`);
-    }
-    await new Promise((r) => setTimeout(r, 2_000));
-  }
-  if (!sim || rpc.Api.isSimulationError(sim) || !sim.result?.retval) {
-    throw new Error(`prepare_commitment simulation failed on ${params.channelId}: empty retval`);
-  }
-
-  const raw = scValToNative(sim.result.retval);
-  const payloadBytes =
-    raw instanceof Uint8Array
-      ? Buffer.from(raw)
-      : Buffer.isBuffer(raw)
-        ? raw
-        : Buffer.from(sim.result.retval.toXDR());
-
-  return Buffer.from(params.commitmentKeypair.sign(payloadBytes)).toString("hex");
+  });
+  return Buffer.from(params.commitmentKeypair.sign(Buffer.from(payload))).toString("hex");
 }

@@ -16,12 +16,13 @@ import {
   verifyChannelAuthHeaders,
 } from "@inferenx/shared";
 import { Address, FeeBumpTransaction, Keypair, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
 import {
+  ChainUnavailableError,
   SponsoredOpenValidationError,
   validateSponsoredOpenTransaction,
   type ChainChannelService,
@@ -120,6 +121,14 @@ function isValidOperatorKey(provided: string | undefined, expected: string): boo
   const b = Buffer.from(expected, "utf8");
   if (a.length !== b.length) return false;
   return timingSafeEqual(a, b);
+}
+
+/** Answers a retryable 503 when the chain could not be read; rethrows anything else. */
+function chainUnavailable(c: Context, err: unknown): Response {
+  if (!(err instanceof ChainUnavailableError)) throw err;
+  console.error("[inferenx-gateway] Commitment not verified, RPC unavailable:", err.cause);
+  c.header("Retry-After", "1");
+  return c.json({ error: "CHAIN_UNAVAILABLE", message: err.message, retryable: true }, 503);
 }
 
 export function createGatewayApp(deps: GatewayDependencies): Hono {
@@ -1076,12 +1085,17 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const amount = BigInt(parsedBody.data.cumulativeAmountUnits);
-    const verification = await chain.verifyCommitment(
-      channelId,
-      stored.commitmentKey,
-      amount,
-      parsedBody.data.signatureHex,
-    );
+    let verification: Awaited<ReturnType<ChainChannelService["verifyCommitment"]>>;
+    try {
+      verification = await chain.verifyCommitment(
+        channelId,
+        stored.commitmentKey,
+        amount,
+        parsedBody.data.signatureHex,
+      );
+    } catch (err) {
+      return chainUnavailable(c, err);
+    }
 
     if (verification.closeEffectiveAtLedger !== null) {
       await store.updateOnChainSnapshot(channelId, {
@@ -1117,7 +1131,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     // If deposit looks exceeded, refresh on-chain balance in case funder just called top_up()
     // R4-8: Enforce maxChannelDepositUnits cap on top_up() refresh as well
     if (!cas.ok && cas.reason === "EXCEEDS_DEPOSIT") {
-      const freshOnChain = await chain.getOnChainState(channelId);
+      let freshOnChain: Awaited<ReturnType<ChainChannelService["getOnChainState"]>>;
+      try {
+        freshOnChain = await chain.getOnChainState(channelId);
+      } catch (err) {
+        return chainUnavailable(c, err);
+      }
       if (amount > config.maxChannelDepositUnits) {
         return c.json(
           {
@@ -1402,12 +1421,17 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           400,
         );
       }
-      const verified = await chain.verifyCommitment(
-        channelId,
-        existing.commitmentKey,
-        requestedFinal,
-        closeBody.finalCommitmentSignatureHex,
-      );
+      let verified: Awaited<ReturnType<ChainChannelService["verifyCommitment"]>>;
+      try {
+        verified = await chain.verifyCommitment(
+          channelId,
+          existing.commitmentKey,
+          requestedFinal,
+          closeBody.finalCommitmentSignatureHex,
+        );
+      } catch (err) {
+        return chainUnavailable(c, err);
+      }
       if (!verified.valid) {
         return c.json({ error: "INVALID_FINAL_COMMITMENT_SIGNATURE" }, 400);
       }

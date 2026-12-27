@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import inspect
 import json
 import random
+import struct
 import threading
 import time
 from dataclasses import dataclass
@@ -28,11 +32,10 @@ MODEL_PRICE_CACHE_SECONDS = 600
 # Assets worth at least about 1 USD, where USD prices are a safe upper bound in asset units.
 USD_PRICED_ASSETS = {"USDC", "PYUSD", "USDT0", "USDE", "EURC"}
 MAX_402_ATTEMPTS = 12
-DEFAULT_MAINNET_RPC = "https://mainnet.sorobanrpc.com"
-DEFAULT_TESTNET_RPC = "https://soroban-testnet.stellar.org"
+MAX_COMMIT_ATTEMPTS = 5
+RETRYABLE_COMMIT_STATUSES = {429, 500, 502, 503, 504}
 MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015"
 TESTNET_PASSPHRASE = "Test SDF Network ; September 2015"
-SIMULATION_DUMMY_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
 
 SyncCommitmentSigner = Callable[[str, int, str], str]
 AsyncCommitmentSigner = Callable[[str, int, str], Union[str, Awaitable[str]]]
@@ -64,43 +67,62 @@ def prepare_and_sign_commitment(
     rpc_url: Optional[str] = None,
     network_passphrase: Optional[str] = None,
 ) -> str:
-    """Simulates `Channel::prepare_commitment(i128)` via Soroban RPC and signs the XDR bytes.
+    """Signs the payload of `Channel::prepare_commitment(i128)`.
 
-    Requires the optional `stellar-sdk` package (`pip install inferenx[stellar]`).
+    The payload is built locally, so no RPC call or `stellar-sdk` install is needed. `rpc_url` is
+    accepted for backwards compatibility and ignored.
     """
-    try:
-        from stellar_sdk import Account, SorobanServer, TransactionBuilder, scval
-        from stellar_sdk.xdr import SCVal
-    except ImportError as exc:  # pragma: no cover - optional dependency
-        raise ImportError(
-            "Default on-chain commitment signing requires `stellar-sdk`. "
-            "Install it with `pip install inferenx[stellar]` or pass a custom `commitment_signer`."
-        ) from exc
-
-    resolved_rpc = rpc_url or (DEFAULT_MAINNET_RPC if network == "mainnet" else DEFAULT_TESTNET_RPC)
-    resolved_passphrase = network_passphrase or (
+    del rpc_url
+    passphrase = network_passphrase or (
         MAINNET_PASSPHRASE if network == "mainnet" else TESTNET_PASSPHRASE
     )
-    server = SorobanServer(resolved_rpc)
-    dummy = Account(SIMULATION_DUMMY_ACCOUNT, 0)
-    tx = (
-        TransactionBuilder(dummy, network_passphrase=resolved_passphrase, base_fee=100)
-        .append_invoke_contract_function_op(
-            contract_id=channel_id,
-            function_name="prepare_commitment",
-            parameters=[scval.to_int128(cumulative_amount_units)],
+    payload = build_commitment_payload(channel_id, cumulative_amount_units, passphrase)
+    return private_key_from_stellar_seed(commitment_secret).sign(payload).hex()
+
+
+def _xdr_opaque(data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + data + b"\0" * (-len(data) % 4)
+
+
+def build_commitment_payload(
+    channel_id: str, cumulative_amount_units: int, network_passphrase: str
+) -> bytes:
+    """Returns the bytes `Channel::prepare_commitment` returns: an XDR-encoded `Commitment` map."""
+    symbol, i128, address, scbytes, scmap = 15, 10, 18, 13, 17
+    contract_address = 1
+
+    def key(name: bytes) -> bytes:
+        return struct.pack(">I", symbol) + _xdr_opaque(name)
+
+    # Soroban orders struct fields by name.
+    return b"".join(
+        (
+            struct.pack(">III", scmap, 1, 4),
+            key(b"amount"),
+            struct.pack(">I", i128) + cumulative_amount_units.to_bytes(16, "big", signed=True),
+            key(b"channel"),
+            struct.pack(">II", address, contract_address) + _decode_contract_id(channel_id),
+            key(b"domain"),
+            key(b"chancmmt"),
+            key(b"network"),
+            struct.pack(">I", scbytes)
+            + _xdr_opaque(hashlib.sha256(network_passphrase.encode("utf-8")).digest()),
         )
-        .set_timeout(30)
-        .build()
     )
-    sim = server.simulate_transaction(tx)
-    if sim.error or not sim.results:
-        raise RuntimeError(f"prepare_commitment simulation failed on {channel_id}: {sim.error}")
-    retval_xdr = sim.results[0].xdr
-    sc_val = SCVal.from_xdr(retval_xdr)
-    payload_bytes = bytes(sc_val.bytes.sc_bytes)
-    priv = private_key_from_stellar_seed(commitment_secret)
-    return priv.sign(payload_bytes).hex()
+
+
+def _decode_contract_id(channel_id: str) -> bytes:
+    raw = base64.b32decode(channel_id)
+    if len(raw) != 35 or raw[0] != 2 << 3 or binascii.crc_hqx(raw[:33], 0) != int.from_bytes(
+        raw[33:], "little"
+    ):
+        raise ValueError(f"Invalid contract ID: {channel_id}")
+    return raw[1:33]
+
+
+def _commit_retry_delay(attempt: int) -> float:
+    """0.1-0.2 s, doubling: all attempts together stay well inside a checkpoint deadline."""
+    return 0.1 * 2**attempt * (1 + random.random())
 
 
 def _should_attach_channel_auth(path: str) -> bool:
@@ -587,21 +609,32 @@ class InferenxTransport(httpx.BaseTransport):
         commit_body = json.dumps(
             {"cumulativeAmountUnits": str(units), "signatureHex": self._sign(units)}
         ).encode("utf-8")
-        commit_req = httpx.Request(
-            method="POST",
-            url=f"{origin}/v1/channels/{self.channel_id}/commit",
-            headers={"content-type": "application/json"},
-            content=commit_body,
-        )
-        commit_res = self._inner.handle_request(commit_req)
-        try:
-            commit_res.read()
-            if commit_res.status_code >= 400:
-                raise RuntimeError(
-                    f"Inferenx commitment failed ({commit_res.status_code}): {commit_res.text}"
-                )
-        finally:
-            commit_res.close()
+        # Commits are idempotent, so transient failures are retried.
+        for attempt in range(MAX_COMMIT_ATTEMPTS):
+            is_last = attempt == MAX_COMMIT_ATTEMPTS - 1
+            commit_req = httpx.Request(
+                method="POST",
+                url=f"{origin}/v1/channels/{self.channel_id}/commit",
+                headers={"content-type": "application/json"},
+                content=commit_body,
+            )
+            try:
+                commit_res = self._inner.handle_request(commit_req)
+                try:
+                    commit_res.read()
+                finally:
+                    commit_res.close()
+            except httpx.TransportError:
+                if is_last:
+                    raise
+            else:
+                if commit_res.status_code < 400:
+                    break
+                if is_last or commit_res.status_code not in RETRYABLE_COMMIT_STATUSES:
+                    raise RuntimeError(
+                        f"Inferenx commitment failed ({commit_res.status_code}): {commit_res.text}"
+                    )
+            time.sleep(_commit_retry_delay(attempt))
         self._tracker.record_signed(units)
 
     def _pay_checkpoint(self, origin: str, units: int, guard: _SpendGuard) -> None:
@@ -847,21 +880,32 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
         commit_body = json.dumps(
             {"cumulativeAmountUnits": str(units), "signatureHex": await self._sign(units)}
         ).encode("utf-8")
-        commit_req = httpx.Request(
-            method="POST",
-            url=f"{origin}/v1/channels/{self.channel_id}/commit",
-            headers={"content-type": "application/json"},
-            content=commit_body,
-        )
-        commit_res = await self._inner.handle_async_request(commit_req)
-        try:
-            await commit_res.aread()
-            if commit_res.status_code >= 400:
-                raise RuntimeError(
-                    f"Inferenx commitment failed ({commit_res.status_code}): {commit_res.text}"
-                )
-        finally:
-            await commit_res.aclose()
+        # Commits are idempotent, so transient failures are retried.
+        for attempt in range(MAX_COMMIT_ATTEMPTS):
+            is_last = attempt == MAX_COMMIT_ATTEMPTS - 1
+            commit_req = httpx.Request(
+                method="POST",
+                url=f"{origin}/v1/channels/{self.channel_id}/commit",
+                headers={"content-type": "application/json"},
+                content=commit_body,
+            )
+            try:
+                commit_res = await self._inner.handle_async_request(commit_req)
+                try:
+                    await commit_res.aread()
+                finally:
+                    await commit_res.aclose()
+            except httpx.TransportError:
+                if is_last:
+                    raise
+            else:
+                if commit_res.status_code < 400:
+                    break
+                if is_last or commit_res.status_code not in RETRYABLE_COMMIT_STATUSES:
+                    raise RuntimeError(
+                        f"Inferenx commitment failed ({commit_res.status_code}): {commit_res.text}"
+                    )
+            await anyio.sleep(_commit_retry_delay(attempt))
         self._tracker.record_signed(units)
 
     async def _pay_checkpoint(self, origin: str, units: int, guard: _SpendGuard) -> None:

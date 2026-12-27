@@ -1,4 +1,9 @@
-import { validateAssetForChannel, type L1Network } from "@inferenx/shared";
+import {
+  COMMITMENT_PAYLOAD_WASM_HASH,
+  buildCommitmentPayload,
+  validateAssetForChannel,
+  type L1Network,
+} from "@inferenx/shared";
 import {
   Account,
   Address,
@@ -398,6 +403,24 @@ export function buildL1ExpertContractUrl(
   return `https://stellar.expert/explorer/${segment}/contract/${contractId}`;
 }
 
+/** How long a channel's key and dispute status may be reused between commitments. */
+const COMMITMENT_STATE_TTL_MS = 5_000;
+const MAX_CACHED_COMMITMENT_STATES = 1_000;
+
+/** The chain could not be read, so a commitment is neither accepted nor rejected. Safe to retry. */
+export class ChainUnavailableError extends Error {
+  constructor(cause: unknown) {
+    super("Stellar RPC is temporarily unavailable. Retry shortly.", { cause });
+    this.name = "ChainUnavailableError";
+  }
+}
+
+interface CommitmentState {
+  wasmHash: string;
+  commitmentKey: string;
+  closeEffectiveAtLedger: number | null;
+}
+
 const SIMULATION_DUMMY_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
 interface ParsedContractInstance {
@@ -445,6 +468,10 @@ function extractContractInstance(entry: unknown): ParsedContractInstance {
 export class RpcChainChannelService implements ChainChannelService {
   private readonly server: rpc.Server;
   private cachedFactoryWasmHash: string | null = null;
+  private readonly commitmentStates = new Map<
+    string,
+    { expiresAt: number; state: Promise<CommitmentState> }
+  >();
 
   constructor(private readonly config: GatewayConfig) {
     this.server = new rpc.Server(config.paidRpcUrl || config.rpcUrl);
@@ -536,13 +563,21 @@ export class RpcChainChannelService implements ChainChannelService {
     return scValToNative(sim.result.retval) as T;
   }
 
-  async getOnChainState(channelId: string): Promise<OnChainChannelSnapshot> {
-    // 1. Verify contract executable WASM hash matches the trusted Factory's channel WASM hash
-    //    and read authoritative CommitmentKey & CloseEffectiveAtLedger directly from ledger storage.
-    const [expectedWasmHash, instance] = await Promise.all([
-      this.resolveExpectedChannelWasmHash(),
-      this.fetchContractInstance(channelId),
-    ]);
+  /**
+   * Verifies the contract executable matches the trusted Factory's channel WASM and reads the
+   * authoritative CommitmentKey and CloseEffectiveAtLedger from ledger storage.
+   */
+  private async readCommitmentState(channelId: string): Promise<CommitmentState> {
+    let expectedWasmHash: string;
+    let instance: ParsedContractInstance;
+    try {
+      [expectedWasmHash, instance] = await Promise.all([
+        this.resolveExpectedChannelWasmHash(),
+        this.fetchContractInstance(channelId),
+      ]);
+    } catch (err) {
+      throw new ChainUnavailableError(err);
+    }
 
     if (instance.wasmHash !== expectedWasmHash) {
       throw new Error(
@@ -554,11 +589,42 @@ export class RpcChainChannelService implements ChainChannelService {
     if (!rawCommitKey || !(rawCommitKey instanceof Uint8Array) || rawCommitKey.length !== 32) {
       throw new Error("INVALID_CHANNEL_CONTRACT: missing 32-byte CommitmentKey in contract storage");
     }
-    const commitmentKey = StrKey.encodeEd25519PublicKey(Buffer.from(rawCommitKey));
 
     const rawCloseLedger = instance.storageBySymbol.get("CloseEffectiveAtLedger")?.u32;
-    const closeEffectiveAtLedger =
-      typeof rawCloseLedger === "number" ? rawCloseLedger : null;
+    return {
+      wasmHash: instance.wasmHash,
+      commitmentKey: StrKey.encodeEd25519PublicKey(Buffer.from(rawCommitKey)),
+      closeEffectiveAtLedger: typeof rawCloseLedger === "number" ? rawCloseLedger : null,
+    };
+  }
+
+  /**
+   * Shares one RPC read between commitments that arrive close together. The TTL is far below the
+   * refund waiting period, so a commitment accepted just after close_start can still be settled.
+   */
+  private cachedCommitmentState(channelId: string): Promise<CommitmentState> {
+    const now = Date.now();
+    const cached = this.commitmentStates.get(channelId);
+    if (cached && cached.expiresAt > now) return cached.state;
+
+    if (this.commitmentStates.size >= MAX_CACHED_COMMITMENT_STATES) {
+      for (const [id, entry] of this.commitmentStates) {
+        if (entry.expiresAt <= now) this.commitmentStates.delete(id);
+      }
+    }
+    const state = this.readCommitmentState(channelId);
+    const entry = { expiresAt: now + COMMITMENT_STATE_TTL_MS, state };
+    this.commitmentStates.set(channelId, entry);
+    state.catch(() => {
+      if (this.commitmentStates.get(channelId) === entry) this.commitmentStates.delete(channelId);
+    });
+    return state;
+  }
+
+  async getOnChainState(channelId: string): Promise<OnChainChannelSnapshot> {
+    // 1. Verify contract provenance and read its key and dispute status, always uncached
+    const { wasmHash, commitmentKey, closeEffectiveAtLedger } =
+      await this.readCommitmentState(channelId);
 
     // 2. Batch RPC getter reads in small groups to avoid dropping sockets on public RPC endpoints
     const [from, to, token] = await Promise.all([
@@ -578,7 +644,7 @@ export class RpcChainChannelService implements ChainChannelService {
       to: String(to),
       token: String(token),
       commitmentKey,
-      wasmHash: instance.wasmHash,
+      wasmHash,
       depositedUnits: BigInt(deposited),
       withdrawnUnits: BigInt(withdrawn),
       balanceUnits: BigInt(balance),
@@ -593,7 +659,7 @@ export class RpcChainChannelService implements ChainChannelService {
     amountUnits: bigint,
     signatureHex: string,
   ): Promise<{ valid: boolean; closeEffectiveAtLedger: number | null; reason?: string }> {
-    const state = await this.getOnChainState(channelId);
+    const state = await this.cachedCommitmentState(channelId);
     if (state.closeEffectiveAtLedger !== null) {
       return {
         valid: false,
@@ -602,9 +668,8 @@ export class RpcChainChannelService implements ChainChannelService {
       };
     }
 
-    // Always verify against the authoritative on-chain CommitmentKey when present
-    const authoritativeKey = state.commitmentKey ?? commitmentKey;
-    if (state.commitmentKey && state.commitmentKey !== commitmentKey) {
+    // Always verify against the authoritative on-chain CommitmentKey
+    if (state.commitmentKey !== commitmentKey) {
       return {
         valid: false,
         closeEffectiveAtLedger: null,
@@ -612,39 +677,19 @@ export class RpcChainChannelService implements ChainChannelService {
       };
     }
 
-    const contract = new Contract(channelId);
-    const dummySource = new Account(SIMULATION_DUMMY_ACCOUNT, "0");
-    const tx = new TransactionBuilder(dummySource, {
-      fee: "100",
-      networkPassphrase: this.config.networkPassphrase,
-    })
-      .addOperation(
-        contract.call("prepare_commitment", nativeToScVal(amountUnits, { type: "i128" })),
-      )
-      .setTimeout(30)
-      .build();
-
-    const sim = await this.server.simulateTransaction(tx);
-    if (rpc.Api.isSimulationError(sim) || !sim.result?.retval) {
-      return {
-        valid: false,
-        closeEffectiveAtLedger: null,
-        reason: rpc.Api.isSimulationError(sim)
-          ? `prepare_commitment failed: ${sim.error}`
-          : "prepare_commitment returned no bytes",
-      };
-    }
-
-    const rawVal = scValToNative(sim.result.retval);
     const payloadBytes =
-      rawVal instanceof Uint8Array
-        ? Buffer.from(rawVal)
-        : Buffer.isBuffer(rawVal)
-          ? rawVal
-          : Buffer.from(sim.result.retval.toXDR());
+      state.wasmHash === COMMITMENT_PAYLOAD_WASM_HASH
+        ? Buffer.from(
+            buildCommitmentPayload({
+              channelId,
+              cumulativeAmountUnits: amountUnits,
+              networkPassphrase: this.config.networkPassphrase,
+            }),
+          )
+        : await this.simulateCommitmentPayload(channelId, amountUnits);
 
     try {
-      const kp = Keypair.fromPublicKey(authoritativeKey);
+      const kp = Keypair.fromPublicKey(state.commitmentKey);
       const sigBytes = Buffer.from(signatureHex, "hex");
       const valid = kp.verify(payloadBytes, sigBytes);
       return {
@@ -658,6 +703,21 @@ export class RpcChainChannelService implements ChainChannelService {
         closeEffectiveAtLedger: null,
         reason: err instanceof Error ? err.message : "Signature verification error",
       };
+    }
+  }
+
+  /** Asks the contract for its payload when it is a build this code cannot encode locally. */
+  private async simulateCommitmentPayload(
+    channelId: string,
+    amountUnits: bigint,
+  ): Promise<Buffer> {
+    try {
+      const payload = await this.simulateGetter<Uint8Array>(channelId, "prepare_commitment", [
+        nativeToScVal(amountUnits, { type: "i128" }),
+      ]);
+      return Buffer.from(payload);
+    } catch (err) {
+      throw new ChainUnavailableError(err);
     }
   }
 

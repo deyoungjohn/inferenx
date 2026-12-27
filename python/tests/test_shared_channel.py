@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 from inferenx import AsyncInferenxTransport, InferenxSpendCapError, InferenxTransport
+from inferenx.transport import TESTNET_PASSPHRASE, build_commitment_payload
 from test_transport import CHANNEL_ID, make_test_stellar_seed
 
 GATEWAY = "https://api.inferenx.incepture.dev"
@@ -34,6 +35,7 @@ class FakeGateway:
         self.cost = cost
         self.asset = asset
         self.commits: list[int] = []
+        self.commit_failures: list[int] = []
         self.lock = threading.Lock()
 
     def _start(self, request: httpx.Request) -> httpx.Response | None:
@@ -53,6 +55,8 @@ class FakeGateway:
                     },
                 )
             if path.endswith("/commit"):
+                if self.commit_failures:
+                    return httpx.Response(self.commit_failures.pop(0), json={"error": "x"})
                 body = json.loads(request.content)
                 units = int(body["cumulativeAmountUnits"])
                 self.commits.append(units)
@@ -171,6 +175,35 @@ class SharedChannelTests(unittest.TestCase):
         self.assertEqual(chat(gateway.transport(max_cost_units_per_request=2_000_000)), 200)
         # XLM is not worth about a dollar, so the USD price says nothing about its units.
         self.assertEqual(chat(FakeGateway(cost=1_900_000, asset="XLM").transport()), 200)
+
+
+class CommitmentTests(unittest.TestCase):
+    # Returned by simulating prepare_commitment(110) on this Testnet channel.
+    CONTRACT_OUTPUT = (
+        "0000001100000001000000040000000f00000006616d6f756e7400000000000a0000000000000000000000000000006e0000000f000000076368616e6e656c000000001200000001c437f4413d9518c9e3a0874692ed09731a750a63b0915432"
+        "5b4edb2621bf7cbc0000000f00000006646f6d61696e00000000000f000000086368616e636d6d740000000f000000076e6574776f726b000000000d00000020cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472"
+    )
+
+    def test_payload_matches_the_contract(self) -> None:
+        payload = build_commitment_payload(
+            "CDCDP5CBHWKRRSPDUCDUNEXNBFZRU5IKMOYJCVBSLNHNWJRBX56LY467", 110, TESTNET_PASSPHRASE
+        )
+        self.assertEqual(payload.hex(), self.CONTRACT_OUTPUT)
+
+    def test_retries_transient_commit_failures(self) -> None:
+        gateway = FakeGateway()
+        gateway.commit_failures = [503, 500]
+        self.assertEqual(chat(gateway.transport()), 200)
+        gateway = FakeGateway()
+        gateway.commit_failures = [503, 500]
+        self.assertEqual(asyncio.run(chat_async(gateway.async_transport())), 200)
+
+    def test_does_not_retry_a_rejected_commit(self) -> None:
+        gateway = FakeGateway()
+        gateway.commit_failures = [401, 401]
+        with self.assertRaisesRegex(RuntimeError, "401"):
+            chat(gateway.transport())
+        self.assertEqual(gateway.commit_failures, [401])
 
 
 if __name__ == "__main__":

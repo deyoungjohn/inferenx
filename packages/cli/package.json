@@ -1,6 +1,6 @@
 {
   "name": "@inferenx/cli",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "CLI and local OpenAI-compatible HTTP proxy for pay-per-token AI inference over Stellar Soroban MPP payment channels.",
   "license": "MIT",
   "homepage": "https://inferenx.incepture.dev",

@@ -53,7 +53,7 @@ inputs:
   cli-version:
     description: "Exact pinned @inferenx/cli npm version to execute (never executes code from the checked-out PR workspace)."
     required: false
-    default: "0.1.9"
+    default: "0.1.10"
   node-version:
     description: "Node.js version to run the Inferenx CLI."
     required: false

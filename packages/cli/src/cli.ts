@@ -201,7 +201,7 @@ export async function runCli(
     return 0;
   }
   if (command === "version" || command === "--version" || command === "-v" || flags.version) {
-    io.stdout("inferenx 0.1.9\n");
+    io.stdout("inferenx 0.1.10\n");
     return 0;
   }
   if (!KNOWN_CLI_COMMANDS.has(command)) {

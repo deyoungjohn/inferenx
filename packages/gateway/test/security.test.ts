@@ -298,6 +298,7 @@ describe("Security audit regression suite (Critical & High findings)", () => {
       }),
     });
     await store.compareAndSwapCommitment(CHANNEL_ID, 1n, SIG_VALID);
+    await store.recordBilledUsage(CHANNEL_ID, 1n, 1, 0);
 
     const res = await app.request(`/v1/channels/${CHANNEL_ID}/settle`, {
       method: "POST",

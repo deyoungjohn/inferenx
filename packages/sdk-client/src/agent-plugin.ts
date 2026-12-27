@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CHAT_MODELS,
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
   formatCostLimitNotice,
@@ -19,7 +20,7 @@ export interface InferenxAgentPluginConfig {
   funderSecret?: string;
   /** Optional scoped commitment secret (`S...`) for signing inference checkpoints. */
   commitmentSecret?: string;
-  /** Default model for `INFERENX_CHAT` (defaults to `openai/gpt-4o-mini`). */
+  /** Default model for `INFERENX_CHAT` (defaults to a free model on Testnet and `openai/gpt-4o-mini` on Mainnet). */
   defaultModel?: string;
   /** Default image model for `INFERENX_GENERATE_IMAGE`. */
   defaultImageModel?: string;
@@ -57,12 +58,55 @@ export interface ElizaCompatibleAction {
   name: string;
   similes: string[];
   description: string;
-  validate: () => Promise<boolean>;
-  handler: (params: Record<string, unknown>) => Promise<{
-    success: boolean;
-    text: string;
-    data?: Record<string, unknown>;
-  }>;
+  /** ElizaOS passes the runtime and message; other callers pass nothing. */
+  validate: (...args: any[]) => Promise<boolean>;
+  handler: ElizaCompatibleHandler;
+}
+
+export interface ElizaActionResult {
+  success: boolean;
+  text: string;
+  data?: Record<string, unknown>;
+}
+
+/** Called by ElizaOS as `(runtime, message, state, options, callback)`, or directly with params. */
+export interface ElizaCompatibleHandler {
+  (params: Record<string, unknown>): Promise<ElizaActionResult>;
+  (
+    runtime: any,
+    message: any,
+    state?: any,
+    options?: any,
+    callback?: any,
+    responses?: any,
+  ): Promise<ElizaActionResult>;
+}
+
+/**
+ * Reads a tool's arguments from an ElizaOS call. Only the tool's own parameters are taken, from
+ * the action options first and then the message; a missing `prompt` is what the user wrote.
+ */
+function elizaArguments(
+  tool: AgentToolDefinition,
+  message: { content?: Record<string, unknown> },
+  options: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const content = message.content ?? {};
+  const names = Object.keys((tool.parameters.properties ?? {}) as Record<string, unknown>);
+  const args: Record<string, unknown> = {};
+  for (const source of [
+    content,
+    content.params,
+    options,
+    options?.params,
+    options?.parameters,
+  ] as Array<Record<string, unknown> | undefined>) {
+    for (const name of names) {
+      if (source && typeof source === "object" && source[name] != null) args[name] = source[name];
+    }
+  }
+  if (names.includes("prompt") && !args.prompt) args.prompt = content.text;
+  return args;
 }
 
 export interface InferenxElizaPlugin {
@@ -105,7 +149,7 @@ export function createInferenxAgentPlugin(
   let activeChannelId = config.channelId ?? "";
   let activeCommitmentSecret = config.commitmentSecret ?? "";
   const funderSecret = config.funderSecret ?? "";
-  const defaultModel = config.defaultModel ?? "openai/gpt-4o-mini";
+  const defaultModel = config.defaultModel ?? DEFAULT_CHAT_MODELS[network];
   const defaultImageModel =
     config.defaultImageModel ??
     (network === "mainnet" ? "recraft/recraft-v4.1-flash-v2" : "inferenx/pixel-canvas:free");
@@ -178,11 +222,12 @@ export function createInferenxAgentPlugin(
         recipientPublicKey: health.gatewayRecipientPublicKey,
         initialDepositUnits: depositUnits,
         sponsored,
+        onOpened: ({ channelId }) => {
+          channelsOpenedInSession += 1;
+          activeChannelId = channelId;
+          activeCommitmentSecret = commitmentKeypair.secret();
+        },
       });
-
-      channelsOpenedInSession += 1;
-      activeChannelId = opened.channelId;
-      activeCommitmentSecret = commitmentKeypair.secret();
       return {
         channelId: opened.channelId,
         txHash: opened.txHash,
@@ -340,20 +385,27 @@ export function createInferenxAgentPlugin(
     similes: similesMap[tool.name] ?? [],
     description: tool.description,
     validate: async () => Boolean(activeChannelId || funderSecret),
-    handler: async (params) => {
-      try {
-        const data = await tool.execute(params);
-        const text =
-          typeof data.content === "string"
-            ? data.content
-            : `${tool.name} succeeded (${JSON.stringify(data)})`;
-        return { success: true, text, data };
-      } catch (err) {
-        return {
+    handler: async (first: any, message?: any, _state?: any, options?: any, callback?: any) => {
+      const isElizaCall = Boolean(message) && typeof message === "object";
+      const args = isElizaCall ? elizaArguments(tool, message, options) : (first ?? {});
+      const result = await tool.execute(args as Record<string, unknown>).then(
+        (data): ElizaActionResult => ({
+          success: true,
+          text:
+            typeof data.content === "string"
+              ? data.content
+              : `${tool.name} succeeded (${JSON.stringify(data)})`,
+          data,
+        }),
+        (err: unknown): ElizaActionResult => ({
           success: false,
           text: err instanceof Error ? err.message : String(err),
-        };
+        }),
+      );
+      if (typeof callback === "function") {
+        await callback({ text: result.text, actions: [tool.name] });
       }
+      return result;
     },
   }));
 

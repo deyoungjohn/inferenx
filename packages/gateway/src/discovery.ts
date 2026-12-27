@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { GatewayConfig } from "./config.js";
 import type { InternalModelConfig } from "./models.js";
 import { serializeModelPricing } from "./models.js";
@@ -285,6 +286,7 @@ interface A2aRpcRequest {
   params?: {
     id?: string;
     message?: {
+      contextId?: string;
       role?: string;
       parts?: Array<{ kind?: string; type?: string; text?: string }>;
     };
@@ -384,7 +386,7 @@ export function handleA2aRpc(
     `To stream paid inference: open a channel on ${config.channelFactoryContract}, register via POST ${origin}/v1/channels/register, and call POST ${origin}/v1/chat/completions or connect MCP at ${origin}/mcp.`,
   ];
 
-  const taskId = req.params?.id || `a2a_${Date.now()}`;
+  const taskId = req.params?.id || `a2a_${randomUUID()}`;
   return {
     status: 200,
     payload: {
@@ -392,6 +394,7 @@ export function handleA2aRpc(
       id,
       result: {
         id: taskId,
+        contextId: req.params?.message?.contextId || randomUUID(),
         kind: "task",
         status: {
           state: "completed",

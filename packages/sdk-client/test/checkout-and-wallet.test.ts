@@ -416,6 +416,45 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
     expect(receivedAuth).toContain('txHash="deadbeef1234"');
   });
 
+  it("reads standard MPP charges and x402 offers whose facilitator pays the fee", () => {
+    const recipient = Keypair.random().publicKey();
+    const usdc = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
+    const mpp = (request: unknown) => {
+      const encoded = Buffer.from(JSON.stringify(request)).toString("base64url");
+      return detectPaymentChallenge(
+        new Headers({
+          "www-authenticate": `Payment id="abc", realm="shop", method="stellar", intent="charge", request="${encoded}", description="A \\"good\\" deal"`,
+        }),
+        "",
+      );
+    };
+    const terms = { amount: "100000", currency: usdc, recipient };
+    expect(
+      mpp({ ...terms, methodDetails: { network: "stellar:testnet", feePayer: true } }),
+    ).toMatchObject({
+      protocol: "mpp-charge",
+      network: "testnet",
+      asset: usdc,
+      amountUnits: 100_000n,
+      description: 'A "good" deal',
+      signedTransaction: { feesSponsored: true, challenge: { id: "abc", realm: "shop" } },
+    });
+    expect(mpp({ ...terms, recipient: "not-an-address" })).toBeNull();
+    expect(mpp({ ...terms, methodDetails: { credentialTypes: ["signedHash"] } })).toBeNull();
+
+    const offer = {
+      scheme: "exact",
+      network: "stellar:testnet",
+      asset: usdc,
+      amount: "1",
+      payTo: recipient,
+      extra: { areFeesSponsored: true },
+    };
+    expect(
+      detectPaymentChallenge(new Headers(), JSON.stringify({ x402Version: 2, accepts: [offer] })),
+    ).toMatchObject({ feesSponsored: true, feePayer: undefined });
+  });
+
   it("CRIT-1 / HIGH-4 / HIGH-5 / MED-4: blocks unallowlisted contracts, Mainnet hijack, clamps maxTimeoutSeconds, and sets redirect=error", async () => {
     const payTo = Keypair.random().publicKey();
     const evilAsset = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";

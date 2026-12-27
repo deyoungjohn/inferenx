@@ -216,7 +216,6 @@ sudo tee -a "$CADDYFILE" >/dev/null <<EOF
 ${DOMAIN} {
     encode zstd gzip
     reverse_proxy 127.0.0.1:${PORT} {
-        flush_interval -1
         header_up X-Real-IP {remote_host}
         header_up -CF-Connecting-IP
     }

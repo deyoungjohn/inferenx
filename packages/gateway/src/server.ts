@@ -42,11 +42,15 @@ const app = createGatewayApp({ config, store, chain, drain });
 const hostname = process.env.HOST?.trim() || "127.0.0.1";
 
 const sweeperIntervalMs = Number(process.env.SWEEPER_INTERVAL_MS ?? String(30 * 60 * 1000));
+const disputeWatchIntervalMs = Number(process.env.DISPUTE_WATCH_INTERVAL_MS?.trim() || NaN);
 startChannelSweeper({
   config,
   store,
   chain,
   intervalMs: Number.isFinite(sweeperIntervalMs) ? sweeperIntervalMs : 30 * 60 * 1000,
+  disputeWatchIntervalMs: Number.isFinite(disputeWatchIntervalMs)
+    ? disputeWatchIntervalMs
+    : undefined,
 });
 
 const server = serve({ fetch: app.fetch, hostname, port: config.port }, (info) => {

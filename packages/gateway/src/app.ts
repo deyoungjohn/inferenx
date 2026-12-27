@@ -13,7 +13,6 @@ import {
   formatBaseUnitsToDecimal,
   signReceipt,
   validateAssetForChannel,
-  verifyChannelAuthHeaders,
 } from "@inferenx/shared";
 import { Address, FeeBumpTransaction, Keypair, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
@@ -44,6 +43,14 @@ import {
   type ImageGeneratorFn,
 } from "./images.js";
 import { registerMcpHttpRoutes } from "./mcp-http.js";
+import { authorizeOnce } from "./request-auth.js";
+import {
+  claimDisputedUsage,
+  closeForAmountDue,
+  settleBilledUsage,
+  type FinalCommitment,
+  type SettlementOutcome,
+} from "./settlement.js";
 import { ModelCatalog, serializeModelPricing } from "./models.js";
 import { buildMppChallengeHeader } from "./mpp.js";
 import {
@@ -51,19 +58,16 @@ import {
   DEFAULT_METERING_OPTIONS,
   createMeteredSseStream,
   runNonStreamingCompletion,
+  sanitizeUpstreamError,
   type MeteringOptions,
 } from "./sse-meter.js";
 import { RequestCostLimit, costLimitErrorBody, imageCostLimitNotice } from "./cost-limit.js";
 import type { GatewayDrain } from "./drain.js";
-import {
-  STREAM_IN_FLIGHT_MESSAGE,
-  keepReservationAlive,
-  type ChannelStore,
-} from "./store.js";
+import { keepReservationAlive, type ChannelStore } from "./store.js";
 import {
   createUpstreamProvider,
   estimateMessagesPromptTokens,
-  estimateTextTokens,
+  estimatePromptTextTokens,
   type UpstreamProvider,
 } from "./upstream.js";
 
@@ -80,6 +84,7 @@ const SponsorOpenBodySchema = z.object({
 
 const ChatCompletionsBodySchema = ChatCompletionRequestSchema.extend({
   max_tokens: z.number().int().positive().max(32_768).optional(),
+  max_completion_tokens: z.number().int().positive().max(32_768).optional(),
 });
 
 const MAX_OUTPUT_TOKENS = 32_768;
@@ -133,6 +138,30 @@ function chainUnavailable(c: Context, err: unknown): Response {
   return c.json({ error: "CHAIN_UNAVAILABLE", message: err.message, retryable: true }, 503);
 }
 
+function refusedSettlement(c: Context, refused: Extract<SettlementOutcome, { ok: false }>) {
+  return c.json(
+    { error: refused.error, message: refused.message, ...refused.details },
+    refused.status,
+  );
+}
+
+/** Reads the optional exact-amount commitment from a settle or close body. */
+function parseFinalCommitment(
+  rawBody: string,
+): { ok: true; final?: FinalCommitment } | { ok: false } {
+  if (rawBody.trim().length === 0) return { ok: true };
+  try {
+    const body = JSON.parse(rawBody) as Record<string, unknown> | null;
+    const units = body?.finalCommitmentUnits;
+    const signatureHex = body?.finalCommitmentSignatureHex;
+    return typeof units === "string" && typeof signatureHex === "string"
+      ? { ok: true, final: { units, signatureHex } }
+      : { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export function createGatewayApp(deps: GatewayDependencies): Hono {
   const { config, store, chain } = deps;
   const modelCatalog =
@@ -160,6 +189,13 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
   // Security headers & request body limit (512 KB)
   app.use("*", secureHeaders());
+  app.onError((err, c) => {
+    console.error("[inferenx-gateway] Request failed:", err);
+    return c.json(
+      { error: "INTERNAL_ERROR", message: "The gateway could not complete this request." },
+      500,
+    );
+  });
   app.use(
     "*",
     bodyLimit({
@@ -994,33 +1030,16 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         status: nextStatus,
       });
 
-      // Immediately claim earned funds if funder initiated close_start() during a short waiting window
+      // Claim what is owed right away instead of waiting for the dispute watch.
       if (
         onChain.closeEffectiveAtLedger !== null &&
         !isDisputedAndDrained &&
-        stored.latestSignatureHex &&
-        BigInt(stored.latestCommittedUnits) > onChain.withdrawnUnits &&
-        BigInt(stored.billedUnits ?? "0") > onChain.withdrawnUnits &&
+        refreshed &&
         config.gatewaySignerSecretKey
       ) {
-        const latestCommit = BigInt(stored.latestCommittedUnits);
-        const delta = latestCommit - onChain.withdrawnUnits;
-        void chain
-          .settleChannel(channelId, latestCommit, stored.latestSignatureHex)
-          .then((txRes) =>
-            store.recordSettle(channelId, latestCommit, {
-              type: "settle",
-              channelId,
-              assetCode: stored.assetCode,
-              amountUnits: delta.toString(),
-              txHash: txRes.txHash,
-              explorerUrl: txRes.explorerUrl,
-              timestamp: new Date().toISOString(),
-            }),
-          )
-          .catch(() => {
-            // Sweeper will retry if this opportunistic dispute claim races
-          });
+        void claimDisputedUsage({ store, chain }, refreshed).catch(() => {
+          // The dispute watch retries.
+        });
       }
 
       return c.json({
@@ -1247,16 +1266,21 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
     }
 
+    const rawBody = await c.req.text().catch(() => "");
+    const parsedBody = parseFinalCommitment(rawBody);
+    if (!parsedBody.ok) return c.json({ error: "INVALID_JSON_BODY" }, 400);
+
     const isOperator = isValidOperatorKey(
       c.req.header("x-inferenx-operator-key"),
       config.operatorApiKey,
     );
     if (!isOperator) {
-      const auth = verifyChannelAuthHeaders({
+      const auth = await authorizeOnce(store, {
         method: "POST",
         path: `/v1/channels/${channelId}/settle`,
         channelId,
         commitmentPublicKey: stored.commitmentKey,
+        body: rawBody,
         timestamp: c.req.header(CHANNEL_AUTH_TIMESTAMP_HEADER),
         signatureHex: c.req.header(CHANNEL_AUTH_SIGNATURE_HEADER),
       });
@@ -1269,10 +1293,10 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       return c.json({ error: "CHANNEL_NOT_OPEN", status: stored.status }, 409);
     }
 
-    const latest = BigInt(stored.latestCommittedUnits);
-    const withdrawn = BigInt(stored.withdrawnUnits);
-    const billed = BigInt(stored.billedUnits ?? "0");
-    if (latest <= withdrawn || !stored.latestSignatureHex) {
+    if (
+      BigInt(stored.latestCommittedUnits) <= BigInt(stored.withdrawnUnits) &&
+      BigInt(stored.billedUnits ?? "0") <= BigInt(stored.withdrawnUnits)
+    ) {
       return c.json({
         ok: true,
         settled: false,
@@ -1281,66 +1305,41 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       });
     }
 
-    const unsettledDelta = latest - withdrawn;
-    if (!isOperator && unsettledDelta < config.autoSettleThresholdUnits) {
-      return c.json(
+    let outcome: SettlementOutcome;
+    try {
+      outcome = await settleBilledUsage(
+        { store, chain },
         {
-          error: "SETTLE_THRESHOLD_NOT_MET",
-          message:
-            "Unsettled delta is below the minimum incremental settlement threshold; close the channel to settle smaller balances.",
-          unsettledDeltaUnits: unsettledDelta.toString(),
-          minSettleUnits: config.autoSettleThresholdUnits.toString(),
+          record: stored,
+          final: parsedBody.final,
+          isOperator,
+          minSettleUnits: config.autoSettleThresholdUnits,
+          allowNow: () => {
+            const nowMs = Date.now();
+            if (!isOperator && nowMs - (settleCooldowns.get(channelId) ?? 0) < 30_000) return false;
+            settleCooldowns.set(channelId, nowMs);
+            if (settleCooldowns.size > 5_000) {
+              for (const [k, ts] of settleCooldowns.entries()) {
+                if (nowMs - ts >= 30_000) settleCooldowns.delete(k);
+              }
+            }
+            return true;
+          },
         },
-        400,
       );
+    } catch (err) {
+      return chainUnavailable(c, err);
     }
-    if (!isOperator && billed <= withdrawn) {
-      return c.json(
-        {
-          error: "NOTHING_BILLED_TO_SETTLE",
-          message:
-            "No billed usage above withdrawnUnits to settle. Use cooperative close to refund unused pre-committed funds.",
-          billedUnits: billed.toString(),
-          withdrawnUnits: withdrawn.toString(),
-        },
-        400,
-      );
-    }
-
-    const lastSettleAt = settleCooldowns.get(channelId) ?? 0;
-    const nowMs = Date.now();
-    if (!isOperator && nowMs - lastSettleAt < 30_000) {
-      return c.json(
-        { error: "SETTLE_COOLDOWN", message: "Please wait before triggering another settle." },
-        429,
-      );
-    }
-    settleCooldowns.set(channelId, nowMs);
-    if (settleCooldowns.size > 5_000) {
-      for (const [k, ts] of settleCooldowns.entries()) {
-        if (nowMs - ts >= 30_000) settleCooldowns.delete(k);
-      }
-    }
-
-    const txRes = await chain.settleChannel(channelId, latest, stored.latestSignatureHex);
-    const updated = await store.recordSettle(channelId, latest, {
-      type: "settle",
-      channelId,
-      assetCode: stored.assetCode,
-      amountUnits: (latest - withdrawn).toString(),
-      txHash: txRes.txHash,
-      explorerUrl: txRes.explorerUrl,
-      timestamp: new Date().toISOString(),
-    });
-
+    if (!outcome.ok) return refusedSettlement(c, outcome);
+    if (outcome.kind !== "paid") throw new Error("Unexpected settle outcome");
     return c.json({
       ok: true,
       settled: true,
       channelId,
-      settledDeltaUnits: (latest - withdrawn).toString(),
-      withdrawnUnits: updated?.withdrawnUnits ?? latest.toString(),
-      txHash: txRes.txHash,
-      explorerUrl: txRes.explorerUrl,
+      settledDeltaUnits: outcome.deltaUnits.toString(),
+      withdrawnUnits: outcome.record.withdrawnUnits,
+      txHash: outcome.txHash,
+      explorerUrl: outcome.explorerUrl,
     });
   });
 
@@ -1362,33 +1361,15 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const rawBody = await c.req.text().catch(() => "");
-    let closeBody: {
-      finalCommitmentUnits?: string;
-      finalCommitmentSignatureHex?: string;
-    } = {};
-    if (rawBody.trim().length > 0) {
-      try {
-        const parsedJson = JSON.parse(rawBody) as Record<string, unknown>;
-        if (
-          typeof parsedJson.finalCommitmentUnits === "string" &&
-          typeof parsedJson.finalCommitmentSignatureHex === "string"
-        ) {
-          closeBody = {
-            finalCommitmentUnits: parsedJson.finalCommitmentUnits,
-            finalCommitmentSignatureHex: parsedJson.finalCommitmentSignatureHex,
-          };
-        }
-      } catch {
-        return c.json({ error: "INVALID_JSON_BODY" }, 400);
-      }
-    }
+    const parsedBody = parseFinalCommitment(rawBody);
+    if (!parsedBody.ok) return c.json({ error: "INVALID_JSON_BODY" }, 400);
 
     const isOperator = isValidOperatorKey(
       c.req.header("x-inferenx-operator-key"),
       config.operatorApiKey,
     );
     if (!isOperator) {
-      const auth = verifyChannelAuthHeaders({
+      const auth = await authorizeOnce(store, {
         method: "POST",
         path: `/v1/channels/${channelId}/close`,
         channelId,
@@ -1402,134 +1383,36 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       }
     }
 
-    let closeAmountOverride: bigint | null = null;
-    let closeSigOverride: string | null = null;
-    const billedTotal = BigInt(existing.billedUnits ?? "0");
-    const withdrawnTotal = BigInt(existing.withdrawnUnits);
-    const depositedTotal = BigInt(existing.depositedUnits);
-    const minRequiredClose = billedTotal > withdrawnTotal ? billedTotal : withdrawnTotal;
-
-    if (closeBody.finalCommitmentUnits && closeBody.finalCommitmentSignatureHex) {
-      if (!/^\d+$/.test(closeBody.finalCommitmentUnits) || !/^[0-9a-f]{128}$/i.test(closeBody.finalCommitmentSignatureHex)) {
-        return c.json({ error: "INVALID_FINAL_COMMITMENT_FORMAT" }, 400);
-      }
-      const requestedFinal = BigInt(closeBody.finalCommitmentUnits);
-      if (requestedFinal < minRequiredClose) {
-        return c.json(
-          {
-            error: "FINAL_COMMITMENT_BELOW_BILLED",
-            message: `finalCommitmentUnits (${requestedFinal.toString()}) must be >= max(billedUnits=${billedTotal.toString()}, withdrawnUnits=${withdrawnTotal.toString()}).`,
-            requiredUnits: minRequiredClose.toString(),
-          },
-          400,
-        );
-      }
-      if (requestedFinal > depositedTotal) {
-        return c.json(
-          {
-            error: "EXCEEDS_DEPOSIT",
-            message: `finalCommitmentUnits (${requestedFinal.toString()}) exceeds channel deposit (${depositedTotal.toString()}).`,
-          },
-          400,
-        );
-      }
-      let verified: Awaited<ReturnType<ChainChannelService["verifyCommitment"]>>;
-      try {
-        verified = await chain.verifyCommitment(
-          channelId,
-          existing.commitmentKey,
-          requestedFinal,
-          closeBody.finalCommitmentSignatureHex,
-        );
-      } catch (err) {
-        return chainUnavailable(c, err);
-      }
-      if (!verified.valid) {
-        return c.json({ error: "INVALID_FINAL_COMMITMENT_SIGNATURE" }, 400);
-      }
-      closeAmountOverride = requestedFinal;
-      closeSigOverride = closeBody.finalCommitmentSignatureHex;
-    } else if (billedTotal > BigInt(existing.latestCommittedUnits)) {
-      return c.json(
-        {
-          error: "UNPAID_BALANCE_REQUIRES_COMMITMENT",
-          message: `Billed usage (${billedTotal.toString()} units) exceeds latest signed commitment (${existing.latestCommittedUnits} units). Sign a final commitment for >= ${billedTotal.toString()} units before closing.`,
-          requiredUnits: billedTotal.toString(),
-          currentCommittedUnits: existing.latestCommittedUnits,
-        },
-        402,
-      );
-    }
-
-    const reservedNow = (await store.releaseExpiredReservations(channelId))?.reservedUnits ?? "0";
-    if (BigInt(reservedNow) > 0n) {
-      return c.json(
-        {
-          error: "STREAM_IN_FLIGHT",
-          message: STREAM_IN_FLIGHT_MESSAGE,
-          reservedUnits: reservedNow,
-        },
-        409,
-      );
-    }
-
-    const prep = await store.prepareClose(channelId, config.maxCloseSends, Boolean(closeSigOverride));
-    if (!prep.ok) {
-      if (prep.reason === "CHANNEL_NOT_FOUND") {
-        return c.json({ error: "CHANNEL_NOT_FOUND" }, 404);
-      }
-      if (prep.reason === "ALREADY_CLOSED") {
-        return c.json({
-          ok: true,
-          alreadyClosed: true,
-          channelId,
-          withdrawnUnits: prep.record?.withdrawnUnits ?? existing.withdrawnUnits,
-        });
-      }
-      if (prep.reason === "NO_SIGNED_COMMITMENT" && !closeSigOverride) {
-        return c.json(
-          {
-            error: "NO_SIGNED_COMMITMENT",
-            message:
-              "Cannot close with zero signed commitments; pass finalCommitmentUnits='0' + finalCommitmentSignatureHex or call close_start/refund.",
-          },
-          400,
-        );
-      }
-      return c.json(
-        { error: "CLOSE_SEND_LIMIT", message: "Channel reached maximum close send attempts." },
-        429,
-      );
-    }
-
-    const snapshot = prep.record;
-    const finalAmount = closeAmountOverride ?? BigInt(snapshot.latestCommittedUnits);
-    const finalSig = closeSigOverride ?? snapshot.latestSignatureHex;
-    let txRes: Awaited<ReturnType<typeof chain.closeChannel>>;
+    let outcome: SettlementOutcome;
     try {
-      txRes = await chain.closeChannel(channelId, finalAmount, finalSig);
-    } catch (closeErr) {
-      await store.restoreOpen(channelId);
-      throw closeErr;
+      outcome = await closeForAmountDue(
+        { store, chain },
+        {
+          record: existing,
+          final: parsedBody.final,
+          isOperator,
+          maxCloseSends: config.maxCloseSends,
+        },
+      );
+    } catch (err) {
+      return chainUnavailable(c, err);
     }
-
-    const closed = await store.recordClose(channelId, finalAmount, {
-      type: "close",
-      channelId,
-      assetCode: snapshot.assetCode,
-      amountUnits: finalAmount.toString(),
-      txHash: txRes.txHash,
-      explorerUrl: txRes.explorerUrl,
-      timestamp: new Date().toISOString(),
-    });
-
+    if (!outcome.ok) return refusedSettlement(c, outcome);
+    if (outcome.kind === "already_closed") {
+      return c.json({
+        ok: true,
+        alreadyClosed: true,
+        channelId,
+        withdrawnUnits: outcome.record.withdrawnUnits,
+      });
+    }
     return c.json({
       ok: true,
       channelId,
-      status: closed?.status ?? "CLOSED",
-      finalWithdrawnUnits: closed?.withdrawnUnits ?? finalAmount.toString(),
-      txHash: txRes.txHash,
-      explorerUrl: txRes.explorerUrl,
+      status: outcome.record.status,
+      finalWithdrawnUnits: outcome.record.withdrawnUnits,
+      txHash: outcome.txHash,
+      explorerUrl: outcome.explorerUrl,
     });
   });
 
@@ -1591,10 +1474,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       c.req.header("x-inferenx-channel-id") ?? c.req.header("x-mpp-channel-id") ?? "";
 
     const effectiveMaxTokens = Math.min(
-      body.max_tokens ?? DEFAULT_OUTPUT_TOKENS,
+      body.max_completion_tokens ?? body.max_tokens ?? DEFAULT_OUTPUT_TOKENS,
       MAX_OUTPUT_TOKENS,
     );
-    const promptTokensEstimate = estimateMessagesPromptTokens(body.messages);
+    const promptTokensEstimate =
+      estimateMessagesPromptTokens(body.messages) +
+      (body.tools ? estimatePromptTextTokens(JSON.stringify(body.tools)) : 0);
     const initialWindowTokens =
       mode === "stream-checkpoint" && body.stream
         ? Math.min(effectiveMaxTokens, metering.checkpointIntervalTokens)
@@ -1647,7 +1532,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     // Proof-of-possession auth prevents third-party credit theft and body tampering
-    const auth = verifyChannelAuthHeaders({
+    const auth = await authorizeOnce(store, {
       method: "POST",
       path: "/v1/chat/completions",
       channelId,
@@ -1688,8 +1573,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     if (body.max_cost_units !== undefined) {
       const planned = RequestCostLimit.plan({
         maxCostUnits: BigInt(body.max_cost_units),
-        promptTokensEstimate:
-          promptTokensEstimate + (body.tools ? estimateTextTokens(JSON.stringify(body.tools)) : 0),
+        promptTokensEstimate,
         requestedMaxTokens: effectiveMaxTokens,
         cost: (promptTokens, completionTokens) =>
           convertUsdUnitsToAssetUnits(
@@ -1776,6 +1660,14 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       messages: body.messages,
       maxTokens,
       temperature: body.temperature,
+      sampling: {
+        top_p: body.top_p,
+        frequency_penalty: body.frequency_penalty,
+        presence_penalty: body.presence_penalty,
+        seed: body.seed,
+        stop: body.stop ?? undefined,
+        parallel_tool_calls: body.tools ? body.parallel_tool_calls : undefined,
+      },
       ...(body.tools ? { tools: body.tools } : {}),
       ...(body.tool_choice !== undefined ? { toolChoice: body.tool_choice } : {}),
       ...(body.response_format !== undefined ? { responseFormat: body.response_format } : {}),
@@ -1812,20 +1704,27 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       });
     }
 
-    const result = await runNonStreamingCompletion({
-      channelId,
-      model,
-      request: upstreamReq,
-      promptTokensEstimate,
-      reservedUnits: effectiveInitialTurnCostUnits,
-      usdPerAsset: chatUsdPerAsset,
-      store,
-      upstream,
-      receiptSigner,
-      reservationId,
-      drain: deps.drain,
-      costLimit,
-    });
+    let result: Awaited<ReturnType<typeof runNonStreamingCompletion>>;
+    try {
+      result = await runNonStreamingCompletion({
+        channelId,
+        model,
+        request: upstreamReq,
+        promptTokensEstimate,
+        reservedUnits: effectiveInitialTurnCostUnits,
+        usdPerAsset: chatUsdPerAsset,
+        store,
+        upstream,
+        receiptSigner,
+        reservationId,
+        drain: deps.drain,
+        clientSignal: c.req.raw.signal,
+        costLimit,
+      });
+    } catch (err) {
+      console.error("[inferenx-gateway] Upstream request failed:", err);
+      return c.json({ error: "UPSTREAM_ERROR", message: sanitizeUpstreamError(err) }, 502);
+    }
 
     c.header("X-Inferenx-Channel-Id", channelId);
     c.header("X-Inferenx-Receipt", JSON.stringify(result.receipt));
@@ -1920,7 +1819,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    const auth = verifyChannelAuthHeaders({
+    const auth = await authorizeOnce(store, {
       method: "POST",
       path: "/v1/images/generations",
       channelId,

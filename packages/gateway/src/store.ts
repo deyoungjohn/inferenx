@@ -3,6 +3,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname } from "node:path";
 import type { GatewayStats, L1Network } from "@inferenx/shared";
 import { Redis } from "ioredis";
+import {
+  heldCommitments,
+  MAX_STORED_COMMITMENTS,
+  withCommitment,
+  type SignedCommitment,
+} from "./commitments.js";
 
 export type ChannelStatus = "OPEN" | "CLOSING" | "CLOSED";
 
@@ -18,6 +24,11 @@ export interface StoredChannelRecord {
   withdrawnUnits: string;
   latestCommittedUnits: string;
   latestSignatureHex: string;
+  /**
+   * Signed commitments still worth keeping, smallest first. A payout uses the one closest to the
+   * bill, because the latest one may be far ahead of it.
+   */
+  commitments?: SignedCommitment[];
   status: ChannelStatus;
   refundWaitingPeriodLedgers: number;
   closeEffectiveAtLedger: number | null;
@@ -153,6 +164,8 @@ export interface ChannelStore {
     completionTokens: number,
   ): Promise<StoredChannelRecord | null>;
   recordRequestMetrics(promptTokens: number, completionTokens: number): Promise<void>;
+  /** Returns true the first time `key` is seen and false for repeats within `ttlMs`. */
+  claimOnce(key: string, ttlMs: number): Promise<boolean>;
   getStats(network: L1Network): Promise<GatewayStats>;
   getRecentTxs(limit?: number): Promise<RecentTxRecord[]>;
   appendTx(tx: RecentTxRecord): Promise<void>;
@@ -219,6 +232,8 @@ export class InMemoryChannelStore implements ChannelStore {
   protected totalPromptTokens = 0;
   protected totalCompletionTokens = 0;
   protected readonly settledByAsset = new Map<string, bigint>();
+  private readonly claimedKeys = new Map<string, number>();
+  private nextClaimCleanupAt = 0;
 
   protected persist(): void {
     // No-op for pure in-memory store
@@ -317,6 +332,11 @@ export class InMemoryChannelStore implements ChannelStore {
       ...rec,
       latestCommittedUnits: newAmountUnits.toString(),
       latestSignatureHex: signatureHex,
+      commitments: withCommitment(
+        heldCommitments(rec),
+        { units: newAmountUnits.toString(), signatureHex },
+        BigInt(rec.billedUnits ?? "0"),
+      ),
       tokensMetered: rec.tokensMetered + tokensDelta,
       updatedAt: new Date().toISOString(),
     };
@@ -551,6 +571,19 @@ export class InMemoryChannelStore implements ChannelStore {
     };
   }
 
+  async claimOnce(key: string, ttlMs: number): Promise<boolean> {
+    const now = Date.now();
+    if (now >= this.nextClaimCleanupAt) {
+      for (const [k, expiresAt] of this.claimedKeys) {
+        if (now >= expiresAt) this.claimedKeys.delete(k);
+      }
+      this.nextClaimCleanupAt = now + 10_000;
+    }
+    if ((this.claimedKeys.get(key) ?? 0) > now) return false;
+    this.claimedKeys.set(key, now + ttlMs);
+    return true;
+  }
+
   async getRecentTxs(limit: number = 25): Promise<RecentTxRecord[]> {
     return this.recentTxs.slice(0, limit);
   }
@@ -756,7 +789,33 @@ if cmpIntStr(newAmount, deposited) > 0 then
   return {"ERR", "EXCEEDS_DEPOSIT", current}
 end
 
+-- Mirrors withCommitment in commitments.ts.
+local held = {}
+local rawHeld = redis.call("HGET", key, "commitments") or ""
+local latestSig = redis.call("HGET", key, "latestSignatureHex") or ""
+if rawHeld ~= "" then
+  held = cjson.decode(rawHeld)
+elseif latestSig ~= "" then
+  held = { { units = current, signatureHex = latestSig } }
+end
+held[#held + 1] = { units = newAmount, signatureHex = newSig }
+local billed = redis.call("HGET", key, "billedUnits") or "0"
+local first = #held
+for i = 1, #held do
+  if cmpIntStr(held[i].units, billed) >= 0 then
+    first = math.max(1, i - 1)
+    break
+  end
+end
+local kept = {}
+for i = first, #held do
+  if #kept < ${MAX_STORED_COMMITMENTS - 1} or i == #held then
+    kept[#kept + 1] = held[i]
+  end
+end
+
 redis.call("HSET", key,
+  "commitments", cjson.encode(kept),
   "latestCommittedUnits", newAmount,
   "latestSignatureHex", newSig,
   "updatedAt", updatedAt
@@ -1311,6 +1370,11 @@ export class RedisChannelStore implements ChannelStore {
     };
   }
 
+  async claimOnce(key: string, ttlMs: number): Promise<boolean> {
+    const res = await this.redis.set(`${this.keyPrefix}:once:${key}`, "1", "PX", ttlMs, "NX");
+    return res === "OK";
+  }
+
   async getRecentTxs(limit: number = 25): Promise<RecentTxRecord[]> {
     const items = await this.redis.lrange(this.recentTxsKey, 0, limit - 1);
     return items.map((s) => JSON.parse(s) as RecentTxRecord);
@@ -1375,6 +1439,9 @@ export class RedisChannelStore implements ChannelStore {
       withdrawnUnits: raw.withdrawnUnits ?? "0",
       latestCommittedUnits: raw.latestCommittedUnits ?? "0",
       latestSignatureHex: raw.latestSignatureHex ?? "",
+      ...(raw.commitments
+        ? { commitments: JSON.parse(raw.commitments) as SignedCommitment[] }
+        : {}),
       status: (raw.status as ChannelStatus) ?? "OPEN",
       refundWaitingPeriodLedgers: Number(raw.refundWaitingPeriodLedgers ?? "0"),
       closeEffectiveAtLedger:

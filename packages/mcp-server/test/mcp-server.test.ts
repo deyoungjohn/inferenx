@@ -111,11 +111,11 @@ describe("@inferenx/mcp-server 6-tool suite", () => {
     const limited = await handlers.chat({
       prompt: "Explain pay-per-token inference",
       model: "anthropic/claude-sonnet-4",
-      maxCostUnits: "4000",
+      maxCostUnits: "6000",
     });
     expect(limited.finishReason).toBe("cost_limit");
     expect(limited.warning).toMatch(/Stopped early[\s\S]*Options:/);
-    expect(limited.costLimit).toMatchObject({ code: "COST_LIMIT_REACHED", maxCostUnits: "4000" });
+    expect(limited.costLimit).toMatchObject({ code: "COST_LIMIT_REACHED", maxCostUnits: "6000" });
 
     // 3. inferenx_channel_status
     const statusRes = await handlers.channelStatus({});

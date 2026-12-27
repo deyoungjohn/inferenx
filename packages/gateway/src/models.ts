@@ -7,6 +7,8 @@ export interface InternalModelConfig {
   inputPriceUnitsPer1M: bigint;
   outputPriceUnitsPer1M: bigint;
   supportsStreaming: boolean;
+  /** The provider says this model thinks before answering unless told otherwise. */
+  reasonsByDefault?: boolean;
 }
 
 /**
@@ -163,7 +165,7 @@ export function serializeModelPricing(
     inputPriceUsdPer1M: formatBaseUnitsToDecimal(model.inputPriceUnitsPer1M),
     outputPriceUsdPer1M: formatBaseUnitsToDecimal(model.outputPriceUnitsPer1M),
     supportsStreaming: model.supportsStreaming,
-    reasonsHeavily: isHeavyReasoningModel(model.id),
+    reasonsHeavily: Boolean(model.reasonsByDefault) || isHeavyReasoningModel(model.id),
   };
 }
 
@@ -187,6 +189,7 @@ interface OpenRouterModelsResponse {
   data?: Array<{
     id?: string;
     context_length?: number;
+    reasoning?: { mandatory?: boolean; default_enabled?: boolean } | null;
     pricing?: {
       prompt?: string | number;
       completion?: string | number;
@@ -298,6 +301,9 @@ export class ModelCatalog {
           inputPriceUnitsPer1M: inputPrice,
           outputPriceUnitsPer1M: outputPrice,
           supportsStreaming: true,
+          reasonsByDefault: Boolean(
+            item.reasoning?.mandatory || item.reasoning?.default_enabled,
+          ),
         });
       }
       this.lastFetchedAt = now;
@@ -336,8 +342,9 @@ export class ModelCatalog {
     if (refreshedLiveHit) return refreshedLiveHit;
     if (staticHit) return staticHit;
 
-    // Fallback for any OpenRouter `:free` model even if catalog endpoint is unreachable
-    if (this.enableLiveOpenRouter && trimmed.endsWith(":free") && trimmed.includes("/")) {
+    // The catalog could not be read, so a `:free` model may still exist. Once it has been read, a
+    // model missing from it does not.
+    if (this.lastFetchedAt === 0 && this.enableLiveOpenRouter && trimmed.endsWith(":free") && trimmed.includes("/")) {
       return {
         id: trimmed,
         provider: "openrouter",

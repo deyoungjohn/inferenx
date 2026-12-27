@@ -248,7 +248,7 @@ describe("@inferenx/sdk-client InferenxClient", () => {
 
     // 2. On closeChannel, malicious gateway claims billedUnits=10,000,000 > verifiedCeiling(500) -> MUST NOT sign 10,000,000
     signedAmounts.length = 0;
-    await client.closeChannel(CHANNEL_ID, commitmentKp, { exactBilled: true });
+    await expect(client.closeChannel(CHANNEL_ID, commitmentKp)).rejects.toThrow(/Refusing to sign/);
     expect(signedAmounts.includes(10_000_000n)).toBe(false);
   });
 

@@ -1,4 +1,5 @@
 export * from "./pricing.js";
+export * from "./default-models.js";
 export * from "./assets.js";
 export * from "./schemas.js";
 export * from "./receipt.js";

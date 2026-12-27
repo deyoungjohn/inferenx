@@ -215,9 +215,13 @@ describe("closing a channel with reserved budget", () => {
     const { store, post } = await harness(1, 0);
     await store.reserveBudget(CHANNEL_ID, 870n, "lost-in-a-restart");
     const path = `/v1/channels/${CHANNEL_ID}/close`;
-    expect((await post(path)).status).toBe(409);
+    const body = JSON.stringify({
+      finalCommitmentUnits: "0",
+      finalCommitmentSignatureHex: "ab".repeat(64),
+    });
+    expect((await post(path, body)).status).toBe(409);
     advance(RESERVATION_TTL_MS + 1);
-    expect((await post(path)).status).toBe(200);
+    expect((await post(path, body)).status).toBe(200);
   });
 });
 

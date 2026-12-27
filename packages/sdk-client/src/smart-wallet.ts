@@ -581,11 +581,18 @@ interface PreparedSmartWalletTransaction {
   validUntilLedgerSeq: number;
 }
 
+/** Stands in for a fee payer that the server fills in itself. It exists on no network. */
+export const NULL_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
+export async function loadSourceAccount(server: rpc.Server, publicKey: string): Promise<Account> {
+  return publicKey === NULL_ACCOUNT ? new Account(publicKey, "0") : server.getAccount(publicKey);
+}
+
 async function prepareSmartWalletTransactionOn(
   server: rpc.Server,
   params: PrepareSmartWalletTransactionParams,
 ): Promise<PreparedSmartWalletTransaction> {
-  const account = await server.getAccount(params.submitterPublicKey);
+  const account = await loadSourceAccount(server, params.submitterPublicKey);
   const baseFee = params.fee ?? (params.net.network === "mainnet" ? "100000" : "10000");
 
   const rawTx = new TransactionBuilder(account, {
@@ -637,7 +644,7 @@ async function prepareSmartWalletTransactionOn(
     }),
   );
 
-  const freshAccount = await server.getAccount(params.submitterPublicKey);
+  const freshAccount = await loadSourceAccount(server, params.submitterPublicKey);
   const txWithSignedAuth = new TransactionBuilder(freshAccount, {
     fee: baseFee,
     networkPassphrase: params.net.networkPassphrase,

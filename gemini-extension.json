@@ -1,10 +1,18 @@
 {
   "name": "inferenx",
-  "version": "0.1.0",
+  "version": "0.1.10",
   "description": "Pay-per-token AI inference (480+ text & image models) over non-custodial Stellar Soroban MPP payment channels with zero credit cards or KYC API keys.",
   "mcpServers": {
     "inferenx": {
-      "httpUrl": "https://api.inferenx.incepture.dev/mcp"
+      "command": "npx",
+      "args": ["-y", "@inferenx/mcp-server"],
+      "env": {
+        "CHAIN_NETWORK": "${CHAIN_NETWORK:-testnet}",
+        "INFERENX_FUNDER_SECRET": "${INFERENX_FUNDER_SECRET:-}",
+        "INFERENX_CHANNEL_ID": "${INFERENX_CHANNEL_ID:-}",
+        "INFERENX_COMMITMENT_SECRET": "${INFERENX_COMMITMENT_SECRET:-}",
+        "INFERENX_MAX_COST_UNITS": "${INFERENX_MAX_COST_UNITS:-}"
+      }
     }
   }
 }

@@ -113,7 +113,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
 
 /**
  * Starts a local OpenAI-compatible HTTP proxy that bridges standard AI tools
- * (Cursor, Cline, Aider, OpenCode, n8n, Open WebUI, OpenAI SDKs) to an
+ * (Cline, Aider, OpenCode, n8n, Open WebUI, CrewAI, OpenAI SDKs) to an
  * Inferenx Stellar MPP payment channel.
  *
  * Security hardening:

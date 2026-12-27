@@ -1,8 +1,16 @@
-import type { InferenxClient, StreamChatParams } from "@inferenx/sdk-client";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  ChannelRegistrationError,
+  type InferenxClient,
+  type StreamChatParams,
+} from "@inferenx/sdk-client";
 import { Keypair } from "@stellar/stellar-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runCli } from "../src/cli.js";
+import { parseArgv, runCli } from "../src/cli.js";
 import { createPalette, paintJson, streamSupportsColor } from "../src/colors.js";
+import { loadSession } from "../src/session.js";
 
 const CHANNEL_ID = "CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL";
 afterEach(() => vi.unstubAllEnvs());
@@ -63,6 +71,78 @@ describe("chat output", () => {
     expect(screen).toContain(c.value("Hi"));
     expect(screen).toContain(c.magenta("[mpp_checkpoint]"));
     expect(screen).not.toContain("\x1b[2J");
+  });
+
+  it("keeps the first line's indentation and passes piped text on unchanged", async () => {
+    vi.stubEnv("NO_COLOR", "1");
+    const { stdout } = await chat(["\n", "    ", "def f():", "\n        x\x1b[31m"]);
+    expect(stdout).toBe("    def f():\n        x\x1b[31m\n");
+  });
+
+  it("strips escape codes on a terminal even with NO_COLOR", async () => {
+    vi.stubEnv("NO_COLOR", "1");
+    const { isTTY } = process.stdout;
+    process.stdout.isTTY = true;
+    try {
+      expect((await chat(["Hi\x1b[2J\x1b]0;title\x07"])).stdout).toBe("Hi\n");
+    } finally {
+      process.stdout.isTTY = isTTY;
+    }
+  });
+
+  it("explains an empty answer", async () => {
+    vi.stubEnv("NO_COLOR", "1");
+    expect((await chat(["\n"])).screen).toContain("[empty answer]");
+  });
+});
+
+describe("arguments", () => {
+  it("accepts global options before the command", () => {
+    expect(parseArgv(["--network", "testnet", "--session=/s", "models", "--limit", "5"])).toEqual({
+      command: "models",
+      positionals: [],
+      flags: { limit: "5", network: "testnet", session: "/s" },
+    });
+  });
+
+  it("rejects a limit that is not a number", async () => {
+    const client = {} as InferenxClient;
+    const io = { client, stdout: () => {}, stderr: () => {} };
+    await expect(runCli(["models", "--limit", "abc"], io)).rejects.toThrow(/Invalid --limit/);
+  });
+});
+
+describe("opening a channel", () => {
+  it("saves the keys when the gateway does not register it", async () => {
+    const session = join(mkdtempSync(join(tmpdir(), "ifx-")), "s.json");
+    const channel = {
+      channelId: CHANNEL_ID,
+      txHash: "a",
+      explorerUrl: "https://x",
+      contractUrl: "https://x",
+      commitmentKeypair: Keypair.random(),
+    };
+    const funder = Keypair.random();
+    const client = {
+      getHealth: async () => ({
+        channelFactoryContract: CHANNEL_ID,
+        gatewayRecipientPublicKey: funder.publicKey(),
+      }),
+      openChannel: async () => {
+        throw new ChannelRegistrationError(channel, new Error("gateway down"));
+      },
+    } as unknown as InferenxClient;
+    await expect(
+      runCli(
+        ["open", "--network", "testnet", "--session", session, "--funder-secret", funder.secret()],
+        { client, stdout: () => {}, stderr: () => {} },
+      ),
+    ).rejects.toThrow(/inferenx register/);
+    expect(loadSession(session)).toMatchObject({
+      channelId: CHANNEL_ID,
+      commitmentSecret: channel.commitmentKeypair.secret(),
+      funderSecret: funder.secret(),
+    });
   });
 });
 

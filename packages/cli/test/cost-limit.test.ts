@@ -181,13 +181,24 @@ describe("per-request cost limit", () => {
     expect([billed, reserved]).toEqual([BigInt(cut.receipt!.costUnits), 0n]);
   });
 
-  it("reports a prompt that turned out larger than estimated", async () => {
-    const { ask } = await harness(
-      new MockUpstreamProvider({ chunkDelayMs: 0, promptTokens: 5000, tokens: ["Hello"] }),
-    );
-    const answer = await ask(20_000n);
-    expect(answer.finishReason).toBe("stop");
-    expect(answer.costLimit?.code).toBe("COST_LIMIT_EXCEEDED");
+  it("never bills above the limit when a prompt turns out larger than estimated", async () => {
+    for (const stream of [true, false]) {
+      const { ask, client, channel, ledger } = await harness(
+        new MockUpstreamProvider({ chunkDelayMs: 0, promptTokens: 5000, tokens: ["Hello"] }),
+      );
+      if (stream) {
+        const answer = await ask(20_000n);
+        expect([answer.finishReason, answer.costLimit]).toEqual(["stop", null]);
+        expect(answer.receipt!.costUnits).toBe("20000");
+      } else {
+        const res = await client.createMeteredFetch({ ...channel, maxCostUnitsPerRequest: 20_000n })(
+          `${GATEWAY}/v1/chat/completions`,
+          { method: "POST", body: JSON.stringify(requestBody({})) },
+        );
+        expect(res.status).toBe(200);
+      }
+      expect((await ledger()).billed).toBe(20_000n);
+    }
   });
 
   it("covers metered fetch: streaming, plain JSON and refusals", async () => {

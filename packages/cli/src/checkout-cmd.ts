@@ -10,8 +10,13 @@ import {
   type MppCheckpointEvent,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
-import { createPalette, sanitizeTerminalText } from "./colors.js";
-import { defaultSessionPath, loadSession, saveSession } from "./session.js";
+import { colorPerStream, createPalette, isTerminal, sanitizeTerminalText } from "./colors.js";
+import {
+  defaultSessionPath,
+  loadSession,
+  saveSession,
+  saveUnregisteredChannel,
+} from "./session.js";
 import {
   defaultWalletSessionPath,
   fundViaFriendbot,
@@ -146,11 +151,12 @@ export function printCheckoutHelp(io: CheckoutCliIo): void {
 
 export async function runCheckoutCommand(
   argv: string[],
-  io: CheckoutCliIo = {
+  baseIo: CheckoutCliIo = {
     stdout: (s) => process.stdout.write(s),
     stderr: (s) => process.stderr.write(s),
   },
 ): Promise<number> {
+  const io = colorPerStream(baseIo);
   const parsed = parseCheckoutArgv(argv);
   if (parsed.flags.help || !parsed.url) {
     printCheckoutHelp(io);
@@ -160,6 +166,9 @@ export async function runCheckoutCommand(
   const c = createPalette();
   const rawMode = Boolean(parsed.flags.raw);
   const dryRun = Boolean(parsed.flags["dry-run"]);
+  // Raw output is passed on unchanged, unless a terminal would act on control codes in it.
+  const writeRaw = (text: string) =>
+    baseIo.stdout(isTerminal(process.stdout) ? sanitizeTerminalText(text) : text);
 
   const sessionPath = getStr(parsed.flags, "session") ?? defaultSessionPath();
   const savedSession = loadSession(sessionPath);
@@ -314,7 +323,7 @@ export async function runCheckoutCommand(
     onToken: (tok) => {
       streamedAnyToken = true;
       if (rawMode) {
-        io.stdout(tok);
+        writeRaw(tok);
         return;
       }
       if (!responseHeaderPrinted) {
@@ -329,7 +338,23 @@ export async function runCheckoutCommand(
     },
   };
 
-  const result = await executeStellarCheckout(checkoutOpts);
+  const guessedNetwork = parsed.url.includes("testnet") ? "testnet" : "mainnet";
+  const result = await executeStellarCheckout(checkoutOpts).catch((err: unknown) => {
+    const net = network ?? guessedNetwork;
+    return saveUnregisteredChannel(
+      err,
+      {
+        gatewayUrl: targetOrigin,
+        network: net,
+        assetCode: assetCodeFlag?.toUpperCase() ?? (net === "mainnet" ? "USDC" : "XLM"),
+        ...(net === "testnet" && !sourceIdentity && !walletContractId && funderKeypair
+          ? { funderSecret: funderKeypair.secret() }
+          : {}),
+      },
+      sessionPath,
+      io.stderr,
+    );
+  });
 
   if (result.dryRun && result.challenge) {
     io.stdout(
@@ -361,12 +386,18 @@ export async function runCheckoutCommand(
     io.stdout("\n");
   } else if (result.body) {
     if (rawMode) {
-      io.stdout(result.body.endsWith("\n") ? result.body : `${result.body}\n`);
+      writeRaw(result.body.endsWith("\n") ? result.body : `${result.body}\n`);
     } else {
       io.stdout(`\n${c.responseHdr("--- Response ---")}\n`);
       io.stdout(`${c.responseBody(sanitizeTerminalText(result.body.trim()))}\n`);
       io.stdout(`${c.responseHdr("----------------")}\n`);
     }
+  }
+
+  if (!result.paid && walletContractId && result.body?.includes("event_not_transfer")) {
+    io.stderr(
+      `${c.warn("This x402 facilitator does not accept smart accounts: the AgentWallet records each spend with an event, and the facilitator allows none. Nothing was paid. Pay from a normal account instead (--source or --funder-secret-file).")}\n`,
+    );
   }
 
   // Persist opened MPP channel for reuse when --auto-close is not set

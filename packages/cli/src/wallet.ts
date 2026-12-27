@@ -23,7 +23,7 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
-import { createPalette, paintHelp, streamSupportsColor } from "./colors.js";
+import { colorPerStream, createPalette, paintHelp, streamSupportsColor } from "./colors.js";
 import {
   defaultWalletSessionPath,
   fundViaFriendbot,
@@ -128,7 +128,8 @@ function printWalletHelp(io: WalletCmdIo): void {
 }
 
 export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
-  const { subcommand, positionals, flags, network, gatewayUrl, io } = ctx;
+  const { subcommand, positionals, flags, network, gatewayUrl } = ctx;
+  const io = colorPerStream(ctx.io);
   const c = createPalette();
   if (!subcommand || subcommand === "help" || flags.help) {
     printWalletHelp(io);

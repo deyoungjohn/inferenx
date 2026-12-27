@@ -67,10 +67,42 @@ export interface OpenChannelParams {
   recipientPublicKey: string;
   initialDepositUnits: bigint;
   refundWaitingPeriodLedgers?: number;
+  /**
+   * Called as soon as the channel exists on-chain, before it is registered with the gateway. Save
+   * the keys here: if registration fails they are the only way to reach the deposit.
+   */
+  onOpened?: (channel: OpenedChannel) => void | Promise<void>;
   /** Skip POST /v1/channels/register (useful for fast unilateral dispute tests with short wait periods). */
   skipRegister?: boolean;
   /** Wrap signed Factory::open tx in a gateway Stellar FeeBumpTransaction (0 XLM gas spent by funder). */
   sponsored?: boolean;
+}
+
+export interface OpenedChannel {
+  channelId: string;
+  txHash: string;
+  explorerUrl: string;
+  contractUrl: string;
+  commitmentKeypair: Keypair;
+  sponsored?: boolean;
+  feeChargedUnits?: string;
+}
+
+/**
+ * The channel is open and funded on-chain, but the gateway did not register it. Keep
+ * `channel.commitmentKeypair` and call `registerChannel()` again; the deposit is not lost.
+ */
+export class ChannelRegistrationError extends Error {
+  constructor(
+    readonly channel: OpenedChannel,
+    cause: unknown,
+  ) {
+    super(
+      `Channel ${channel.channelId} was opened and funded, but registering it with the gateway failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+    this.name = "ChannelRegistrationError";
+  }
 }
 
 export interface StreamChatParams {
@@ -147,6 +179,7 @@ export interface GenerateImageResult {
 
 const DEFAULT_MAX_COST_UNITS_PER_REQUEST = 10_000_000n;
 const DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT = 2_000_000n;
+const DEFAULT_MAX_SHORTFALL_UNITS = 1_000_000n;
 
 // Default per-request cap: a multiple of the request's quoted worst-case price, within these bounds.
 // The margin is wide because one signature covers the whole channel: when separate signers share it,
@@ -411,7 +444,12 @@ export class InferenxClient {
       if (!body || !(await this.hasUsdPricedUnits(channelId))) {
         return DEFAULT_MAX_COST_UNITS_PER_REQUEST;
       }
-      const request = JSON.parse(body) as { model?: string; max_tokens?: number; n?: number };
+      const request = JSON.parse(body) as {
+        model?: string;
+        max_tokens?: number;
+        max_completion_tokens?: number;
+        n?: number;
+      };
       const isImage = path.endsWith("/images/generations");
       const entry = (await this.loadCatalog(isImage)).find((m) => m.id === request.model);
       let quoted: bigint;
@@ -425,7 +463,7 @@ export class InferenxClient {
         // Two bytes per token over-counts prompts in practice; the multiplier absorbs the rest.
         quoted = calculateTokenCostUnits(
           Math.ceil(new TextEncoder().encode(body).length / 2),
-          request.max_tokens ?? GATEWAY_DEFAULT_OUTPUT_TOKENS,
+          request.max_completion_tokens ?? request.max_tokens ?? GATEWAY_DEFAULT_OUTPUT_TOKENS,
           BigInt(entry.inputPriceUnitsPer1M),
           BigInt(entry.outputPriceUnitsPer1M),
         );
@@ -681,16 +719,24 @@ export class InferenxClient {
       });
     }
 
-    const gatewayChannel = params.skipRegister
-      ? { skipped: true, channelId: onChain.channelId }
-      : await this.registerChannel({
+    const channel: OpenedChannel = { ...onChain, commitmentKeypair };
+    this.knownCommitmentKeys.set(onChain.channelId, commitmentKeypair);
+    this.lastSignedUnits.set(onChain.channelId, 0n);
+    await params.onOpened?.(channel);
+
+    let gatewayChannel: Record<string, unknown> = { skipped: true, channelId: onChain.channelId };
+    if (!params.skipRegister) {
+      try {
+        gatewayChannel = await this.registerChannel({
           channelId: onChain.channelId,
           commitmentKey: commitmentKeypair.publicKey(),
           assetCode: params.assetCode,
           openTxHash: onChain.txHash,
         });
-    this.knownCommitmentKeys.set(onChain.channelId, commitmentKeypair);
-    this.lastSignedUnits.set(onChain.channelId, 0n);
+      } catch (err) {
+        throw new ChannelRegistrationError(channel, err);
+      }
+    }
 
     return {
       ...onChain,
@@ -900,97 +946,119 @@ export class InferenxClient {
     return next;
   }
 
+  /** Pays out what has been billed so far and keeps the channel open. */
   async settleChannel(
     channelId: string,
     commitmentKeypair?: Keypair,
   ): Promise<Record<string, unknown>> {
-    const kp = commitmentKeypair ?? this.knownCommitmentKeys.get(channelId);
-    const headers: Record<string, string> = kp
-      ? signChannelAuthHeaders({
-          method: "POST",
-          path: `/v1/channels/${channelId}/settle`,
-          channelId,
-          commitmentKeypair: kp,
-        })
-      : {};
-    const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}/settle`, {
-      method: "POST",
-      headers,
-    });
-    if (!res.ok) {
-      throw new Error(`settleChannel failed (${res.status}): ${await res.text()}`);
-    }
-    return (await res.json()) as Record<string, unknown>;
+    return this.requestPayout("settle", channelId, commitmentKeypair);
   }
 
+  /**
+   * Closes the channel for exactly what was billed and refunds the rest. Closing a channel that is
+   * already closed succeeds with `alreadyClosed: true`.
+   */
   async closeChannel(
     channelId: string,
     commitmentKeypair?: Keypair,
-    options?: { exactBilled?: boolean },
+    options?: {
+      /** @deprecated Ignored: a close never pays more than was billed. */
+      exactBilled?: boolean;
+      /**
+       * Most to sign beyond what this channel already signed for, when the bill came out higher
+       * (default 1_000_000n = 0.10 USDC).
+       */
+      maxShortfallUnits?: bigint;
+    },
+  ): Promise<Record<string, unknown>> {
+    return this.requestPayout("close", channelId, commitmentKeypair, options?.maxShortfallUnits);
+  }
+
+  private async requestPayout(
+    action: "settle" | "close",
+    channelId: string,
+    commitmentKeypair: Keypair | undefined,
+    maxShortfallUnits: bigint = DEFAULT_MAX_SHORTFALL_UNITS,
   ): Promise<Record<string, unknown>> {
     const kp = commitmentKeypair ?? this.knownCommitmentKeys.get(channelId);
-    let bodyStr: string | undefined;
+    const path = `/v1/channels/${channelId}/${action}`;
 
-    // Default exactBilled=true when a commitment keypair is available: signs a final
-    // commitment matching max(billedUnits, withdrawnUnits) ONLY when targetUnits <= verifiedCeiling
-    // so cooperative close avoids overpayment without allowing a malicious gateway to drain the channel.
-    if (kp && options?.exactBilled !== false) {
-      try {
+    for (let attempt = 1; ; attempt += 1) {
+      let body: string | undefined;
+      if (kp) {
         const status = await this.getChannelStatus(channelId);
-        const billedUnits = BigInt(String(status.billedUnits ?? "0"));
-        const withdrawnUnits = BigInt(String(status.withdrawnUnits ?? "0"));
-        const committedUnits = BigInt(String(status.latestCommittedUnits ?? "0"));
-        const latestSigHex =
-          typeof status.latestSignatureHex === "string" ? status.latestSignatureHex : undefined;
-
-        let verifiedCeiling = this.lastSignedUnits.get(channelId) ?? 0n;
-        if (committedUnits > verifiedCeiling && latestSigHex) {
-          const proven = await this.verifyOwnedCommitmentProof(
+        if (action === "close" && status.status === "CLOSED") {
+          return {
+            ok: true,
+            alreadyClosed: true,
             channelId,
-            committedUnits,
-            latestSigHex,
-            kp,
-          );
-          if (proven) {
-            verifiedCeiling = committedUnits;
-            this.lastSignedUnits.set(channelId, committedUnits);
-          }
+            withdrawnUnits: String(status.withdrawnUnits ?? "0"),
+          };
         }
-
-        const targetUnits = billedUnits > withdrawnUnits ? billedUnits : withdrawnUnits;
-        if (targetUnits >= 0n && targetUnits < verifiedCeiling) {
-          const finalSig = await this.commitmentSigner(channelId, targetUnits, kp);
-          bodyStr = JSON.stringify({
-            finalCommitmentUnits: targetUnits.toString(),
-            finalCommitmentSignatureHex: finalSig,
-          });
-        }
-      } catch {
-        // Fall back to standard close using gateway's latest signed commitment
+        const dueUnits = await this.verifyAmountDue(channelId, status, kp, maxShortfallUnits);
+        body = JSON.stringify({
+          finalCommitmentUnits: dueUnits.toString(),
+          finalCommitmentSignatureHex: await this.commitmentSigner(channelId, dueUnits, kp),
+        });
       }
+      const res = await this.fetchImpl(`${this.gatewayUrl}${path}`, {
+        method: "POST",
+        headers: {
+          ...(body ? { "content-type": "application/json" } : {}),
+          ...(kp
+            ? signChannelAuthHeaders({
+                method: "POST",
+                path,
+                channelId,
+                commitmentKeypair: kp,
+                body,
+              })
+            : {}),
+        },
+        ...(body ? { body } : {}),
+      });
+      if (res.ok) return (await res.json()) as Record<string, unknown>;
+      const text = await res.text();
+      // A request that finished after the status was read raises the bill: sign the new total.
+      if (attempt < 3 && text.includes("FINAL_COMMITMENT_BELOW_BILLED")) continue;
+      throw new Error(`${action}Channel failed (${res.status}): ${text}`);
+    }
+  }
+
+  /**
+   * Returns what the channel owes, after checking it against what this signer has signed so far.
+   * A bill can be slightly above that, because prompts are priced before they are counted, but a
+   * gateway asking for much more is refused.
+   */
+  private async verifyAmountDue(
+    channelId: string,
+    status: Record<string, unknown>,
+    kp: Keypair,
+    maxShortfallUnits: bigint,
+  ): Promise<bigint> {
+    const billedUnits = BigInt(String(status.billedUnits ?? "0"));
+    const withdrawnUnits = BigInt(String(status.withdrawnUnits ?? "0"));
+    const committedUnits = BigInt(String(status.latestCommittedUnits ?? "0"));
+    const latestSignature =
+      typeof status.latestSignatureHex === "string" ? status.latestSignatureHex : undefined;
+
+    let signedUnits = this.lastSignedUnits.get(channelId) ?? 0n;
+    if (
+      committedUnits > signedUnits &&
+      latestSignature &&
+      (await this.verifyOwnedCommitmentProof(channelId, committedUnits, latestSignature, kp))
+    ) {
+      signedUnits = committedUnits;
+      this.lastSignedUnits.set(channelId, committedUnits);
     }
 
-    const headers: Record<string, string> = {
-      ...(bodyStr ? { "content-type": "application/json" } : {}),
-      ...(kp
-        ? signChannelAuthHeaders({
-            method: "POST",
-            path: `/v1/channels/${channelId}/close`,
-            channelId,
-            commitmentKeypair: kp,
-            body: bodyStr,
-          })
-        : {}),
-    };
-    const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}/close`, {
-      method: "POST",
-      headers,
-      ...(bodyStr ? { body: bodyStr } : {}),
-    });
-    if (!res.ok) {
-      throw new Error(`closeChannel failed (${res.status}): ${await res.text()}`);
+    const dueUnits = billedUnits > withdrawnUnits ? billedUnits : withdrawnUnits;
+    if (dueUnits > signedUnits + maxShortfallUnits) {
+      throw new Error(
+        `Refusing to sign for ${dueUnits} units: the gateway claims ${dueUnits - signedUnits} more than was signed on this channel, above the ${maxShortfallUnits} allowed. Pass maxShortfallUnits if the bill is right.`,
+      );
     }
-    return (await res.json()) as Record<string, unknown>;
+    return dueUnits;
   }
 
   /**

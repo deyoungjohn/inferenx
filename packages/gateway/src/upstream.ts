@@ -15,6 +15,8 @@ export interface UpstreamChatRequest {
   messages: ChatMessage[];
   maxTokens?: number;
   temperature?: number;
+  /** Standard OpenAI sampling fields, forwarded unchanged under their own names. */
+  sampling?: Record<string, unknown>;
   tools?: Array<Record<string, unknown>>;
   toolChoice?: string | Record<string, unknown>;
   responseFormat?: Record<string, unknown>;
@@ -44,24 +46,76 @@ export interface UpstreamProvider {
 }
 
 /**
- * Rough token estimator (~4 chars per token) for prompt pre-authorization
- * and intermediate SSE deltas before upstream returns final exact usage.
+ * Rough token estimator (~4 chars per token) for intermediate SSE deltas before upstream returns final exact usage.
  */
 export function estimateTextTokens(text: string): number {
   if (!text) return 0;
   return Math.max(1, Math.ceil(text.length / 4));
 }
 
+/**
+ * Estimates the tokens in a prompt, erring on the high side. Tokenizers get about 4 characters of
+ * plain English into a token, but some models spend one on every digit, and other scripts, symbols
+ * and emoji cost 1 to 4 tokens per character.
+ */
+export function estimatePromptTextTokens(text: string): number {
+  let tokens = 0;
+  let i = 0;
+  while (i < text.length) {
+    const code = text.codePointAt(i)!;
+    const start = i;
+    if (isLetter(code)) {
+      let mixedCase = false;
+      while (i < text.length && isLetter(text.charCodeAt(i))) {
+        if (i > start && text.charCodeAt(i) < 97) mixedCase = true;
+        i += 1;
+      }
+      const length = i - start;
+      // Encoded data and capitals split into short pieces.
+      tokens += mixedCase || length > 20 ? length / 1.5 : length / 4;
+      continue;
+    }
+    i += code > 0xffff ? 2 : 1;
+    let run = 1;
+    while (run < 16 && text.codePointAt(i) === code && !isDigit(code) && code < 0x80) {
+      i += 1;
+      run += 1;
+    }
+    // Repeated spaces, dashes and similar are merged into one token.
+    if (run > 3) tokens += 1;
+    else if (code <= 32) tokens += isDigit(text.charCodeAt(i)) ? 1 : run / 4;
+    else tokens += run * tokensPerCharacter(code);
+  }
+  return text ? Math.max(1, Math.ceil(tokens)) : 0;
+}
+
+const isLetter = (code: number): boolean =>
+  (code >= 97 && code <= 122) || (code >= 65 && code <= 90);
+const isDigit = (code: number): boolean => code >= 48 && code <= 57;
+
+function tokensPerCharacter(code: number): number {
+  if (isDigit(code)) return 1;
+  if (code < 0x80) return 0.7; // ASCII punctuation
+  if (code >= 0x300 && code < 0x370) return 2; // combining accents
+  if (code < 0x1000) return 1.1; // Latin, Cyrillic, Arabic, Indic, Thai
+  if (code >= 0x1e00 && code < 0x2000) return 2; // Vietnamese, Yoruba, polytonic Greek
+  if (code < 0x2000) return 3; // Ethiopic, Khmer and other less common scripts
+  if (code < 0x2070) return 1; // typographic quotes and dashes
+  if (code < 0x3000) return 3; // symbols
+  if (code < 0xe000) return 1.5; // Chinese, Japanese, Korean
+  return code > 0xffff ? 4 : 3;
+}
+
 export function estimateMessagesPromptTokens(messages: ChatMessage[]): number {
-  let total = 0;
+  let total = 8; // Chat templates add a few tokens around the conversation.
   for (const m of messages) {
     total += 4;
     if (typeof m.content === "string") {
-      total += estimateTextTokens(m.content);
+      total += estimatePromptTextTokens(m.content);
     } else if (Array.isArray(m.content)) {
       for (const part of m.content) {
         if (part.type === "text") {
-          total += estimateTextTokens(part.text);
+          total += estimatePromptTextTokens(part.text);
         } else if (part.type === "image_url") {
           total += 1_600;
         } else if (part.type === "input_audio") {
@@ -72,7 +126,7 @@ export function estimateMessagesPromptTokens(messages: ChatMessage[]): number {
       }
     }
     if (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
-      total += estimateTextTokens(JSON.stringify(m.tool_calls));
+      total += estimatePromptTextTokens(JSON.stringify(m.tool_calls));
     }
   }
   return Math.max(1, total);
@@ -256,6 +310,7 @@ export class OpenRouterUpstreamProvider implements UpstreamProvider {
         messages: req.messages,
         max_tokens: req.maxTokens,
         temperature: req.temperature,
+        ...req.sampling,
         ...(req.tools && req.tools.length > 0 ? { tools: req.tools } : {}),
         ...(req.toolChoice !== undefined ? { tool_choice: req.toolChoice } : {}),
         ...(req.responseFormat !== undefined ? { response_format: req.responseFormat } : {}),
@@ -314,6 +369,7 @@ export class WorkersAiUpstreamProvider implements UpstreamProvider {
         messages: req.messages,
         max_tokens: req.maxTokens,
         temperature: req.temperature,
+        ...req.sampling,
         stream: true,
       }),
       signal,
@@ -348,6 +404,7 @@ export class OllamaUpstreamProvider implements UpstreamProvider {
         messages: req.messages,
         max_tokens: req.maxTokens,
         temperature: req.temperature,
+        ...req.sampling,
         ...(req.tools && req.tools.length > 0 ? { tools: req.tools } : {}),
         ...(req.toolChoice !== undefined ? { tool_choice: req.toolChoice } : {}),
         ...(req.responseFormat !== undefined ? { response_format: req.responseFormat } : {}),

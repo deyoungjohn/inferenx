@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import threading
 import time
 from typing import Dict, Optional
 
@@ -99,6 +100,21 @@ def build_channel_auth_message(
     return canonical.encode("utf-8")
 
 
+_timestamp_lock = threading.Lock()
+_last_timestamp_ms = 0
+
+
+def _unique_timestamp() -> str:
+    """The gateway accepts a signed request once, so equal requests must not share a timestamp."""
+    global _last_timestamp_ms
+    with _timestamp_lock:
+        now = int(time.time() * 1000)
+        # A clock that was set back must not leave timestamps in the future.
+        ahead = _last_timestamp_ms - now > 1000
+        _last_timestamp_ms = now if ahead else max(now, _last_timestamp_ms + 1)
+        return str(_last_timestamp_ms)
+
+
 def sign_channel_auth_headers(
     *,
     method: str,
@@ -109,7 +125,7 @@ def sign_channel_auth_headers(
     timestamp: Optional[str] = None,
 ) -> Dict[str, str]:
     """Signs `x-inferenx-auth-ts` and `x-inferenx-auth-sig` PoP headers."""
-    ts = timestamp if timestamp is not None else str(int(time.time() * 1000))
+    ts = timestamp if timestamp is not None else _unique_timestamp()
     priv = private_key_from_stellar_seed(commitment_secret)
     msg = build_channel_auth_message(
         method=method,

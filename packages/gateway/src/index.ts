@@ -11,3 +11,7 @@ export * from "./images.js";
 export * from "./fx.js";
 export * from "./drain.js";
 export * from "./cost-limit.js";
+export * from "./commitments.js";
+export * from "./settlement.js";
+export * from "./sweeper.js";
+export * from "./request-auth.js";

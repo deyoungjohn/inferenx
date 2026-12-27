@@ -215,7 +215,13 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   );
 
   // Sliding-window per-IP rate limiter using only trusted proxy headers
-  const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  type RateBuckets = Map<string, { count: number; resetAt: number }>;
+  const rateBuckets: RateBuckets = new Map();
+  // Payment commits are counted apart from other requests: one streamed answer needs several, and
+  // refusing them cuts off answers that are already being paid for.
+  const commitRateBuckets: RateBuckets = new Map();
+  const isCommitRequest = (method: string, path: string): boolean =>
+    method === "POST" && /^\/v1\/channels\/[^/]+\/commit$/.test(path);
   const resolveClientIp = (req: { header: (name: string) => string | undefined }): string => {
     if (config.trustProxy === "cloudflare") {
       return req.header("cf-connecting-ip")?.trim() || req.header("x-real-ip")?.trim() || "local";
@@ -233,18 +239,22 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   app.use("*", async (c, next) => {
     const ip = resolveClientIp(c.req);
     const now = Date.now();
-    const bucket = rateBuckets.get(ip);
+    const [buckets, maxPerMinute] = isCommitRequest(c.req.method, c.req.path)
+      ? [commitRateBuckets, config.commitRateLimitMaxPerMinute]
+      : [rateBuckets, config.rateLimitMaxPerMinute];
+    const bucket = buckets.get(ip);
     if (!bucket || now >= bucket.resetAt) {
-      rateBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
+      buckets.set(ip, { count: 1, resetAt: now + 60_000 });
     } else {
       bucket.count += 1;
-      if (bucket.count > config.rateLimitMaxPerMinute) {
+      if (bucket.count > maxPerMinute) {
+        c.header("Retry-After", String(Math.ceil((bucket.resetAt - now) / 1000)));
         return c.json({ error: "RATE_LIMITED", message: "Too many requests; retry shortly." }, 429);
       }
     }
-    if (rateBuckets.size > 10_000) {
-      for (const [k, v] of rateBuckets.entries()) {
-        if (now >= v.resetAt) rateBuckets.delete(k);
+    if (buckets.size > 10_000) {
+      for (const [k, v] of buckets.entries()) {
+        if (now >= v.resetAt) buckets.delete(k);
       }
     }
     await next();

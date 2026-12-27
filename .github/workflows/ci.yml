@@ -13,6 +13,16 @@ jobs:
   verify:
     name: Build, Typecheck, Security Audit & Test (Node 22)
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -42,3 +52,21 @@ jobs:
 
       - name: Run test suite
         run: pnpm test
+        env:
+          # Runs the reservation tests against real Redis too, which covers the Lua scripts.
+          TEST_REDIS_URL: redis://127.0.0.1:6379/0
+
+  python:
+    name: Python Client Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install the package
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install ./python
+
+      - name: Run test suite
+        run: .venv/bin/python -m unittest discover -s python/tests

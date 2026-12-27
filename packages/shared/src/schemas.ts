@@ -106,12 +106,19 @@ const BoundedChatMessagesSchema = z
     }
   });
 
+/** Most a request may cost, in the channel asset's base units. JSON strings avoid precision loss. */
+export const MaxCostUnitsSchema = z.union([
+  z.string().regex(/^[1-9]\d{0,18}$/, "must be a positive whole number of base units"),
+  z.number().int().positive(),
+]);
+
 export const ChatCompletionRequestSchema = z.object({
   model: z.string().min(1),
   messages: BoundedChatMessagesSchema,
   stream: z.boolean().optional().default(false),
   temperature: z.number().min(0).max(2).optional(),
   max_tokens: z.number().int().positive().max(128_000).optional(),
+  max_cost_units: MaxCostUnitsSchema.optional(),
   tools: z.array(z.record(z.string(), z.unknown())).max(64).optional(),
   tool_choice: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
   response_format: z.record(z.string(), z.unknown()).optional(),
@@ -136,6 +143,7 @@ export const ImageGenerationRequestSchema = z.object({
   resolution: z.enum(ALLOWED_IMAGE_RESOLUTIONS).optional(),
   size: z.enum(ALLOWED_IMAGE_SIZES).optional(),
   response_format: z.enum(["b64_json", "url"]).optional().default("b64_json"),
+  max_cost_units: MaxCostUnitsSchema.optional(),
 });
 
 export type ImageGenerationRequest = z.infer<typeof ImageGenerationRequestSchema>;

@@ -16,6 +16,7 @@ from .transport import (
     InferenxReceiptVerificationError,
     InferenxSpendCapError,
     InferenxTransport,
+    format_cost_limit_notice,
     prepare_and_sign_commitment,
 )
 
@@ -35,5 +36,6 @@ __all__ = [
     "verify_receipt",
     "InferenxTransport",
     "AsyncInferenxTransport",
+    "format_cost_limit_notice",
     "prepare_and_sign_commitment",
 ]

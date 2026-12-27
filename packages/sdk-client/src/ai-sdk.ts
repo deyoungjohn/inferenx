@@ -1,5 +1,5 @@
 import { Keypair } from "@stellar/stellar-sdk";
-import { isAllowedGatewayUrl, type L1Network } from "@inferenx/shared";
+import { isAllowedGatewayUrl, type CostLimitNotice, type L1Network } from "@inferenx/shared";
 import { InferenxClient, type InferenxClientOptions } from "./client.js";
 
 export interface InferenxAiSdkConfig {
@@ -15,6 +15,8 @@ export interface InferenxAiSdkConfig {
   mode?: "stream-checkpoint" | "turn-based";
   /** Maximum cumulative spend increase allowed per single request (7-decimal units). */
   maxCostUnitsPerRequest?: bigint;
+  /** Called when that limit shaped an answer. By default a warning is logged. */
+  onCostLimit?: (notice: CostLimitNotice) => void;
   /** Maximum single checkpoint delta auto-signed per step (7-decimal units). */
   maxDeltaUnitsPerCheckpoint?: bigint;
   /** Optional pinned gateway recipient public key (`G...`) for receipt verification. */
@@ -87,6 +89,7 @@ export function createInferenxOpenAICompatibleOptions(
     expectedGatewayPublicKey: config.expectedGatewayPublicKey,
     maxCostUnitsPerRequest: config.maxCostUnitsPerRequest,
     maxDeltaUnitsPerCheckpoint: config.maxDeltaUnitsPerCheckpoint,
+    onCostLimit: config.onCostLimit,
   });
 
   return {

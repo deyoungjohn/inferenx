@@ -9,7 +9,7 @@
  * The funder needs the deposit in the chosen asset. Gas is sponsored on Mainnet by default.
  */
 import { Keypair } from "@stellar/stellar-sdk";
-import { InferenxClient } from "../packages/sdk-client/src/index.js";
+import { CostLimitError, InferenxClient } from "../packages/sdk-client/src/index.js";
 import { formatBaseUnitsToDecimal, parseDecimalToUnits } from "../packages/shared/src/index.js";
 
 const argv = process.argv.slice(2);
@@ -90,19 +90,24 @@ async function main(): Promise<void> {
   console.log(`channel ${channelId}\nopened  ${explorerUrl}\n`);
 
   let receiptTotal = 0n;
-  const ask = async (from: InferenxClient, prompt: string, maxTokens: number) => {
+  let longCost = 0n;
+  const essay = "Write a 600 word essay on payment channels.";
+  const ask = async (from: InferenxClient, prompt: string, maxTokens: number, maxCostUnits?: bigint) => {
     const r = await from.chatCompletionsStream({
       channelId,
       commitmentKeypair,
       model,
       maxTokens,
+      maxCostUnitsPerRequest: maxCostUnits,
       messages: [{ role: "user", content: prompt }],
       expectedGatewayPublicKey: health.gatewayRecipientPublicKey,
     });
     if (r.receipt) receiptTotal += BigInt(r.receipt.costUnits);
     expect(r.receiptVerified === true, "receipt did not verify");
-    expect(r.finishReason === "stop" || r.finishReason === "length", `finished with ${r.finishReason}`);
-    expect(r.content.trim().length > 0, "empty answer");
+    if (maxCostUnits === undefined) {
+      expect(r.finishReason === "stop" || r.finishReason === "length", `finished with ${r.finishReason}`);
+      expect(r.content.trim().length > 0, "empty answer");
+    }
     return r;
   };
   const parallel = async (clients: InferenxClient[]) => {
@@ -116,14 +121,38 @@ async function main(): Promise<void> {
   };
 
   try {
+    // First, while no credit is signed, so anything signed or billed shows up.
+    await check("cost limit too low is refused", async () => {
+      const outcome = await ask(newClient(), "Explain payment channels in one sentence.", 300, 1n).then(
+        () => "the request was answered",
+        (err: unknown) => err,
+      );
+      expect(outcome instanceof CostLimitError, `not refused by the gateway: ${outcome}`);
+      expect(outcome.notice.options.length > 0, "the refusal offers no options");
+      const status = await client.getChannelStatus(channelId);
+      expect(String(status.latestCommittedUnits) === "0", `signed ${status.latestCommittedUnits} units`);
+      expect(String(status.billedUnits) === "0", `billed ${status.billedUnits} units`);
+      return "nothing signed, nothing billed";
+    });
     await check("single call with verified receipt", async () => {
       const r = await ask(client, "Explain payment channels in one sentence.", 300);
       return `cost ${r.receipt?.costUnits} units`;
     });
     await check("long answer with mid-stream payments", async () => {
-      const r = await ask(client, "Write a 600 word essay on payment channels.", 2500);
+      const r = await ask(client, essay, 2500);
+      longCost = BigInt(r.receipt?.costUnits ?? 0);
       expect(r.checkpoints.length > 0, "no checkpoint was needed, so nothing was tested");
       return `${r.content.length} characters, ${r.checkpoints.length} checkpoints`;
+    });
+    await check("cost limit stops an answer and explains why", async () => {
+      const limit = longCost / 4n;
+      expect(limit > 0n, "the long answer has no cost to compare with");
+      const r = await ask(client, essay, 2500, limit);
+      const cost = BigInt(r.receipt?.costUnits ?? 0);
+      expect(r.finishReason === "cost_limit", `finished with ${r.finishReason}`);
+      expect(r.costLimit?.code === "COST_LIMIT_REACHED", `no explanation: ${JSON.stringify(r.costLimit)}`);
+      expect(cost <= limit, `cost ${cost} units, above the limit of ${limit}`);
+      return `cost ${cost} of ${limit} units; options: ${r.costLimit.options.map((o) => o.action).join(", ")}`;
     });
     await check("5 parallel calls, one signer", () => parallel(Array.from({ length: 5 }, () => client)));
     await check("5 parallel calls, separate signers", () => parallel(Array.from({ length: 5 }, newClient)));
@@ -152,20 +181,6 @@ async function main(): Promise<void> {
       const billed = BigInt(String(status.billedUnits));
       expect(billed === receiptTotal, `billed ${billed} units, receipts add up to ${receiptTotal}`);
       return `${billed} units billed`;
-    });
-    await check("spend cap refuses to overpay", async () => {
-      const refused = await newClient()
-        .chatCompletionsStream({
-          channelId,
-          commitmentKeypair,
-          model,
-          maxTokens: 4000,
-          maxCostUnitsPerRequest: 1n,
-          messages: [{ role: "user", content: "Write a 2000 word essay." }],
-        })
-        .then(() => false, (err: Error) => /maxCostUnitsPerRequest/.test(err.message));
-      expect(refused, "a request over its cap was not refused");
-      return "refused";
     });
   } finally {
     await check("close pays exactly what was billed", async () => {

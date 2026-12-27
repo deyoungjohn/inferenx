@@ -41,6 +41,11 @@
           "description": "Optional scoped channel commitment secret key (S...) for signing off-chain checkpoints",
           "isRequired": false,
           "isSecret": true
+        },
+        {
+          "name": "INFERENX_MAX_COST_UNITS",
+          "description": "Optional limit on what each request may cost, in the channel asset's base units (10000000 units = 1 USDC or 1 XLM). An answer that reaches it stops early and says so.",
+          "isRequired": false
         }
       ]
     }

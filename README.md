@@ -39,6 +39,23 @@ Inferenx enables autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, Python, he
 - **Zero-XLM-Gas Onboarding:** Native Stellar Fee-Bumped `Factory::open` (`POST /v1/channels/sponsor-open`) lets agents holding USDC with `0` spendable XLM open channels seamlessly.
 - **Non-Custodial Unilateral Exit:** Funders can always reclaim unspent funds on-chain via `close_start()` + `refund()` if a gateway ever goes offline.
 
+#### Limiting what one request may cost
+
+Limits are optional and set in the channel asset's base units (10,000,000 units = 1 USDC). Without one, an answer is never stopped for its cost.
+
+| Client | How to set it |
+| --- | --- |
+| HTTP API, or any OpenAI SDK | `max_cost_units` in the request body |
+| `@inferenx/sdk-client` | `maxCostUnitsPerRequest`, per request or for the whole client |
+| Local MCP server | `maxCostUnits` on `inferenx_chat`, or `INFERENX_MAX_COST_UNITS` for all calls |
+| Hosted MCP server | `maxCostUnits` on `inferenx_chat` |
+| CLI and local proxy | `--max-cost-units` |
+| Python | `max_cost_units_per_request` |
+
+An answer that reaches its limit ends with `finish_reason: "cost_limit"`, and `inferenx_cost_limit` explains why and lists the options: raise the limit, continue from the partial answer, or use a cheaper model. A limit too low for the prompt and a short answer is refused with `COST_LIMIT_TOO_LOW` before anything is billed.
+
+The gateway counts tokens as they are billed, but has to estimate the prompt beforehand. If the prompt turns out larger, the cost can pass the limit slightly, and the response says so with `COST_LIMIT_EXCEEDED`.
+
 ### 2. Policy-Enforced Agent Wallet Smart Accounts (`contracts/agent-wallet` + `/app/wallet`)
 A Soroban `CustomAccountInterface` (`__check_auth`) smart account that cryptographically separates the **Owner** key (offline/browser wallet, unrestricted admin + 2-step `propose_owner`/`accept_owner` + `upgrade()`) from the hot **Agent** key:
 - **Per-Token Rolling Daily Budgets & Per-Tx Caps:** Independent `TokenPolicy(Address)` accounting per asset (prevents multi-token unit confusion; new tokens fail closed at `0` until explicitly configured).

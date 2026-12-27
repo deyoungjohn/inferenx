@@ -7,6 +7,7 @@ import binascii
 import hashlib
 import inspect
 import json
+import logging
 import random
 import struct
 import threading
@@ -37,6 +38,9 @@ RETRYABLE_COMMIT_STATUSES = {429, 500, 502, 503, 504}
 MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015"
 TESTNET_PASSPHRASE = "Test SDF Network ; September 2015"
 
+logger = logging.getLogger("inferenx")
+
+CostLimitCallback = Callable[[dict], None]
 SyncCommitmentSigner = Callable[[str, int, str], str]
 AsyncCommitmentSigner = Callable[[str, int, str], Union[str, Awaitable[str]]]
 
@@ -181,6 +185,61 @@ class _SpendGuard:
     released: bool = False
 
 
+def _parse_units(value: object) -> Optional[int]:
+    text = str(value)
+    return int(text) if text.isascii() and text.isdigit() and int(text) > 0 else None
+
+
+def _apply_cost_limit(path: str, body: bytes, limit: Optional[int]) -> tuple[bytes, Optional[int]]:
+    """Adds a cost limit to an inference request, keeping a lower one the caller already set."""
+    if not path.endswith(("/chat/completions", "/images/generations")):
+        return body, limit
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return body, limit
+    if not isinstance(payload, dict):
+        return body, limit
+    own = _parse_units(payload.get("max_cost_units"))
+    if limit is None or (own is not None and own <= limit):
+        return body, own
+    payload["max_cost_units"] = str(limit)
+    return json.dumps(payload).encode("utf-8"), limit
+
+
+def _cost_limit_notice(data: object) -> Optional[dict]:
+    """Finds the gateway's explanation of how a cost limit shaped an answer, if there is one."""
+    if not isinstance(data, dict):
+        return None
+    if data.get("code") == "COST_LIMIT_TOO_LOW":
+        return {key: value for key, value in data.items() if key != "error"}
+    notice = data.get("inferenx_cost_limit")
+    return notice if isinstance(notice, dict) else None
+
+
+def _frame_cost_limit_notice(frame: bytes) -> Optional[dict]:
+    if b'"inferenx_cost_limit"' not in frame:
+        return None
+    data = [line[5:].strip() for line in frame.splitlines() if line.startswith(b"data:")]
+    try:
+        return _cost_limit_notice(json.loads(b"\n".join(data)))
+    except ValueError:
+        return None
+
+
+def format_cost_limit_notice(notice: dict) -> str:
+    """Renders a cost limit notice and its options as plain text."""
+    options = notice.get("options") or []
+    lines = [str(notice.get("message", ""))]
+    if options:
+        lines += ["Options:", *(f"- {option.get('description', '')}" for option in options)]
+    return "\n".join(lines)
+
+
+def _log_cost_limit(notice: dict) -> None:
+    logger.warning("%s", format_cost_limit_notice(notice))
+
+
 class _SpendTracker:
     """Signed totals and spend caps for one channel. Thread-safe."""
 
@@ -191,6 +250,8 @@ class _SpendTracker:
         max_cost_units_per_request: Optional[int],
         max_delta_units_per_checkpoint: int,
     ) -> None:
+        if max_cost_units_per_request is not None and max_cost_units_per_request <= 0:
+            raise ValueError("max_cost_units_per_request must be greater than zero")
         self.channel_id = channel_id
         self.max_cost_units_per_request = max_cost_units_per_request
         self.max_delta_units_per_checkpoint = max_delta_units_per_checkpoint
@@ -198,20 +259,18 @@ class _SpendTracker:
         self.hydrated = False
         self.asset_code = ""
         self._in_flight = 0
-        # Highest total the default caps of requests now in flight allow. Pooled, so parallel
+        # Highest total the caps of requests now in flight allow. Pooled, so parallel
         # requests do not count each other's spend against their own cap.
-        self._default_ceiling: Optional[int] = None
+        self._pooled_ceiling: Optional[int] = None
         self._catalogs: dict[str, tuple[float, list]] = {}
         self._lock = threading.RLock()
 
-    def begin(self, default_cap: int) -> _SpendGuard:
-        explicit = self.max_cost_units_per_request is not None
-        max_cost = default_cap if self.max_cost_units_per_request is None else self.max_cost_units_per_request
+    def begin(self, max_cost: int, *, explicit: bool) -> _SpendGuard:
         with self._lock:
             self._in_flight += 1
             baseline = self.last_signed_units
-            pooled = baseline if self._default_ceiling is None else self._default_ceiling
-            self._default_ceiling = pooled + max_cost
+            pooled = baseline if self._pooled_ceiling is None else self._pooled_ceiling
+            self._pooled_ceiling = pooled + max_cost
             return _SpendGuard(baseline=baseline, max_cost=max_cost, explicit=explicit)
 
     def end(self, guard: _SpendGuard) -> None:
@@ -221,13 +280,13 @@ class _SpendTracker:
             guard.released = True
             self._in_flight -= 1
             if self._in_flight == 0:
-                self._default_ceiling = None
+                self._pooled_ceiling = None
 
     def _ceiling(self, guard: _SpendGuard) -> int:
         own = guard.baseline + guard.max_cost
-        if guard.explicit or self._default_ceiling is None:
+        if self._pooled_ceiling is None:
             return own
-        return self._default_ceiling
+        return self._pooled_ceiling
 
     def assert_within_cap(self, required_units: int, guard: _SpendGuard) -> None:
         with self._lock:
@@ -265,8 +324,8 @@ class _SpendTracker:
             self.last_signed_units = cumulative_units
             if guard is not None:
                 guard.baseline += raised_by
-                if self._default_ceiling is not None:
-                    self._default_ceiling += raised_by
+                if self._pooled_ceiling is not None:
+                    self._pooled_ceiling += raised_by
             return True
 
     def commitment_target(self, challenge: dict, guard: _SpendGuard, attempt: int) -> int:
@@ -364,6 +423,7 @@ class _SyncMppSseStream(httpx.SyncByteStream):
         on_checkpoint: Callable[[int], None],
         on_receipt: Optional[Callable[[object], None]] = None,
         on_close: Optional[Callable[[], None]] = None,
+        on_cost_limit: CostLimitCallback = _log_cost_limit,
     ) -> None:
         self._upstream = upstream
         self._channel_id = channel_id
@@ -371,6 +431,7 @@ class _SyncMppSseStream(httpx.SyncByteStream):
         self._on_checkpoint = on_checkpoint
         self._on_receipt = on_receipt
         self._on_close = on_close
+        self._on_cost_limit = on_cost_limit
 
     def __iter__(self) -> Iterator[bytes]:
         buf = ""
@@ -396,6 +457,8 @@ class _SyncMppSseStream(httpx.SyncByteStream):
                     for rec in receipts:
                         self._on_receipt(rec)
                 for b in out:
+                    if notice := _frame_cost_limit_notice(b):
+                        self._on_cost_limit(notice)
                     yield b
         if buf.strip():
             lines = [ln.rstrip("\r") for ln in buf.split("\n") if ln.rstrip("\r") != ""]
@@ -406,6 +469,8 @@ class _SyncMppSseStream(httpx.SyncByteStream):
                 for rec in receipts:
                     self._on_receipt(rec)
             for b in out:
+                if notice := _frame_cost_limit_notice(b):
+                    self._on_cost_limit(notice)
                 yield b
 
     def close(self) -> None:
@@ -424,6 +489,7 @@ class _AsyncMppSseStream(httpx.AsyncByteStream):
         on_checkpoint: Callable[[int], Awaitable[None]],
         on_receipt: Optional[Callable[[object], None]] = None,
         on_close: Optional[Callable[[], None]] = None,
+        on_cost_limit: CostLimitCallback = _log_cost_limit,
     ) -> None:
         self._upstream = upstream
         self._channel_id = channel_id
@@ -431,6 +497,7 @@ class _AsyncMppSseStream(httpx.AsyncByteStream):
         self._on_checkpoint = on_checkpoint
         self._on_receipt = on_receipt
         self._on_close = on_close
+        self._on_cost_limit = on_cost_limit
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         buf = ""
@@ -456,6 +523,8 @@ class _AsyncMppSseStream(httpx.AsyncByteStream):
                     for rec in receipts:
                         self._on_receipt(rec)
                 for b in out:
+                    if notice := _frame_cost_limit_notice(b):
+                        self._on_cost_limit(notice)
                     yield b
         if buf.strip():
             lines = [ln.rstrip("\r") for ln in buf.split("\n") if ln.rstrip("\r") != ""]
@@ -466,6 +535,8 @@ class _AsyncMppSseStream(httpx.AsyncByteStream):
                 for rec in receipts:
                     self._on_receipt(rec)
             for b in out:
+                if notice := _frame_cost_limit_notice(b):
+                    self._on_cost_limit(notice)
                 yield b
 
     async def aclose(self) -> None:
@@ -491,6 +562,7 @@ class InferenxTransport(httpx.BaseTransport):
         allowed_origin: Optional[str] = None,
         expected_gateway_public_key: Optional[str] = None,
         passthrough_mpp: bool = False,
+        on_cost_limit: Optional[CostLimitCallback] = None,
         commitment_signer: Optional[SyncCommitmentSigner] = None,
         inner: Optional[httpx.BaseTransport] = None,
     ) -> None:
@@ -506,6 +578,7 @@ class InferenxTransport(httpx.BaseTransport):
         self.expected_gateway_public_key = expected_gateway_public_key
         self.last_receipt_verified: Optional[bool] = None
         self.passthrough_mpp = passthrough_mpp
+        self._on_cost_limit = on_cost_limit or _log_cost_limit
         self._inner = inner or httpx.HTTPTransport()
         self._owns_inner = inner is None
         self._tracker = _SpendTracker(
@@ -537,6 +610,8 @@ class InferenxTransport(httpx.BaseTransport):
 
     def _build_signed_request(self, request: httpx.Request, body: bytes) -> httpx.Request:
         headers = httpx.Headers(request.headers)
+        if "content-length" in headers:
+            headers["content-length"] = str(len(body))  # The body may have gained a cost limit.
         if _should_attach_channel_auth(request.url.path):
             headers["x-inferenx-channel-id"] = self.channel_id
             headers["x-mpp-mode"] = self.mode
@@ -586,13 +661,13 @@ class InferenxTransport(httpx.BaseTransport):
         status = self._get_json(f"{origin}/v1/channels/{self.channel_id}")
         return self._accept_if_proven(self._tracker.note_status(status), guard)
 
-    def _open_guard(self, origin: str, path: str, body: bytes) -> _SpendGuard:
+    def _open_guard(self, origin: str, path: str, body: bytes, limit: Optional[int]) -> _SpendGuard:
         if not self._tracker.hydrated:
             # Recover the signed total after a restart, so long-lived channels are not refused.
             self._refresh_status(origin)
             self._tracker.hydrated = True
-        cap = DEFAULT_MAX_COST_UNITS_PER_REQUEST
-        if self._tracker.max_cost_units_per_request is None:
+        cap = limit
+        if cap is None:
             images = path.endswith("/images/generations")
             catalog_path = "/v1/images/models" if images else "/v1/models"
             catalog = self._tracker.cached_catalog(catalog_path)
@@ -601,7 +676,7 @@ class InferenxTransport(httpx.BaseTransport):
                     catalog_path, self._get_json(f"{origin}{catalog_path}")
                 )
             cap = self._tracker.default_cap(catalog, body, network=self.network, images=images)
-        return self._tracker.begin(cap)
+        return self._tracker.begin(cap, explicit=limit is not None)
 
     def _submit_commitment(self, origin: str, units: int) -> None:
         if units <= self._tracker.last_signed_units:
@@ -691,7 +766,10 @@ class InferenxTransport(httpx.BaseTransport):
         if request.method != "POST" or not _should_attach_channel_auth(request.url.path):
             return self._inner.handle_request(self._build_signed_request(request, body))
 
-        guard = self._open_guard(origin, request.url.path, body)
+        body, limit = _apply_cost_limit(
+            request.url.path, body, self._tracker.max_cost_units_per_request
+        )
+        guard = self._open_guard(origin, request.url.path, body, limit)
         streaming = False
         try:
             res = self._send_paying_402(request, body, origin, guard)
@@ -704,6 +782,7 @@ class InferenxTransport(httpx.BaseTransport):
                     on_checkpoint=lambda units: self._pay_checkpoint(origin, units, guard),
                     on_receipt=self._verify_receipt_payload,
                     on_close=lambda: self._tracker.end(guard),
+                    on_cost_limit=self._on_cost_limit,
                 )
                 streaming = True
                 return httpx.Response(
@@ -714,10 +793,21 @@ class InferenxTransport(httpx.BaseTransport):
                 )
 
             self._verify_response_receipt_header(res)
+            if limit is not None and res.status_code in (200, 400):
+                res.read()
+                self._report_cost_limit(res)
             return res
         finally:
             if not streaming:
                 self._tracker.end(guard)
+
+    def _report_cost_limit(self, res: httpx.Response) -> None:
+        try:
+            notice = _cost_limit_notice(res.json())
+        except ValueError:
+            return
+        if notice:
+            self._on_cost_limit(notice)
 
     def _verify_receipt_payload(self, receipt_obj: object) -> None:
         verified = isinstance(receipt_obj, dict) and verify_receipt(
@@ -761,6 +851,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
         allowed_origin: Optional[str] = None,
         expected_gateway_public_key: Optional[str] = None,
         passthrough_mpp: bool = False,
+        on_cost_limit: Optional[CostLimitCallback] = None,
         commitment_signer: Optional[AsyncCommitmentSigner] = None,
         inner: Optional[httpx.AsyncBaseTransport] = None,
     ) -> None:
@@ -776,6 +867,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
         self.expected_gateway_public_key = expected_gateway_public_key
         self.last_receipt_verified: Optional[bool] = None
         self.passthrough_mpp = passthrough_mpp
+        self._on_cost_limit = on_cost_limit or _log_cost_limit
         self._inner = inner or httpx.AsyncHTTPTransport()
         self._owns_inner = inner is None
         self._tracker = _SpendTracker(
@@ -807,6 +899,8 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
 
     def _build_signed_request(self, request: httpx.Request, body: bytes) -> httpx.Request:
         headers = httpx.Headers(request.headers)
+        if "content-length" in headers:
+            headers["content-length"] = str(len(body))  # The body may have gained a cost limit.
         if _should_attach_channel_auth(request.url.path):
             headers["x-inferenx-channel-id"] = self.channel_id
             headers["x-mpp-mode"] = self.mode
@@ -857,13 +951,13 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
         status = await self._get_json(f"{origin}/v1/channels/{self.channel_id}")
         return await self._accept_if_proven(self._tracker.note_status(status), guard)
 
-    async def _open_guard(self, origin: str, path: str, body: bytes) -> _SpendGuard:
+    async def _open_guard(self, origin: str, path: str, body: bytes, limit: Optional[int]) -> _SpendGuard:
         if not self._tracker.hydrated:
             # Recover the signed total after a restart, so long-lived channels are not refused.
             await self._refresh_status(origin)
             self._tracker.hydrated = True
-        cap = DEFAULT_MAX_COST_UNITS_PER_REQUEST
-        if self._tracker.max_cost_units_per_request is None:
+        cap = limit
+        if cap is None:
             images = path.endswith("/images/generations")
             catalog_path = "/v1/images/models" if images else "/v1/models"
             catalog = self._tracker.cached_catalog(catalog_path)
@@ -872,7 +966,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
                     catalog_path, await self._get_json(f"{origin}{catalog_path}")
                 )
             cap = self._tracker.default_cap(catalog, body, network=self.network, images=images)
-        return self._tracker.begin(cap)
+        return self._tracker.begin(cap, explicit=limit is not None)
 
     async def _submit_commitment(self, origin: str, units: int) -> None:
         if units <= self._tracker.last_signed_units:
@@ -962,7 +1056,10 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
         if request.method != "POST" or not _should_attach_channel_auth(request.url.path):
             return await self._inner.handle_async_request(self._build_signed_request(request, body))
 
-        guard = await self._open_guard(origin, request.url.path, body)
+        body, limit = _apply_cost_limit(
+            request.url.path, body, self._tracker.max_cost_units_per_request
+        )
+        guard = await self._open_guard(origin, request.url.path, body, limit)
         streaming = False
         try:
             res = await self._send_paying_402(request, body, origin, guard)
@@ -975,6 +1072,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
                     on_checkpoint=lambda units: self._pay_checkpoint(origin, units, guard),
                     on_receipt=self._verify_receipt_payload,
                     on_close=lambda: self._tracker.end(guard),
+                    on_cost_limit=self._on_cost_limit,
                 )
                 streaming = True
                 return httpx.Response(
@@ -985,10 +1083,21 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
                 )
 
             self._verify_response_receipt_header(res)
+            if limit is not None and res.status_code in (200, 400):
+                await res.aread()
+                self._report_cost_limit(res)
             return res
         finally:
             if not streaming:
                 self._tracker.end(guard)
+
+    def _report_cost_limit(self, res: httpx.Response) -> None:
+        try:
+            notice = _cost_limit_notice(res.json())
+        except ValueError:
+            return
+        if notice:
+            self._on_cost_limit(notice)
 
     def _verify_receipt_payload(self, receipt_obj: object) -> None:
         verified = isinstance(receipt_obj, dict) and verify_receipt(

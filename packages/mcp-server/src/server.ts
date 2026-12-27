@@ -1,5 +1,6 @@
 import { InferenxClient } from "@inferenx/sdk-client";
 import {
+  formatCostLimitNotice,
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
   parseDecimalToUnits,
@@ -39,6 +40,7 @@ export interface InferenxMcpToolHandlers {
     commitmentSecret?: string;
     systemPrompt?: string;
     maxTokens?: number;
+    maxCostUnits?: string;
   }) => Promise<Record<string, unknown>>;
   channelStatus: (args: { channelId?: string }) => Promise<Record<string, unknown>>;
   topUp: (args: {
@@ -47,6 +49,15 @@ export interface InferenxMcpToolHandlers {
     funderSecret?: string;
   }) => Promise<Record<string, unknown>>;
   closeChannel: (args: { channelId?: string }) => Promise<Record<string, unknown>>;
+}
+
+function parseCostLimitEnv(raw: string | undefined): bigint | undefined {
+  const value = raw?.trim();
+  if (!value) return undefined;
+  if (!/^[1-9]\d{0,18}$/.test(value)) {
+    throw new Error("INFERENX_MAX_COST_UNITS must be a positive whole number of base units.");
+  }
+  return BigInt(value);
 }
 
 function asToolResult(data: unknown) {
@@ -90,6 +101,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       network,
       rpcUrl: process.env.CHAIN_RPC_URL,
       networkPassphrase: process.env.CHAIN_NETWORK_PASSPHRASE,
+      maxCostUnitsPerRequest: parseCostLimitEnv(process.env.INFERENX_MAX_COST_UNITS),
     });
 
   const channelSecrets = new Map<string, ManagedChannelSecrets>();
@@ -240,10 +252,12 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         model: args.model,
         messages,
         maxTokens: args.maxTokens,
+        maxCostUnitsPerRequest: args.maxCostUnits ? BigInt(args.maxCostUnits) : undefined,
       });
 
-      const emptyWarning =
-        result.content.trim().length === 0
+      const warning = result.costLimit
+        ? formatCostLimitNotice(result.costLimit)
+        : result.content.trim().length === 0
           ? `Model ${args.model} returned empty visible text (finishReason=${result.finishReason}). Try increasing maxTokens or selecting a non-reasoning model.`
           : undefined;
 
@@ -252,7 +266,8 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         model: args.model,
         content: result.content,
         finishReason: result.finishReason,
-        ...(emptyWarning ? { warning: emptyWarning } : {}),
+        ...(warning ? { warning } : {}),
+        ...(result.costLimit ? { costLimit: result.costLimit } : {}),
         checkpointsCount: result.checkpoints.length,
         receipt: result.receipt,
         receiptVerified: result.receiptVerified,
@@ -363,6 +378,13 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
           ),
         systemPrompt: z.string().optional(),
         maxTokens: z.number().int().positive().max(8192).optional(),
+        maxCostUnits: z
+          .string()
+          .regex(/^[1-9]\d{0,18}$/)
+          .optional()
+          .describe(
+            "Optional limit on what this request may cost, in the channel asset's base units (10000000 units = 1 USDC or 1 XLM). If the answer reaches it, the answer stops early and the result's warning says so, with options. Defaults to INFERENX_MAX_COST_UNITS, or no limit.",
+          ),
       },
     },
     async (args) => asToolResult(await handlers.chat(args)),

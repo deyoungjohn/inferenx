@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { InferenxClient } from "@inferenx/sdk-client";
 import {
+  formatCostLimitNotice,
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
   decodeAgentToken,
@@ -590,6 +591,9 @@ export async function runCli(
     });
 
     io.stdout("\n");
+    if (result.costLimit) {
+      io.stderr(`[cost limit] ${formatCostLimitNotice(result.costLimit)}\n`);
+    }
     if (result.receipt) {
       const dec = formatBaseUnitsToDecimal(BigInt(result.receipt.costUnits));
       io.stderr(

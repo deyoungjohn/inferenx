@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import {
+  CostLimitError,
   InferenxClient,
   defaultRpcConfig,
   getAgentWalletState,
@@ -863,11 +864,13 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
             expectedGatewayPublicKey: recipientPublicKey || undefined,
           }),
         );
-        if (result.content.trim().length === 0) {
+        if (result.content.trim().length === 0 && !result.costLimit) {
           throw new Error(`Empty response from ${m}`);
         }
         return { result, modelUsed: m };
       } catch (err) {
+        // The remaining budget cannot cover this step, so trying again would not help.
+        if (err instanceof CostLimitError) throw err;
         lastErr = err;
         if (attempt + 1 < modelsToTry.length) {
           const safeMsg = sanitizeTerminalText(err instanceof Error ? err.message : String(err));
@@ -921,6 +924,11 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
 
     const stepCost = res.receipt ? BigInt(res.receipt.costUnits) : 0n;
     totalSpentUnits += stepCost;
+    if (res.costLimit) {
+      io.stderr(
+        `   ${c.warn("[budget cap]")} ${c.label(`Step ${step} was cut short because --max-spend (${formatBaseUnitsToDecimal(maxSpendUnits)}) is used up. Raise it for a complete run.`)}\n`,
+      );
+    }
     const action = parseAgentActionJson(res.content);
     const note = action ? `tool=${action.tool}` : "direct-response";
 

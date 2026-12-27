@@ -19,6 +19,7 @@ import {
   openChannelFromSmartWallet,
   probeSmartWalletPolicy,
   type AgentWalletState,
+  ChannelRegistrationError,
 } from "@inferenx/sdk-client";
 import {
   MAINNET_STABLECOINS,
@@ -29,8 +30,8 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
-import { createPalette, paintHelp, sanitizeTerminalText, streamSupportsColor } from "./colors.js";
-import { defaultSessionPath, loadSession } from "./session.js";
+import { colorPerStream, createPalette, paintHelp, sanitizeTerminalText, streamSupportsColor } from "./colors.js";
+import { defaultSessionPath, loadSession, saveUnregisteredChannel } from "./session.js";
 import {
   defaultWalletSessionPath,
   fundViaFriendbot,
@@ -506,7 +507,8 @@ function printAgentHelp(io: AgentCliIo): void {
 }
 
 export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
-  const { subcommand, positionals, flags, network, gatewayUrl, io } = ctx;
+  const { subcommand, positionals, flags, network, gatewayUrl } = ctx;
+  const io = colorPerStream(ctx.io);
   if (!subcommand || subcommand === "help" || flags.help) {
     printAgentHelp(io);
     return 0;
@@ -730,12 +732,21 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
         initialDepositUnits: depositUnits,
         refundWaitingPeriodLedgers: waitLedgers,
       });
-      await client.registerChannel({
-        channelId: opened.channelId,
-        commitmentKey: commitKp.publicKey(),
-        assetCode,
-        openTxHash: opened.txHash,
-      });
+      await client
+        .registerChannel({
+          channelId: opened.channelId,
+          commitmentKey: commitKp.publicKey(),
+          assetCode,
+          openTxHash: opened.txHash,
+        })
+        .catch((err: unknown) =>
+          saveUnregisteredChannel(
+            new ChannelRegistrationError({ ...opened, commitmentKeypair: commitKp }, err),
+            { gatewayUrl, network, assetCode },
+            sessionPath,
+            io.stderr,
+          ),
+        );
       channelId = opened.channelId;
       commitmentSecret = commitKp.secret();
       openTxUrl = opened.explorerUrl;
@@ -771,16 +782,32 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       io.stderr(
         `\n${c.step(`1. Opening ${depositDec} ${assetCode} payment channel${sponsored ? " via Gateway Fee-Bump (0 XLM gas)" : ""}...`)}\n`,
       );
+      const funderKeypair = funderKp;
       const opened = await client.openChannel({
         factoryContractId,
         assetContractId,
         assetCode,
         assetIssuer: matchedAsset?.issuer,
-        funderKeypair: funderKp,
+        funderKeypair,
         recipientPublicKey,
         initialDepositUnits: parseDecimalToUnits(depositDec),
         sponsored,
-      });
+      }).catch((err: unknown) =>
+        saveUnregisteredChannel(
+          err,
+          {
+            gatewayUrl,
+            network,
+            assetCode,
+            // Never write a Mainnet or Stellar CLI key to the session file.
+            ...(network === "testnet" && !getStr(flags, "source")
+              ? { funderSecret: funderKeypair.secret() }
+              : {}),
+          },
+          sessionPath,
+          io.stderr,
+        ),
+      );
       channelId = opened.channelId;
       commitmentSecret = opened.commitmentKeypair.secret();
       openTxUrl = opened.explorerUrl;

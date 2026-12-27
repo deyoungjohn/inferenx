@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { InferenxClient } from "@inferenx/sdk-client";
 import {
+  DEFAULT_CHAT_MODELS,
   formatCostLimitNotice,
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
@@ -14,7 +16,9 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { runAgentCommand } from "./agent.js";
 import { runCheckoutCommand } from "./checkout-cmd.js";
 import {
+  colorPerStream,
   createPalette,
+  isTerminal,
   paintHelp,
   paintJson,
   paintLinks,
@@ -22,7 +26,14 @@ import {
   streamSupportsColor,
 } from "./colors.js";
 import { startInferenxProxy } from "./proxy.js";
-import { defaultSessionPath, loadSession, saveSession, type CliSessionState } from "./session.js";
+import {
+  backupExistingSession,
+  defaultSessionPath,
+  loadSession,
+  saveSession,
+  saveUnregisteredChannel,
+  type CliSessionState,
+} from "./session.js";
 import { runWalletCommand } from "./wallet.js";
 
 export interface CliIo {
@@ -37,8 +48,26 @@ interface ParsedFlags {
   flags: Record<string, string | boolean>;
 }
 
+const { version: CLI_VERSION } = createRequire(import.meta.url)("../package.json") as {
+  version: string;
+};
+
+const GLOBAL_VALUE_FLAGS = /^--(gateway|network|rpc-url|session|token|token-file)(=|$)/;
+
+/** Allows global options before the command: `inferenx --network testnet models`. */
+function commandFirst(argv: string[]): string[] {
+  const args = argv[0] === "--" ? argv.slice(1) : argv;
+  let end = 0;
+  while (end < args.length) {
+    const match = GLOBAL_VALUE_FLAGS.exec(args[end]!);
+    if (!match) break;
+    end += match[2] === "=" ? 1 : 2;
+  }
+  return [...args.slice(end), ...args.slice(0, end)];
+}
+
 export function parseArgv(argv: string[]): ParsedFlags {
-  const normalized = argv[0] === "--" ? argv.slice(1) : argv;
+  const normalized = commandFirst(argv);
   const [command = "help", ...rest] = normalized;
   const positionals: string[] = [];
   const flags: Record<string, string | boolean> = {};
@@ -101,6 +130,19 @@ function getStringFlag(
   return fallback;
 }
 
+function getCountFlag(
+  flags: Record<string, string | boolean>,
+  key: string,
+): number | undefined {
+  const raw = flags[key];
+  if (raw === undefined) return undefined;
+  const count = Number(raw);
+  if (raw === true || !Number.isInteger(count) || count < 1) {
+    throw new Error(`Invalid --${key} "${raw}": expected a whole number of 1 or more.`);
+  }
+  return count;
+}
+
 function printHelp(io: CliIo): void {
   const text = [
     "Inferenx CLI — Pay-Per-Token AI Inference over Stellar MPP Channels",
@@ -116,8 +158,9 @@ function printHelp(io: CliIo): void {
     "  image        \"<prompt>\" [--model ...] [--out img.png]      Generate image metered over MPP channel",
     "  status   [--channel C...]                            Inspect on-chain + off-chain state",
     "  topup    --amount <decimal> [--channel C...]         Top up open channel on-chain",
-    "  settle   [--channel C...]                            Trigger incremental on-chain settle()",
+    "  settle   [--channel C...]                            Pay out billed usage and keep the channel open",
     "  close    [--channel C...]                            Cooperative close() + refund remainder",
+    "  register [--channel C...] [--asset USDC]             Register an open channel again if the gateway missed it",
     "  dispute  [--wait] [--channel C...]                   Unilateral close_start() [+ refund()]",
     "  checkout <url> [-X POST] [-d '...'] [--source <id>] [--wallet C...]",
     "                                                       Pay any Stellar x402 or MPP endpoint (also `stellar checkout`)",
@@ -126,12 +169,12 @@ function printHelp(io: CliIo): void {
     "  agent    run \"<goal>\" [--workspace <dir>] [--wallet C...] [--out report.md]",
     "                                                       Run the autonomous tool-using agent over Inferenx MPP",
     "  proxy    [--port 4020] [--host 127.0.0.1] [--api-key <token>] [--passthrough-mpp]",
-    "                                                       Start local OpenAI-compatible proxy (Cursor/Cline/Aider/n8n)",
+    "                                                       Start local OpenAI-compatible proxy (Cline/Aider/OpenCode/n8n)",
     "  import-token <ifx_tok_v1...>                         Import scoped Agent Token into local session.json",
     "  export-token                                         Export active channel as a scoped Agent Token",
     "",
     "Global options:",
-    "  --gateway <url>      Gateway base URL (default: $INFERENX_GATEWAY_URL or http://localhost:8787)",
+    "  --gateway <url>      Gateway base URL (default: $INFERENX_GATEWAY_URL or the hosted gateway)",
     "  --network <net>      Stellar network: testnet | mainnet",
     "  --session <path>     Session file path (default: OS config dir or $INFERENX_SESSION_FILE)",
     "  --token <token>      Scoped Agent Token (or $INFERENX_AGENT_TOKEN env var; no session file needed)",
@@ -154,6 +197,7 @@ const KNOWN_CLI_COMMANDS = new Set([
   "models",
   "image-models",
   "open",
+  "register",
   "chat",
   "image",
   "status",
@@ -170,25 +214,15 @@ const KNOWN_CLI_COMMANDS = new Set([
   "export-token",
 ]);
 
-function backupExistingSession(sessionPath: string, nextChannelId: string, stderr: (s: string) => void): void {
-  const prev = loadSession(sessionPath);
-  if (prev?.channelId && prev.channelId !== nextChannelId) {
-    const backupPath = `${sessionPath}.${prev.channelId.slice(0, 12)}.bak.json`;
-    saveSession(prev, backupPath);
-    const c = createPalette(streamSupportsColor(process.stderr));
-    stderr(
-      `${c.label(`[inferenx] Backed up previous session (${prev.channelId}) to ${backupPath} before overwriting ${sessionPath}.`)}\n`,
-    );
-  }
-}
-
 export async function runCli(
-  argv: string[],
-  io: CliIo = {
+  rawArgv: string[],
+  baseIo: CliIo = {
     stdout: (s) => process.stdout.write(s),
     stderr: (s) => process.stderr.write(s),
   },
 ): Promise<number> {
+  const argv = commandFirst(rawArgv);
+  const io = colorPerStream(baseIo);
   const { command, positionals, flags } = parseArgv(argv);
   const out = createPalette(streamSupportsColor(process.stdout));
   const err = createPalette(streamSupportsColor(process.stderr));
@@ -201,7 +235,7 @@ export async function runCli(
     return 0;
   }
   if (command === "version" || command === "--version" || command === "-v" || flags.version) {
-    io.stdout("inferenx 0.1.10\n");
+    io.stdout(`inferenx ${CLI_VERSION}\n`);
     return 0;
   }
   if (!KNOWN_CLI_COMMANDS.has(command)) {
@@ -211,8 +245,7 @@ export async function runCli(
   }
 
   if (command === "checkout") {
-    const normalized = argv[0] === "--" ? argv.slice(1) : argv;
-    return runCheckoutCommand(normalized.slice(1), io);
+    return runCheckoutCommand(argv.slice(1), io);
   }
 
   const sessionPath = getStringFlag(flags, "session") ?? defaultSessionPath();
@@ -295,8 +328,7 @@ export async function runCli(
   const gatewayUrl =
     getStringFlag(flags, "gateway") ??
     saved?.gatewayUrl ??
-    process.env.INFERENX_GATEWAY_URL ??
-    defaultHostedGateway;
+    (process.env.INFERENX_GATEWAY_URL?.trim() || defaultHostedGateway);
 
   const envNetworkRaw = process.env.CHAIN_NETWORK?.trim().toLowerCase();
   const envPassphrase = process.env.CHAIN_NETWORK_PASSPHRASE ?? "";
@@ -355,7 +387,7 @@ export async function runCli(
   }
 
   if (command === "models") {
-    const limit = Number(getStringFlag(flags, "limit", "20"));
+    const limit = getCountFlag(flags, "limit") ?? 20;
     const res = (await client.listModels()) as {
       data?: Array<{
         id: string;
@@ -452,9 +484,7 @@ export async function runCli(
       health.gatewayRecipientPublicKey ??
       process.env.GATEWAY_RECIPIENT_PUBLIC_KEY ??
       "";
-    const waitLedgers = getStringFlag(flags, "wait-ledgers")
-      ? Number(getStringFlag(flags, "wait-ledgers"))
-      : undefined;
+    const waitLedgers = getCountFlag(flags, "wait-ledgers");
 
     if (!factoryContractId || !assetContractId || !recipientPublicKey) {
       throw new Error(
@@ -464,33 +494,37 @@ export async function runCli(
 
     const skipRegister = Boolean(flags["no-register"]);
     const sponsored = Boolean(flags.sponsored);
-    const opened = await client.openChannel({
-      factoryContractId,
-      assetContractId,
-      assetCode,
-      assetIssuer,
-      funderKeypair,
-      recipientPublicKey,
-      initialDepositUnits: depositUnits,
-      refundWaitingPeriodLedgers: waitLedgers,
-      skipRegister,
-      sponsored,
-    });
-
-    backupExistingSession(sessionPath, opened.channelId, io.stderr);
-    saveSession(
-      {
-        gatewayUrl,
-        network,
-        channelId: opened.channelId,
+    const channelSession = { gatewayUrl, network, assetCode, funderSecret };
+    const opened = await client
+      .openChannel({
+        factoryContractId,
+        assetContractId,
         assetCode,
-        funderSecret,
-        commitmentSecret: opened.commitmentKeypair.secret(),
-        contractUrl: opened.contractUrl,
-        updatedAt: new Date().toISOString(),
-      },
-      sessionPath,
-    );
+        assetIssuer,
+        funderKeypair,
+        recipientPublicKey,
+        initialDepositUnits: depositUnits,
+        refundWaitingPeriodLedgers: waitLedgers,
+        skipRegister,
+        sponsored,
+        // Save the keys before registering: they are the only way back to the deposit.
+        onOpened: (channel) => {
+          backupExistingSession(sessionPath, channel.channelId, io.stderr);
+          saveSession(
+            {
+              ...channelSession,
+              channelId: channel.channelId,
+              commitmentSecret: channel.commitmentKeypair.secret(),
+              contractUrl: channel.contractUrl,
+              updatedAt: new Date().toISOString(),
+            },
+            sessionPath,
+          );
+        },
+      })
+      .catch((err: unknown) =>
+        saveUnregisteredChannel(err, channelSession, sessionPath, io.stderr),
+      );
 
     done(skipRegister ? "Channel opened on-chain (gateway registration skipped)!" : "Channel opened & registered!");
     field("Channel ID:", out.ok(opened.channelId));
@@ -506,6 +540,18 @@ export async function runCli(
   const channelId = getStringFlag(flags, "channel") ?? saved?.channelId ?? "";
   if (!channelId) {
     throw new Error("No active channel. Run `inferenx open` first or pass --channel C...");
+  }
+
+  if (command === "register") {
+    const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
+    if (!commitmentSecret) throw new Error("Missing commitment secret for this channel.");
+    await client.registerChannel({
+      channelId,
+      commitmentKey: Keypair.fromSecret(commitmentSecret).publicKey(),
+      assetCode: getStringFlag(flags, "asset") ?? saved?.assetCode,
+    });
+    done(`Channel ${channelId} is registered.`);
+    return 0;
   }
 
   if (command === "status") {
@@ -547,13 +593,9 @@ export async function runCli(
       throw new Error("Missing commitment secret. Run `inferenx open` or pass --commitment-secret.");
     }
 
-    const defaultChatModel =
-      network === "testnet" ? "nvidia/nemotron-3.5-super-vl:free" : "openai/gpt-4o-mini";
     const model =
-      getStringFlag(flags, "model") ?? process.env.DEMO_MODEL ?? defaultChatModel;
-    const maxTokens = getStringFlag(flags, "max-tokens")
-      ? Number(getStringFlag(flags, "max-tokens"))
-      : undefined;
+      getStringFlag(flags, "model") ?? process.env.DEMO_MODEL ?? DEFAULT_CHAT_MODELS[network];
+    const maxTokens = getCountFlag(flags, "max-tokens");
 
     const imageUrl = getStringFlag(flags, "image-url");
     const messages = imageUrl
@@ -590,7 +632,15 @@ export async function runCli(
 
     // The answer goes to stdout; everything about paying for it goes to stderr. Checkpoints that
     // arrive while a word is being written wait until it is complete.
+    const onTerminal = isTerminal(process.stdout);
     const showInColor = streamSupportsColor(process.stdout);
+    const write = (text: string) => {
+      const safe = onTerminal ? sanitizeTerminalText(text) : text;
+      // Straight to the stream when piped, so the answer arrives exactly as the model wrote it.
+      if (showInColor) io.stdout(out.value(safe));
+      else baseIo.stdout(safe);
+    };
+    let leadingSpace = "";
     const waiting: string[] = [];
     let answerStarted = false;
     let midLine = false;
@@ -600,18 +650,22 @@ export async function runCli(
       midLine = false;
       for (const line of waiting.splice(0)) io.stderr(line);
     };
-    const printToken = (token: string) => {
+    const printToken = (text: string) => {
+      let token = text;
       if (token.length === 0) return;
       if (!answerStarted) {
-        // Reasoning models often send blank lines before the answer itself.
-        if (token.trim().length === 0) return;
+        // Reasoning models often send blank lines before the answer itself. Skip them, but keep
+        // the indentation of the first line that has text.
+        leadingSpace += token;
+        if (leadingSpace.trim().length === 0) return;
+        token = leadingSpace.replace(/^(?:[^\S\n]*\n)+/, "");
         flushCheckpoints();
         answerStarted = true;
         io.stderr(`\n${err.responseHdr("--- Model Response ---")}\n`);
       } else if (/^\s/.test(token)) {
         flushCheckpoints();
       }
-      io.stdout(showInColor ? out.value(sanitizeTerminalText(token)) : token);
+      write(token);
       midLine = !token.endsWith("\n");
     };
 
@@ -637,6 +691,11 @@ export async function runCli(
     midLine = false;
     if (answerStarted) io.stderr(`${err.responseHdr("----------------------")}\n`);
     flushCheckpoints();
+    if (!answerStarted && !result.costLimit) {
+      io.stderr(
+        `${err.warn(`[empty answer] ${sanitizeTerminalText(model)} returned no visible text (finish reason: ${result.finishReason}). It may have used all its tokens on reasoning: raise --max-tokens or choose another model.`)}\n`,
+      );
+    }
     if (result.costLimit) {
       io.stderr(`${err.warn(`[cost limit] ${formatCostLimitNotice(result.costLimit)}`)}\n`);
     }
@@ -671,7 +730,7 @@ export async function runCli(
     const defaultImgModel =
       network === "mainnet" ? "recraft/recraft-v4.1-flash-v2" : "inferenx/pixel-canvas:free";
     const model = getStringFlag(flags, "model") ?? defaultImgModel;
-    const n = Number(getStringFlag(flags, "n", "1"));
+    const n = getCountFlag(flags, "n") ?? 1;
     const aspectRatio = getStringFlag(flags, "aspect-ratio");
     const resolution = getStringFlag(flags, "resolution");
     const outPath = getStringFlag(flags, "out", "inferenx-output.png")!;
@@ -731,6 +790,10 @@ export async function runCli(
     const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
     const kp = commitmentSecret ? Keypair.fromSecret(commitmentSecret) : undefined;
     const res = (await client.settleChannel(channelId, kp)) as Record<string, unknown>;
+    if (res.settled === false) {
+      done(String(res.message ?? "Nothing to settle."));
+      return 0;
+    }
     done("Incremental settle confirmed:");
     field("Tx:", out.url(String(res.explorerUrl ?? res.txHash ?? "ok")));
     return 0;
@@ -740,6 +803,10 @@ export async function runCli(
     const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
     const kp = commitmentSecret ? Keypair.fromSecret(commitmentSecret) : undefined;
     const res = (await client.closeChannel(channelId, kp)) as Record<string, unknown>;
+    if (res.alreadyClosed) {
+      done(`Channel ${channelId} is already closed.`);
+      return 0;
+    }
     done("Cooperative close confirmed:");
     field("Tx:", out.url(String(res.explorerUrl ?? res.txHash ?? "ok")));
     return 0;

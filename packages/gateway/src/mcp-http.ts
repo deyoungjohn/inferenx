@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import {
   AccountPublicKeySchema,
   ContractIdSchema,
@@ -33,9 +34,11 @@ import {
 } from "./fx.js";
 import { type ModelCatalog, serializeModelPricing } from "./models.js";
 import { runNonStreamingCompletion } from "./sse-meter.js";
+import { closeForAmountDue, settleBilledUsage } from "./settlement.js";
+import { REPLAY_WINDOW_MS } from "./request-auth.js";
 import { RequestCostLimit } from "./cost-limit.js";
 import type { GatewayDrain } from "./drain.js";
-import { STREAM_IN_FLIGHT_MESSAGE, type ChannelStore } from "./store.js";
+import type { ChannelStore } from "./store.js";
 import { estimateMessagesPromptTokens, type UpstreamProvider } from "./upstream.js";
 
 export interface McpHttpDeps {
@@ -57,7 +60,10 @@ interface JsonRpcRequest {
 }
 
 const PROTOCOL_VERSION = "2025-03-26";
-const SERVER_INFO = { name: "inferenx-mcp", version: "0.1.0" };
+const { version: PACKAGE_VERSION } = createRequire(import.meta.url)(
+  "@inferenx/shared/package.json",
+) as { version: string };
+const SERVER_INFO = { name: "inferenx-mcp", version: PACKAGE_VERSION };
 
 const AuthNonceSchema = z
   .string()
@@ -89,9 +95,6 @@ const McpAuthChannelArgsSchema = z.object({
   authTimestamp: z.string().regex(/^\d+$/),
   authNonce: AuthNonceSchema,
   authSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i),
-});
-
-const McpCloseChannelArgsSchema = McpAuthChannelArgsSchema.extend({
   finalCommitmentUnits: UnitsStringSchema.optional(),
   finalCommitmentSignatureHex: z.string().regex(/^[0-9a-f]{128}$/i).optional(),
 });
@@ -330,6 +333,16 @@ function buildToolList(isTestnet: boolean) {
             description:
               "64-byte hex ed25519 signature over inferenx:auth:v2:POST:/mcp/inferenx_settle_channel:<channelId>:<authTimestamp>:<sha256Hex(JSON.stringify({channelId,authNonce}))>.",
           },
+          finalCommitmentUnits: {
+            type: "string",
+            description:
+              "The channel's billedUnits (see inferenx_channel_status). Needed unless a commitment for exactly that amount was already signed.",
+          },
+          finalCommitmentSignatureHex: {
+            type: "string",
+            description:
+              "64-byte hex ed25519 commitment signature over Channel::prepare_commitment(finalCommitmentUnits), paired with finalCommitmentUnits.",
+          },
         },
         required: ["channelId", "authTimestamp", "authNonce", "authSignatureHex"],
       },
@@ -361,12 +374,12 @@ function buildToolList(isTestnet: boolean) {
           finalCommitmentUnits: {
             type: "string",
             description:
-              "Optional exact final cumulative units (>= billedUnits and >= withdrawnUnits) to settle on close with zero overpayment.",
+              "The exact amount due: the larger of billedUnits and withdrawnUnits (see inferenx_channel_status). Needed unless a commitment for exactly that amount was already signed, so that nothing beyond the bill is paid.",
           },
           finalCommitmentSignatureHex: {
             type: "string",
             description:
-              "Optional 64-byte hex ed25519 commitment signature over Channel::prepare_commitment(finalCommitmentUnits) paired with finalCommitmentUnits.",
+              "64-byte hex ed25519 commitment signature over Channel::prepare_commitment(finalCommitmentUnits), paired with finalCommitmentUnits.",
           },
         },
         required: ["channelId", "authTimestamp", "authNonce", "authSignatureHex"],
@@ -409,27 +422,8 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
   const { config, store, chain, upstream, modelCatalog, receiptSigner } = deps;
   const fxService: FxRateService = deps.fxService ?? new StellarDexFxService();
   const faucetBuckets = new Map<string, { count: number; resetAt: number }>();
-  const usedAuthNonces = new Map<string, number>();
-  const nonceTtlMs = DEFAULT_AUTH_MAX_SKEW_MS * 2;
-
-  const consumeAuthNonce = (channelId: string, nonce: string): boolean => {
-    const now = Date.now();
-    if (usedAuthNonces.size > 10_000) {
-      for (const [k, exp] of usedAuthNonces.entries()) {
-        if (now >= exp) usedAuthNonces.delete(k);
-      }
-      if (usedAuthNonces.size > 50_000) {
-        usedAuthNonces.clear();
-      }
-    }
-    const key = `${channelId}:${nonce}`;
-    const existing = usedAuthNonces.get(key);
-    if (existing !== undefined && now < existing) {
-      return false;
-    }
-    usedAuthNonces.set(key, now + nonceTtlMs);
-    return true;
-  };
+  const consumeAuthNonce = (channelId: string, nonce: string): Promise<boolean> =>
+    store.claimOnce(`mcp:${channelId}:${nonce}`, REPLAY_WINDOW_MS);
 
   app.get("/mcp", (c) => {
     c.header("Allow", "POST, DELETE");
@@ -969,7 +963,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
           }
-          if (!consumeAuthNonce(channelId, authNonce)) {
+          if (!(await consumeAuthNonce(channelId, authNonce))) {
             return c.json(
               jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
               200,
@@ -1113,6 +1107,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               receiptSigner,
               reservationId,
               drain: deps.drain,
+              clientSignal: c.req.raw.signal,
               costLimit,
             });
           } catch (upstreamErr) {
@@ -1184,7 +1179,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               : []),
             ...(billedTotal > committed
               ? [
-                  `- **Payment Due Before Close:** billed (${billedTotal.toString()}) > committed (${committed.toString()}). Sign a final commitment for >= ${billedTotal.toString()} units before closing.`,
+                  `- **Payment Due Before Close:** billed (${billedTotal.toString()}) > committed (${committed.toString()}). Sign a final commitment for ${billedTotal.toString()} units before closing.`,
                 ]
               : []),
             `- **Receipt ID:** \`${result.receipt.requestId}\``,
@@ -1225,7 +1220,14 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               200,
             );
           }
-          const { channelId, authTimestamp, authNonce, authSignatureHex } = parsed.data;
+          const {
+            channelId,
+            authTimestamp,
+            authNonce,
+            authSignatureHex,
+            finalCommitmentUnits,
+            finalCommitmentSignatureHex,
+          } = parsed.data;
           const stored = await store.getChannel(channelId);
           if (!stored || stored.network !== config.network) {
             return c.json(jsonRpcOk(id, toolErr(`Channel ${channelId} not found.`)), 200);
@@ -1242,7 +1244,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
           }
-          if (!consumeAuthNonce(channelId, authNonce)) {
+          if (!(await consumeAuthNonce(channelId, authNonce))) {
             return c.json(
               jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
               200,
@@ -1254,59 +1256,38 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               200,
             );
           }
-          const latest = BigInt(stored.latestCommittedUnits);
-          const withdrawn = BigInt(stored.withdrawnUnits);
-          const billed = BigInt(stored.billedUnits ?? "0");
-          if (latest <= withdrawn || !stored.latestSignatureHex) {
-            return c.json(
-              jsonRpcOk(id, toolOk("No unsettled delta to sweep.", { settled: false, channelId })),
-              200,
-            );
-          }
-          if (billed <= withdrawn) {
+          const outcome = await settleBilledUsage(
+            { store, chain },
+            {
+              record: stored,
+              final:
+                finalCommitmentUnits && finalCommitmentSignatureHex
+                  ? { units: finalCommitmentUnits, signatureHex: finalCommitmentSignatureHex }
+                  : undefined,
+              minSettleUnits: config.autoSettleThresholdUnits,
+            },
+          );
+          if (!outcome.ok) {
             return c.json(
               jsonRpcOk(
                 id,
-                toolErr(
-                  "Nothing billed above withdrawnUnits to settle. Close the channel cooperatively to refund unused pre-committed funds.",
-                ),
+                toolErr(outcome.message, { code: outcome.error, ...outcome.details }),
               ),
               200,
             );
           }
-          const unsettledDelta = latest - withdrawn;
-          if (unsettledDelta < config.autoSettleThresholdUnits) {
-            return c.json(
-              jsonRpcOk(
-                id,
-                toolErr(
-                  `Unsettled delta (${unsettledDelta}) is below minimum settle threshold (${config.autoSettleThresholdUnits}); close the channel to settle smaller balances.`,
-                ),
-              ),
-              200,
-            );
-          }
-          const txRes = await chain.settleChannel(channelId, latest, stored.latestSignatureHex);
-          await store.recordSettle(channelId, latest, {
-            type: "settle",
-            channelId,
-            assetCode: stored.assetCode,
-            amountUnits: (latest - withdrawn).toString(),
-            txHash: txRes.txHash,
-            explorerUrl: txRes.explorerUrl,
-            timestamp: new Date().toISOString(),
-          });
+          if (outcome.kind !== "paid") throw new Error("Unexpected settle outcome");
           const out = {
             ok: true,
             channelId,
-            settledDeltaUnits: (latest - withdrawn).toString(),
-            txHash: txRes.txHash,
+            settledDeltaUnits: outcome.deltaUnits.toString(),
+            txHash: outcome.txHash,
           };
           return c.json(jsonRpcOk(id, toolOk(JSON.stringify(out, null, 2), out)), 200);
         }
 
         if (toolName === "inferenx_close_channel") {
-          const parsed = McpCloseChannelArgsSchema.safeParse(args);
+          const parsed = McpAuthChannelArgsSchema.safeParse(args);
           if (!parsed.success) {
             const detail = parsed.error.issues
               .map((i) => `${i.path.join(".") || "arguments"}: ${i.message}`)
@@ -1340,133 +1321,46 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!auth.valid) {
             return c.json(jsonRpcOk(id, toolErr(`Unauthorized: ${auth.reason}`)), 200);
           }
-          if (!consumeAuthNonce(channelId, authNonce)) {
+          if (!(await consumeAuthNonce(channelId, authNonce))) {
             return c.json(
               jsonRpcOk(id, toolErr("Unauthorized: replay detected (authNonce already used).")),
               200,
             );
           }
 
-          let closeAmountOverride: bigint | null = null;
-          let closeSigOverride: string | null = null;
-          const existingBilled = BigInt(existing.billedUnits ?? "0");
-          const existingCommitted = BigInt(existing.latestCommittedUnits);
-          if (finalCommitmentUnits && finalCommitmentSignatureHex) {
-            const requestedFinal = BigInt(finalCommitmentUnits);
-            const withdrawn = BigInt(existing.withdrawnUnits);
-            const deposited = BigInt(existing.depositedUnits);
-            const minRequired = existingBilled > withdrawn ? existingBilled : withdrawn;
-            if (requestedFinal < minRequired) {
-              return c.json(
-                jsonRpcOk(
-                  id,
-                  toolErr(
-                    `finalCommitmentUnits (${requestedFinal.toString()}) must be >= max(billedUnits=${existingBilled.toString()}, withdrawnUnits=${withdrawn.toString()}).`,
-                  ),
-                ),
-                200,
-              );
-            }
-            if (requestedFinal > deposited) {
-              return c.json(
-                jsonRpcOk(
-                  id,
-                  toolErr(
-                    `finalCommitmentUnits (${requestedFinal.toString()}) exceeds channel deposit (${deposited.toString()}).`,
-                  ),
-                ),
-                200,
-              );
-            }
-            const verified = await chain.verifyCommitment(
-              channelId,
-              existing.commitmentKey,
-              requestedFinal,
-              finalCommitmentSignatureHex,
-            );
-            if (!verified.valid) {
-              return c.json(
-                jsonRpcOk(id, toolErr("Invalid finalCommitmentSignatureHex for channel close.")),
-                200,
-              );
-            }
-            closeAmountOverride = requestedFinal;
-            closeSigOverride = finalCommitmentSignatureHex;
-          } else if (existingBilled > existingCommitted) {
+          const outcome = await closeForAmountDue(
+            { store, chain },
+            {
+              record: existing,
+              final:
+                finalCommitmentUnits && finalCommitmentSignatureHex
+                  ? { units: finalCommitmentUnits, signatureHex: finalCommitmentSignatureHex }
+                  : undefined,
+              maxCloseSends: config.maxCloseSends,
+            },
+          );
+          if (!outcome.ok) {
             return c.json(
               jsonRpcOk(
                 id,
-                toolErr(
-                  `Cannot close with unpaid balance: billedUnits (${existingBilled.toString()}) > latestCommittedUnits (${existingCommitted.toString()}). Sign and pass finalCommitmentUnits="${existingBilled.toString()}" + finalCommitmentSignatureHex.`,
-                  {
-                    code: "UNPAID_BALANCE_REQUIRES_COMMITMENT",
-                    requiredUnits: existingBilled.toString(),
-                    currentCommittedUnits: existingCommitted.toString(),
-                  },
-                ),
+                toolErr(outcome.message, { code: outcome.error, ...outcome.details }),
               ),
               200,
             );
           }
-
-          const live = await store.releaseExpiredReservations(channelId);
-          if (BigInt(live?.reservedUnits ?? "0") > 0n) {
+          if (outcome.kind === "already_closed") {
             return c.json(
-              jsonRpcOk(id, toolErr(STREAM_IN_FLIGHT_MESSAGE)),
+              jsonRpcOk(id, toolOk("Channel already closed.", { alreadyClosed: true, channelId })),
               200,
             );
           }
-
-          const prep = await store.prepareClose(channelId, config.maxCloseSends, Boolean(closeSigOverride));
-          if (!prep.ok) {
-            if (prep.reason === "ALREADY_CLOSED") {
-              return c.json(
-                jsonRpcOk(
-                  id,
-                  toolOk("Channel already closed.", { alreadyClosed: true, channelId }),
-                ),
-                200,
-              );
-            }
-            if (prep.reason === "NO_SIGNED_COMMITMENT" && !closeSigOverride) {
-              return c.json(
-                jsonRpcOk(
-                  id,
-                  toolErr(
-                    "Cannot close with zero signed commitments; pass finalCommitmentUnits='0' + finalCommitmentSignatureHex to close an unused channel.",
-                  ),
-                ),
-                200,
-              );
-            }
-            return c.json(jsonRpcOk(id, toolErr(`Close rejected: ${prep.reason}`)), 200);
-          }
-          const snapshot = prep.record;
-          const finalAmount = closeAmountOverride ?? BigInt(snapshot.latestCommittedUnits);
-          const finalSig = closeSigOverride ?? snapshot.latestSignatureHex;
-          let txRes: Awaited<ReturnType<typeof chain.closeChannel>>;
-          try {
-            txRes = await chain.closeChannel(channelId, finalAmount, finalSig);
-          } catch (closeErr) {
-            await store.restoreOpen(channelId);
-            throw closeErr;
-          }
-          await store.recordClose(channelId, finalAmount, {
-            type: "close",
-            channelId,
-            assetCode: snapshot.assetCode,
-            amountUnits: finalAmount.toString(),
-            txHash: txRes.txHash,
-            explorerUrl: txRes.explorerUrl,
-            timestamp: new Date().toISOString(),
-          });
           const out = {
             ok: true,
             channelId,
-            status: "CLOSED",
-            billedUnits: snapshot.billedUnits ?? "0",
-            finalWithdrawnUnits: finalAmount.toString(),
-            txHash: txRes.txHash,
+            status: outcome.record.status,
+            billedUnits: outcome.record.billedUnits ?? "0",
+            finalWithdrawnUnits: outcome.record.withdrawnUnits,
+            txHash: outcome.txHash,
           };
           return c.json(jsonRpcOk(id, toolOk(JSON.stringify(out, null, 2), out)), 200);
         }

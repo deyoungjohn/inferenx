@@ -1,5 +1,7 @@
+import { createRequire } from "node:module";
 import { InferenxClient } from "@inferenx/sdk-client";
 import {
+  DEFAULT_CHAT_MODELS,
   formatCostLimitNotice,
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
@@ -9,6 +11,10 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { z } from "zod";
+
+const { version: PACKAGE_VERSION } = createRequire(import.meta.url)("../package.json") as {
+  version: string;
+};
 
 export interface InferenxMcpOptions {
   client?: InferenxClient;
@@ -92,7 +98,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       ? "https://api.inferenx.incepture.dev"
       : "https://testnet-api.inferenx.incepture.dev";
   const gatewayUrl =
-    options.gatewayUrl ?? process.env.INFERENX_GATEWAY_URL ?? defaultHostedGateway;
+    options.gatewayUrl ?? (process.env.INFERENX_GATEWAY_URL?.trim() || defaultHostedGateway);
 
   const client =
     options.client ??
@@ -207,10 +213,11 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         recipientPublicKey,
         initialDepositUnits: depositUnits,
         refundWaitingPeriodLedgers: args.refundWaitingPeriodLedgers,
+        onOpened: ({ channelId }) => {
+          activeChannelId = channelId;
+          channelSecrets.set(channelId, { funderKeypair, commitmentKeypair });
+        },
       });
-
-      activeChannelId = opened.channelId;
-      channelSecrets.set(opened.channelId, { funderKeypair, commitmentKeypair });
 
       return {
         channelId: opened.channelId,
@@ -319,13 +326,13 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       const kp =
         storedSecrets?.commitmentKeypair ??
         (defaultCommitmentSecret ? Keypair.fromSecret(defaultCommitmentSecret) : undefined);
-      return client.closeChannel(channelId, kp, { exactBilled: true });
+      return client.closeChannel(channelId, kp);
     },
   };
 
   const server = new McpServer({
     name: "inferenx-mcp-server",
-    version: "0.1.0",
+    version: PACKAGE_VERSION,
   });
 
   server.registerTool(
@@ -368,7 +375,14 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         "Run a Mode A pay-per-token streaming LLM completion over an open Stellar MPP payment channel with automatic mid-stream checkpoint signing and signed mpp_receipt verification.",
       inputSchema: {
         prompt: z.string().min(1),
-        model: z.string().default("openai/gpt-4o-mini"),
+        model: z
+          .string()
+          .default(DEFAULT_CHAT_MODELS[network])
+          .describe(
+            network === "testnet"
+              ? "Model ID. Testnet accepts only free models, whose IDs end in :free."
+              : "Model ID from inferenx_list_models.",
+          ),
         channelId: z.string().optional(),
         commitmentSecret: z
           .string()

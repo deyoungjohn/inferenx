@@ -129,7 +129,14 @@ runs:
         PROMPT_TEXT="${INFERENX_PROMPT:-}"
         if [ "$INFERENX_MODE" = "pr-review" ]; then
           BASE_REF="${GITHUB_BASE_REF:-main}"
-          git fetch --no-tags --depth=1 origin "$BASE_REF" >/dev/null 2>&1 || true
+          # A depth limit would cut off the commit both branches share, and with it the diff.
+          DEPTH=()
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then DEPTH=(--unshallow); fi
+          git fetch --no-tags "${DEPTH[@]}" origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" >/dev/null 2>&1 || true
+          if ! git merge-base "origin/${BASE_REF}" HEAD >/dev/null 2>&1; then
+            echo "::error::Cannot compare this pull request with ${BASE_REF}. Use actions/checkout with fetch-depth: 0."
+            exit 1
+          fi
           DIFF=$(git diff "origin/${BASE_REF}...HEAD" -- ':!pnpm-lock.yaml' ':!package-lock.json' ':!yarn.lock' | head -c "${INFERENX_MAX_DIFF_CHARS:-24000}" || true)
           if [ -z "$DIFF" ]; then
             echo "No diff found against origin/${BASE_REF}; skipping review."

@@ -167,7 +167,7 @@ describe("@inferenx/cli", () => {
     };
 
     expect(await runCli(["--version"], io)).toBe(0);
-    expect(out).toContain("inferenx 0.1.10");
+    expect(out).toMatch(/^inferenx \d+\.\d+\.\d+\n$/);
 
     out = "";
     err = "";

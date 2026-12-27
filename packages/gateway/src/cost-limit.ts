@@ -74,6 +74,14 @@ export class RequestCostLimit {
     };
   }
 
+  /**
+   * What to bill for a request that cost `actualUnits`. Token counts are only estimated before a
+   * model runs; when the real count is higher, the gateway pays the difference, not the caller.
+   */
+  billable(actualUnits: bigint): bigint {
+    return actualUnits < this.maxCostUnits ? actualUnits : this.maxCostUnits;
+  }
+
   /** Decides how a finished answer is reported. `notice` is null when the limit played no part. */
   conclude(outcome: { finishReason: string; completionTokens: number; costUnits: bigint }): {
     finishReason: string;
@@ -107,18 +115,6 @@ export class RequestCostLimit {
       };
     }
 
-    if (costUnits > this.maxCostUnits) {
-      return {
-        finishReason: outcome.finishReason,
-        notice: {
-          code: "COST_LIMIT_EXCEEDED",
-          message: `This request cost ${costUnits} units, above its limit of ${this.maxCostUnits}, because the model counted more tokens than the gateway estimated.`,
-          maxCostUnits: this.maxCostUnits.toString(),
-          costUnits: costUnits.toString(),
-          options: [raiseLimit(this.fullCostUnits, "a request of this size"), CHEAPER_MODEL],
-        },
-      };
-    }
     return { finishReason: outcome.finishReason, notice: null };
   }
 }

@@ -15,7 +15,7 @@ export const CostLimitOptionSchema = z.object({
  *
  * - `COST_LIMIT_REACHED`: the answer was stopped early and is incomplete.
  * - `COST_LIMIT_TOO_LOW`: the request was refused before it ran, and nothing was billed.
- * - `COST_LIMIT_EXCEEDED`: the model used more tokens than estimated, so the cost passed the limit.
+ * - `COST_LIMIT_EXCEEDED`: only sent by gateways before 0.1.11, which could bill above the limit.
  */
 export const CostLimitNoticeSchema = z.object({
   code: z.enum(["COST_LIMIT_REACHED", "COST_LIMIT_TOO_LOW", "COST_LIMIT_EXCEEDED"]),

@@ -33,6 +33,16 @@ export function buildChannelAuthMessage(payload: ChannelAuthPayload): Buffer {
   return Buffer.from(canonical, "utf8");
 }
 
+let lastTimestampMs = 0;
+
+/** The gateway accepts a signed request once, so two equal requests must not share a timestamp. */
+function uniqueTimestamp(): string {
+  const now = Date.now();
+  // A clock that was set back must not leave timestamps in the future.
+  lastTimestampMs = lastTimestampMs - now > 1000 ? now : Math.max(now, lastTimestampMs + 1);
+  return String(lastTimestampMs);
+}
+
 /**
  * Signs channel proof-of-possession HTTP headers using the channel's ed25519 commitment keypair.
  */
@@ -48,7 +58,7 @@ export function signChannelAuthHeaders(params: {
     typeof params.commitmentKeypair === "string"
       ? Keypair.fromSecret(params.commitmentKeypair)
       : params.commitmentKeypair;
-  const timestamp = params.timestamp ?? String(Date.now());
+  const timestamp = params.timestamp ?? uniqueTimestamp();
   const msg = buildChannelAuthMessage({
     method: params.method,
     path: params.path,

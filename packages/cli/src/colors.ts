@@ -72,6 +72,32 @@ export function streamSupportsColor(stream: { isTTY?: boolean }): boolean {
   return process.env.FORCE_COLOR === "1" || Boolean(stream.isTTY);
 }
 
+/** Whether text goes to a terminal, where control codes from a model must not be obeyed. */
+export function isTerminal(stream: { isTTY?: boolean }): boolean {
+  return Boolean(stream.isTTY) || streamSupportsColor(stream);
+}
+
+interface OutputStreams {
+  stdout: (chunk: string) => void;
+  stderr: (chunk: string) => void;
+}
+
+/**
+ * Lets commands paint freely: colours are removed from whichever stream does not show them, so
+ * `inferenx agent run ... > report.txt` writes plain text while the terminal stays coloured.
+ */
+export function colorPerStream<T extends OutputStreams>(io: T): T {
+  const plain = (write: (chunk: string) => void, stream: { isTTY?: boolean }) =>
+    streamSupportsColor(stream)
+      ? write
+      : (chunk: string) => write(chunk.replace(/\x1b\[[0-9;]*m/g, ""));
+  return {
+    ...io,
+    stdout: plain(io.stdout, process.stdout),
+    stderr: plain(io.stderr, process.stderr),
+  };
+}
+
 /** Colours help text: the title, section headings and command names. */
 export function paintHelp(text: string, c: ColorPalette): string {
   return text

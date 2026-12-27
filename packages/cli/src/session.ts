@@ -1,3 +1,5 @@
+import { ChannelRegistrationError } from "@inferenx/sdk-client";
+import { createPalette, streamSupportsColor } from "./colors.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -95,4 +97,44 @@ export function saveSession(
       );
     }
   }
+}
+
+export function backupExistingSession(sessionPath: string, nextChannelId: string, stderr: (s: string) => void): void {
+  const prev = loadSession(sessionPath);
+  if (prev?.channelId && prev.channelId !== nextChannelId) {
+    const backupPath = `${sessionPath}.${prev.channelId.slice(0, 12)}.bak.json`;
+    saveSession(prev, backupPath);
+    const c = createPalette(streamSupportsColor(process.stderr));
+    stderr(
+      `${c.label(`[inferenx] Backed up previous session (${prev.channelId}) to ${backupPath} before overwriting ${sessionPath}.`)}\n`,
+    );
+  }
+}
+
+/**
+ * Keeps the keys of a channel that was funded but could not be registered, which would otherwise
+ * be lost with the failed command, then rethrows with what to do next.
+ */
+export function saveUnregisteredChannel(
+  err: unknown,
+  session: Pick<CliSessionState, "gatewayUrl" | "network" | "assetCode" | "funderSecret">,
+  sessionPath: string,
+  stderr: (s: string) => void,
+): never {
+  if (!(err instanceof ChannelRegistrationError)) throw err;
+  const { channelId, commitmentKeypair, contractUrl } = err.channel;
+  backupExistingSession(sessionPath, channelId, stderr);
+  saveSession(
+    {
+      ...session,
+      channelId,
+      commitmentSecret: commitmentKeypair.secret(),
+      contractUrl,
+      updatedAt: new Date().toISOString(),
+    },
+    sessionPath,
+  );
+  throw new Error(
+    `${err.message}\nIts keys are saved in ${sessionPath}. Run \`inferenx register\` to try again, or \`inferenx dispute --wait\` to take the deposit back.`,
+  );
 }

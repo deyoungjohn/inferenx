@@ -131,7 +131,25 @@ function formatNamedSseEvent(eventName: string, data: unknown): string {
   return `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-function sanitizeUpstreamError(err: unknown): string {
+/** The price of a request, held to the caller's cost limit if it set one. */
+function billableUnits(
+  ctx: { model: InternalModelConfig; usdPerAsset?: number; costLimit?: RequestCostLimit },
+  promptTokens: number,
+  completionTokens: number,
+): bigint {
+  const cost = convertUsdUnitsToAssetUnits(
+    calculateTokenCostUnits(
+      promptTokens,
+      completionTokens,
+      ctx.model.inputPriceUnitsPer1M,
+      ctx.model.outputPriceUnitsPer1M,
+    ),
+    ctx.usdPerAsset ?? 1,
+  );
+  return ctx.costLimit?.billable(cost) ?? cost;
+}
+
+export function sanitizeUpstreamError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes("(429)") || raw.includes("429")) {
     return "Upstream provider is temporarily rate-limited (HTTP 429). Please retry shortly.";
@@ -237,15 +255,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         const concluded = ctx.costLimit?.conclude({
           finishReason,
           completionTokens,
-          costUnits: convertUsdUnitsToAssetUnits(
-            calculateTokenCostUnits(
-              promptTokens,
-              completionTokens,
-              ctx.model.inputPriceUnitsPer1M,
-              ctx.model.outputPriceUnitsPer1M,
-            ),
-            ctx.usdPerAsset ?? 1,
-          ),
+          costUnits: billableUnits(ctx, promptTokens, completionTokens),
         });
         enqueue(
           formatOpenAiChunk(
@@ -419,15 +429,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         }
 
         // Exact BigInt reconciliation
-        const exactCostUnits = convertUsdUnitsToAssetUnits(
-          calculateTokenCostUnits(
-            finalPromptTokens,
-            finalCompletionTokens,
-            ctx.model.inputPriceUnitsPer1M,
-            ctx.model.outputPriceUnitsPer1M,
-          ),
-          ctx.usdPerAsset ?? 1,
-        );
+        const exactCostUnits = billableUnits(ctx, finalPromptTokens, finalCompletionTokens);
 
         const updatedChannel = await ctx.store.reconcileBudget(
           ctx.channelId,
@@ -464,15 +466,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
             : Math.max(finalCompletionTokens, emittedTokens);
           const partialCost =
             billedCompletion > 0
-              ? convertUsdUnitsToAssetUnits(
-                  calculateTokenCostUnits(
-                    finalPromptTokens,
-                    billedCompletion,
-                    ctx.model.inputPriceUnitsPer1M,
-                    ctx.model.outputPriceUnitsPer1M,
-                  ),
-                  ctx.usdPerAsset ?? 1,
-                )
+              ? billableUnits(ctx, finalPromptTokens, billedCompletion)
               : 0n;
           await ctx.store
             .reconcileBudget(
@@ -500,15 +494,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
             : Math.max(finalCompletionTokens, emittedTokens);
           const partialCost =
             billedCompletion > 0
-              ? convertUsdUnitsToAssetUnits(
-                  calculateTokenCostUnits(
-                    finalPromptTokens,
-                    billedCompletion,
-                    ctx.model.inputPriceUnitsPer1M,
-                    ctx.model.outputPriceUnitsPer1M,
-                  ),
-                  ctx.usdPerAsset ?? 1,
-                )
+              ? billableUnits(ctx, finalPromptTokens, billedCompletion)
               : 0n;
           await ctx.store
             .reconcileBudget(
@@ -550,6 +536,8 @@ export async function runNonStreamingCompletion(ctx: {
   receiptSigner: Keypair;
   reservationId?: string;
   drain?: GatewayDrain;
+  /** Aborts when the caller disconnects: stops the model and bills only what it wrote so far. */
+  clientSignal?: AbortSignal;
   /** Set when the caller limited what this request may cost. */
   costLimit?: RequestCostLimit;
 }): Promise<{
@@ -569,49 +557,47 @@ export async function runNonStreamingCompletion(ctx: {
   let reconciled = false;
   let receivedDone = false;
   const inFlight = ctx.drain?.begin();
+  const signals = [inFlight?.signal, ctx.clientSignal].filter((s) => s !== undefined);
+  const stopSignal = signals.length > 0 ? AbortSignal.any(signals) : undefined;
   const stopRenewing = keepReservationAlive(ctx.store, ctx.channelId, ctx.reservationId);
 
   try {
-    for await (const chunk of ctx.upstream.streamChatCompletion(ctx.request, inFlight?.signal)) {
-      if (chunk.type === "delta") {
-        content += chunk.content;
-        if (chunk.toolCalls) {
-          for (const tc of chunk.toolCalls) {
-            const idx = typeof tc.index === "number" ? tc.index : 0;
-            const existing = accumulatedToolCalls.get(idx) ?? {
-              id: "",
-              type: "function",
-              function: { name: "", arguments: "" },
-            };
-            if (typeof tc.id === "string" && tc.id) existing.id = tc.id;
-            if (typeof tc.type === "string" && tc.type) existing.type = tc.type;
-            const fn = tc.function as { name?: string; arguments?: string } | undefined;
-            if (typeof fn?.name === "string") existing.function.name += fn.name;
-            if (typeof fn?.arguments === "string") existing.function.arguments += fn.arguments;
-            accumulatedToolCalls.set(idx, existing);
+    try {
+      for await (const chunk of ctx.upstream.streamChatCompletion(ctx.request, stopSignal)) {
+        if (chunk.type === "delta") {
+          content += chunk.content;
+          if (chunk.toolCalls) {
+            for (const tc of chunk.toolCalls) {
+              const idx = typeof tc.index === "number" ? tc.index : 0;
+              const existing = accumulatedToolCalls.get(idx) ?? {
+                id: "",
+                type: "function",
+                function: { name: "", arguments: "" },
+              };
+              if (typeof tc.id === "string" && tc.id) existing.id = tc.id;
+              if (typeof tc.type === "string" && tc.type) existing.type = tc.type;
+              const fn = tc.function as { name?: string; arguments?: string } | undefined;
+              if (typeof fn?.name === "string") existing.function.name += fn.name;
+              if (typeof fn?.arguments === "string") existing.function.arguments += fn.arguments;
+              accumulatedToolCalls.set(idx, existing);
+            }
           }
+          completionTokens += chunk.tokensDelta;
+        } else if (chunk.type === "done") {
+          receivedDone = true;
+          finishReason = chunk.finishReason;
+          promptTokens = chunk.promptTokens;
+          completionTokens = chunk.completionTokens;
         }
-        completionTokens += chunk.tokensDelta;
-      } else if (chunk.type === "done") {
-        receivedDone = true;
-        finishReason = chunk.finishReason;
-        promptTokens = chunk.promptTokens;
-        completionTokens = chunk.completionTokens;
       }
+    } catch (err) {
+      if (!ctx.clientSignal?.aborted) throw err;
     }
     if (inFlight?.signal.aborted && !receivedDone) {
       throw new Error("Upstream request stopped: gateway is restarting (503). Please retry.");
     }
 
-    const exactCostUnits = convertUsdUnitsToAssetUnits(
-      calculateTokenCostUnits(
-        promptTokens,
-        completionTokens,
-        ctx.model.inputPriceUnitsPer1M,
-        ctx.model.outputPriceUnitsPer1M,
-      ),
-      ctx.usdPerAsset ?? 1,
-    );
+    const exactCostUnits = billableUnits(ctx, promptTokens, completionTokens);
 
     const updated = await ctx.store.reconcileBudget(
       ctx.channelId,

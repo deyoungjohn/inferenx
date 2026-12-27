@@ -71,8 +71,12 @@ stellar plugin ls   # -> checkout, inferenx
 ```
 Supports all three Stellar HTTP 402 payment rails from one `curl`-compatible command:
 - **MPP Payment Channels** (`WWW-Authenticate: Payment method="stellar", intent="channel"`, Mode A SSE streaming, Mainnet defaults to `USDC` with automatic Fee-Bumped 0-XLM sponsorship)
-- **MPP Charge** (`intent="charge"`, one-shot SEP-41 transfer)
+- **MPP Charge** (`intent="charge"`, one-shot SEP-41 transfer; works with servers built on the official `@stellar/mpp`)
 - **x402 v2 & v1** (`PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` & `X-PAYMENT` Stellar `exact` scheme)
+
+Two limits to know about:
+- Our own gateway offers `intent="channel"` in its own header format, because no standard one covers this channel contract. Stock MPP clients cannot pay it; use this SDK, CLI, MCP server or proxy.
+- The x402.org facilitator refuses payments from an `AgentWallet`, because the wallet also emits an event that records the spend. Pay x402 endpoints from a normal account, or use a facilitator that accepts smart accounts.
 
 ```bash
 # Pay any Stellar x402 or MPP endpoint with a single command (EOA or AgentWallet Smart Account)
@@ -92,8 +96,8 @@ stellar checkout agent run "Audit contracts/agent-wallet for auth and budget inv
 ```
 
 ### 5. Ecosystem Integrations
-- **Hosted & Stdio MCP:** Connect directly to `https://api.inferenx.incepture.dev/mcp` (or `@inferenx/mcp-server`, `server.json`, `gemini-extension.json`).
-- **Local OpenAI-Compatible Proxy:** `inferenx proxy --port 4020` bridges Cursor, Cline, Aider, OpenCode, n8n, and Open WebUI with zero per-call signing boilerplate.
+- **Hosted & Stdio MCP:** `npx -y @inferenx/mcp-server` signs payments locally, so an agent can open a channel, chat and close it (`server.json`, `gemini-extension.json`). The hosted `https://api.inferenx.incepture.dev/mcp` never sees your keys, so clients must sign its paid calls themselves.
+- **Local OpenAI-Compatible Proxy:** `inferenx proxy --port 4020` bridges Cline, Aider, OpenCode, n8n, Open WebUI and CrewAI with zero per-call signing boilerplate. In n8n, turn off "Use Responses API". Cursor sends requests from its own servers and cannot reach `localhost`, so it needs the proxy behind a public HTTPS address (`--allow-remote --api-key <token>`).
 - **Scoped Agent Token & GitHub Action:** `ifx_tok_v1.<base64url>` channel-scoped tokens + reusable `.github/actions/inferenx-run/action.yml`.
 - **SDK Adapters:** `@inferenx/sdk-client/ai-sdk` (Vercel AI SDK), `@inferenx/sdk-client/agent-plugin` (ElizaOS / Daydreams / Mastra / LangChain JS), and Python `httpx` transport (`python/`).
 

@@ -31,7 +31,8 @@
       "types": "./dist/agent-token.d.ts",
       "import": "./dist/agent-token.js",
       "default": "./dist/agent-token.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist"

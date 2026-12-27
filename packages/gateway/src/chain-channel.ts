@@ -386,6 +386,8 @@ export interface ChainChannelService {
     amountUnits: bigint,
     signatureHex: string,
   ): Promise<SettlementTxResult>;
+  /** Returns the channels with an active `close_start`, reading many channels per RPC call. */
+  findDisputedChannels?(channelIds: string[]): Promise<string[]>;
   sponsorOpenChannel?(txXdr: string): Promise<SponsoredOpenResult>;
   verifyOpenTxHash?(txHash: string, expectedChannelId: string): Promise<boolean>;
 }
@@ -458,6 +460,18 @@ function extractContractInstance(entry: unknown): ParsedContractInstance {
     }
   }
   return { wasmHash, storageBySymbol };
+}
+
+/** The RPC accepts at most 200 keys per `getLedgerEntries` call. */
+const LEDGER_ENTRIES_PER_READ = 200;
+
+function contractIdOf(entry: unknown): string | null {
+  const e = entry as { val?: { toXdrObject?: () => Record<string, unknown> } } | undefined;
+  const data = e?.val?.toXdrObject?.().contractData as
+    | { contract?: { contractId?: unknown } }
+    | undefined;
+  const raw = data?.contract?.contractId;
+  return raw instanceof Uint8Array ? StrKey.encodeContract(Buffer.from(raw)) : null;
 }
 
 /**
@@ -619,6 +633,23 @@ export class RpcChainChannelService implements ChainChannelService {
       if (this.commitmentStates.get(channelId) === entry) this.commitmentStates.delete(channelId);
     });
     return state;
+  }
+
+  async findDisputedChannels(channelIds: string[]): Promise<string[]> {
+    const disputed: string[] = [];
+    for (let i = 0; i < channelIds.length; i += LEDGER_ENTRIES_PER_READ) {
+      const footprints = channelIds
+        .slice(i, i + LEDGER_ENTRIES_PER_READ)
+        .map((id) => new Contract(id).getFootprint());
+      const { entries } = await this.server.getLedgerEntries(...footprints);
+      for (const entry of entries) {
+        const { storageBySymbol } = extractContractInstance(entry);
+        if (typeof storageBySymbol.get("CloseEffectiveAtLedger")?.u32 !== "number") continue;
+        const id = contractIdOf(entry);
+        if (id) disputed.push(id);
+      }
+    }
+    return disputed;
   }
 
   async getOnChainState(channelId: string): Promise<OnChainChannelSnapshot> {

@@ -377,6 +377,8 @@ function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+let lastAuthTimestampMs = 0;
+
 export async function buildBrowserAuthHeaders(params: {
   method: string;
   path: string;
@@ -384,7 +386,11 @@ export async function buildBrowserAuthHeaders(params: {
   commitmentSecret: string;
   body?: string;
 }): Promise<Record<string, string>> {
-  const timestamp = String(Date.now());
+  // The gateway accepts a signed request once, so two equal requests must not share a timestamp.
+  const now = Date.now();
+  lastAuthTimestampMs =
+    lastAuthTimestampMs - now > 1000 ? now : Math.max(now, lastAuthTimestampMs + 1);
+  const timestamp = String(lastAuthTimestampMs);
   const bodyBytes = new TextEncoder().encode(params.body ?? "");
   const digest = await crypto.subtle.digest("SHA-256", bodyBytes);
   const bodyHash = bytesToHex(new Uint8Array(digest));

@@ -1,14 +1,14 @@
 # `inferenx` (Python `httpx` Transport)
 
-Drop-in synchronous and asynchronous `httpx` transports that connect the official `openai` Python SDK, **LangGraph**, **LangChain**, and **CrewAI** directly to an **Inferenx** Stellar Soroban MPP payment channel — with zero API keys, automatic Ed25519 PoP auth, HTTP 402 resolution, mid-stream `mpp_checkpoint` signing, and client-side spend caps.
+Drop-in synchronous and asynchronous `httpx` transports that connect the official `openai` Python SDK, **LangGraph** and **LangChain** directly to an **Inferenx** Stellar Soroban MPP payment channel — with zero API keys, automatic Ed25519 PoP auth, HTTP 402 resolution, mid-stream `mpp_checkpoint` signing, and client-side spend caps.
 
 ## Install
 
-```bash
-pip install "inferenx[openai]"
-```
+The package is not on PyPI yet. Install it from this repository:
 
-(Or from this repository before PyPI publish: `pip install -e "./python[openai]"`.)
+```bash
+pip install -e "./python[openai]"
+```
 
 ## Quick Start (`openai.OpenAI` / `AsyncOpenAI`)
 
@@ -57,6 +57,25 @@ transport = InferenxTransport(
 
 To set a lower limit for one request, pass `extra_body={"max_cost_units": "5000"}`.
 
-## LangChain / LangGraph / CrewAI
+## LangChain / LangGraph
 
 Pass the same `httpx.Client(transport=InferenxTransport(...))` into `ChatOpenAI(base_url="https://api.inferenx.incepture.dev/v1", api_key="inferenx-mpp-channel", http_client=...)` (or `http_async_client=httpx.AsyncClient(transport=AsyncInferenxTransport(...))`).
+
+## CrewAI
+
+CrewAI does not accept a custom HTTP client, so run the local proxy and point it there:
+
+```bash
+npx -y @inferenx/cli proxy --port 4020 --api-key my-local-key
+```
+
+```python
+from crewai import LLM
+
+llm = LLM(
+    model="nvidia/nemotron-3.5-super-vl:free",
+    provider="openai",
+    base_url="http://127.0.0.1:4020/v1",
+    api_key="my-local-key",
+)
+```

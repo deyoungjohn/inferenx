@@ -96,6 +96,50 @@ describe("signer never trusts gateway-reported totals", () => {
   }
 });
 
+describe("closing", () => {
+  /** A gateway whose status replies come from `statuses`, one per read; the last one repeats. */
+  function closing(...statuses: Array<Record<string, string> | Error>) {
+    const kp = Keypair.random();
+    const closes: Array<Record<string, string>> = [];
+    const client = new InferenxClient({ gatewayUrl: "http://gw", network: "testnet", commitmentSigner: sign, fetchImpl: async (u, i) => {
+      if (String(u).endsWith("/close")) {
+        const body = JSON.parse(String(i?.body ?? "{}"));
+        closes.push(body);
+        const due = statuses[0] as Record<string, string>;
+        return body.finalCommitmentUnits === due.billedUnits ? Response.json({ ok: true }) : Response.json({ error: "FINAL_COMMITMENT_BELOW_BILLED" }, { status: 400 });
+      }
+      const status = statuses.length > 1 ? statuses.shift()! : statuses[0]!;
+      return status instanceof Error ? new Response(status.message, { status: 503 }) : Response.json({ withdrawnUnits: "0", latestCommittedUnits: "0", ...status });
+    } });
+    return { closes, close: (options = {}) => client.closeChannel(CHANNEL_ID, kp, options) };
+  }
+
+  it("reports an unreadable bill instead of paying the whole commitment", async () => {
+    const { close, closes } = closing(new Error("down"));
+    await expect(close()).rejects.toThrow(/503/);
+    expect(closes).toEqual([]);
+  });
+  it("signs a small shortfall, but not a large one", async () => {
+    const small = closing({ billedUnits: "72" });
+    await small.close();
+    expect(small.closes[0]!.finalCommitmentUnits).toBe("72");
+    const large = closing({ billedUnits: "1000001" });
+    await expect(large.close()).rejects.toThrow(/Refusing to sign/);
+    await large.close({ maxShortfallUnits: 2_000_000n });
+    expect(large.closes).toHaveLength(1);
+  });
+  it("signs the new total when the bill rose in the meantime", async () => {
+    const { close, closes } = closing({ billedUnits: "5" }, { billedUnits: "9" });
+    await close();
+    expect(closes.map((c) => c.finalCommitmentUnits)).toEqual(["5", "9"]);
+  });
+  it("treats closing twice as success", async () => {
+    const { close, closes } = closing({ status: "CLOSED", withdrawnUnits: "9" });
+    expect(await close()).toMatchObject({ alreadyClosed: true, withdrawnUnits: "9" });
+    expect(closes).toEqual([]);
+  });
+});
+
 describe("default spend cap follows the request's own price", () => {
   const cheap = { id: "cheap", inputPriceUnitsPer1M: "1500000", outputPriceUnitsPer1M: "6000000" };
 

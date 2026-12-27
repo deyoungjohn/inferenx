@@ -148,6 +148,7 @@ describe("@inferenx/sdk-client external integrations", () => {
       network: "testnet",
       channelId: CHANNEL_ID,
       commitmentSecret: commitmentKp.secret(),
+      defaultModel: "openai/gpt-4o-mini",
       client,
     });
 
@@ -171,6 +172,19 @@ describe("@inferenx/sdk-client external integrations", () => {
     expect(chatRes.success).toBe(true);
     expect(chatRes.text.length).toBeGreaterThan(0);
     expect(chatRes.data?.receiptVerified).toBe(true);
+
+    // The way ElizaOS calls it: (runtime, message, state, options, callback)
+    const replies: unknown[] = [];
+    const message = { content: { text: "Say hello", source: "discord" } };
+    const viaEliza = await chatAction.handler({}, message, undefined, {}, async (r: unknown) => {
+      replies.push(r);
+    });
+    expect(viaEliza.success).toBe(true);
+    expect(replies).toEqual([{ text: viaEliza.text, actions: ["INFERENX_CHAT"] }]);
+    const wrongModel = await chatAction.handler({}, message, undefined, {
+      parameters: { model: "no/such-model" },
+    });
+    expect(wrongModel.text).toContain("MODEL_NOT_FOUND");
 
     const closeAction = plugin.actions.find((a) => a.name === "INFERENX_CLOSE_CHANNEL")!;
     const closeRes = await closeAction.handler({});

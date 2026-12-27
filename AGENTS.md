@@ -34,6 +34,7 @@ Inferenx is built for autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, headl
 - `packages/web` — React + Vite + Tailwind v4 web app (Landing, Docs, Public `/explorer`, Overview, Playground, Models, Channels with browser-native unilateral dispute exit, Settings, Stellar Wallets Kit + 1-click Testnet ephemeral session).
 - `contracts/scripts` — Reproducible build and deployment scripts for `stellar-experimental/one-way-channel` (`build-wasm.sh`, `deploy-factory.sh`).
 - `scripts/live-e2e.ts` — Full on-chain Testnet & Mainnet end-to-end verification script (`open [--sponsored]` → Mode A stream + receipt verification → `status` → `settle` → `close`).
+- `scripts/verify-bugs/` — Bug verification suite (`pnpm run verify:bugs [--testnet|--mainnet|--before]`): repeats every bug found in testing against the gateway, SDK, CLI and MCP servers, and can show each one in the old code. When you fix a bug, add a check there and confirm it with `--before`.
 - `scripts/verify-dispute-and-multimodal.ts` — Single-command judge verification script (`pnpm run verify:dispute --testnet|--mainnet [--sponsored]`) proving live multimodal image metering + unilateral `close_start()` / `refund()` dispute resolution.
 
 ## Toolchain & Verification Commands

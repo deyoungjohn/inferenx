@@ -37,7 +37,9 @@
     "checkout": "tsx packages/cli/src/stellar-checkout.ts",
     "agent": "tsx packages/cli/src/bin.ts agent",
     "plugin:install": "bash scripts/install-stellar-plugin.sh",
-    "verify:dispute": "tsx scripts/verify-dispute-and-multimodal.ts"
+    "verify:dispute": "tsx scripts/verify-dispute-and-multimodal.ts",
+    "verify:bugs": "pnpm run --silent build:packages && tsx scripts/verify-bugs/index.ts",
+    "build:packages": "pnpm -r --silent --filter !./packages/web run build"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

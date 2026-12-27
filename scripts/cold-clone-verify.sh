@@ -13,7 +13,7 @@ for arg in "$@"; do
     --testnet) RUN_TESTNET=1 ;;
     -h|--help)
       echo "Usage: bash scripts/cold-clone-verify.sh [--testnet]"
-      echo "  --testnet   Also run zero-secret live Testnet E2E (Friendbot + verify:dispute + e2e:live)"
+      echo "  --testnet   Also run zero-secret live Testnet E2E (Friendbot + verify:bugs + verify:dispute + e2e:live)"
       exit 0
       ;;
     *)
@@ -38,6 +38,7 @@ pnpm install --frozen-lockfile
 pnpm run build
 pnpm run typecheck
 pnpm test
+pnpm run verify:bugs
 pnpm audit --prod --audit-level=high
 
 echo ""
@@ -85,6 +86,7 @@ rm -f /tmp/inferenx_probe_body
 echo ""
 if [ "$RUN_TESTNET" -eq 1 ]; then
   echo "=== [5/5] Running Zero-Secret Live Testnet On-Chain Verification ==="
+  pnpm run verify:bugs --testnet --skip-local
   pnpm run verify:dispute --testnet
   pnpm run e2e:live -- --testnet
 else

@@ -135,6 +135,14 @@ pnpm test
 ./contracts/scripts/build-agent-wallet.sh
 ```
 
+### Verify Every Fixed Bug
+We logged each bug we found in testing. One command repeats the steps that caused them and shows what happens now, for the gateway, SDK, CLI and MCP servers. Details are in [`scripts/verify-bugs`](scripts/verify-bugs/README.md), with a [recorded Testnet run](scripts/verify-bugs/RESULTS-testnet.md).
+```bash
+pnpm run verify:bugs             # 41 local checks, 1 minute, no network
+pnpm run verify:bugs --before    # the same checks on the old code: 37 bugs show up
+pnpm run verify:bugs --testnet   # plus 17 live checks, funds itself, 5 minutes
+```
+
 ### Live On-Chain E2E Verification
 ```bash
 # 1. Full Testnet MPP E2E (auto-funds via Friendbot)

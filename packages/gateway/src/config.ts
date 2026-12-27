@@ -28,6 +28,7 @@ export interface GatewayConfig {
   corsAllowedOrigins: string[];
   trustProxy: "caddy" | "cloudflare" | "none";
   rateLimitMaxPerMinute: number;
+  commitRateLimitMaxPerMinute: number;
   maxChannelDepositUnits: bigint;
   minRefundWaitingPeriodLedgers: number;
   priceMarkupBps: bigint;
@@ -227,6 +228,10 @@ export function loadGatewayConfig(
             ? "caddy"
             : "none",
     rateLimitMaxPerMinute: Math.max(10, Number(env.RATE_LIMIT_MAX_PER_MINUTE ?? "120")),
+    commitRateLimitMaxPerMinute: Math.max(
+      10,
+      Number(env.COMMIT_RATE_LIMIT_MAX_PER_MINUTE ?? "600"),
+    ),
     maxChannelDepositUnits: BigInt(env.MAX_CHANNEL_DEPOSIT_UNITS ?? "50000000"),
     minRefundWaitingPeriodLedgers,
     priceMarkupBps,

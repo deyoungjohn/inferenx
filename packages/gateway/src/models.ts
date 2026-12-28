@@ -9,6 +9,8 @@ export interface InternalModelConfig {
   supportsStreaming: boolean;
   /** The provider says this model thinks before answering unless told otherwise. */
   reasonsByDefault?: boolean;
+  /** The provider charges more for audio than for text. We bill one input price, so audio is refused. */
+  audioCostsMore?: boolean;
 }
 
 /**
@@ -27,6 +29,7 @@ export const FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M = 200_000n;
 export const DENIED_DYNAMIC_MODEL_IDS = new Set<string>(["openrouter/auto"]);
 
 /**
+ * Used only while OpenRouter's own list cannot be read, because models are retired without notice.
  * Built-in baseline OpenRouter model catalog with integer 7-decimal unit pricing per 1M tokens.
  * (1 USDC = 10_000_000n units; e.g. $0.15/1M = 1_500_000n units/1M)
  */
@@ -45,14 +48,6 @@ export const DEFAULT_MODELS: InternalModelConfig[] = [
     contextWindow: 200_000,
     inputPriceUnitsPer1M: 35_000_000n, // $3.50 / 1M input
     outputPriceUnitsPer1M: 175_000_000n, // $17.50 / 1M output
-    supportsStreaming: true,
-  },
-  {
-    id: "google/gemini-2.5-flash",
-    provider: "openrouter",
-    contextWindow: 1_000_000,
-    inputPriceUnitsPer1M: 3_500_000n, // $0.35 / 1M input
-    outputPriceUnitsPer1M: 12_000_000n, // $1.20 / 1M output
     supportsStreaming: true,
   },
   {
@@ -195,6 +190,9 @@ interface OpenRouterModelsResponse {
       completion?: string | number;
       request?: string | number;
       image?: string | number;
+      audio?: string | number;
+      /** Other prices for long prompts, or at some times of the day. */
+      overrides?: Array<{ prompt?: string | number; completion?: string | number }>;
       web_search?: string | number;
       internal_reasoning?: string | number;
     };
@@ -263,16 +261,14 @@ export class ModelCatalog {
         let inputPrice: bigint;
         let outputPrice: bigint;
         try {
-          inputPrice = usdPerTokenToUnitsPer1M(
-            item.pricing?.prompt,
-            FREE_MODEL_RELAY_INPUT_UNITS_PER_1M,
-            this.markupBps,
-          );
-          outputPrice = usdPerTokenToUnitsPer1M(
-            item.pricing?.completion,
-            FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M,
-            this.markupBps,
-          );
+          // We offer one price per model, so it has to be the highest that can apply.
+          const tiers = [item.pricing, ...(Array.isArray(item.pricing?.overrides) ? item.pricing.overrides : [])];
+          const highest = (field: "prompt" | "completion", floor: bigint) =>
+            tiers
+              .map((tier) => usdPerTokenToUnitsPer1M(tier?.[field], floor, this.markupBps))
+              .reduce((a, b) => (b > a ? b : a));
+          inputPrice = highest("prompt", FREE_MODEL_RELAY_INPUT_UNITS_PER_1M);
+          outputPrice = highest("completion", FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M);
           if (item.pricing?.internal_reasoning !== undefined && item.pricing?.internal_reasoning !== null) {
             const reasoningNum = parseNonNegativePriceNumber(item.pricing.internal_reasoning);
             if (reasoningNum === null) continue;
@@ -301,6 +297,7 @@ export class ModelCatalog {
           inputPriceUnitsPer1M: inputPrice,
           outputPriceUnitsPer1M: outputPrice,
           supportsStreaming: true,
+          audioCostsMore: (parseNonNegativePriceNumber(item.pricing?.audio) ?? 0) > promptNum,
           reasonsByDefault: Boolean(
             item.reasoning?.mandatory || item.reasoning?.default_enabled,
           ),
@@ -317,11 +314,9 @@ export class ModelCatalog {
     if (this.liveMap.size === 0) {
       return Array.from(this.staticMap.values());
     }
-    const merged = new Map<string, InternalModelConfig>(this.staticMap);
-    for (const [id, m] of this.liveMap.entries()) {
-      merged.set(id, m);
-    }
-    return Array.from(merged.values());
+    // The built-in models come first, but only those that OpenRouter still has.
+    const first = [...this.staticMap.keys()].flatMap((id) => this.liveMap.get(id) ?? []);
+    return [...new Set([...first, ...this.liveMap.values()])];
   }
 
   async resolveModel(modelId: string): Promise<InternalModelConfig | undefined> {
@@ -340,7 +335,7 @@ export class ModelCatalog {
 
     const refreshedLiveHit = this.liveMap.get(trimmed);
     if (refreshedLiveHit) return refreshedLiveHit;
-    if (staticHit) return staticHit;
+    if (staticHit && this.liveMap.size === 0) return staticHit;
 
     // The catalog could not be read, so a `:free` model may still exist. Once it has been read, a
     // model missing from it does not.

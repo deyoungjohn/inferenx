@@ -36,6 +36,8 @@ interface LocalOptions {
   /** What OpenRouter streams, in place of the simulated model. */
   openRouter?: string;
   drain?: unknown;
+  /** The model list of OpenRouter, in place of our built-in one. */
+  openRouterModels?: unknown[];
 }
 
 /** A real gateway in this process with one open channel of 5 XLM. */
@@ -117,6 +119,9 @@ async function local(code: Code, options: LocalOptions = {}) {
     receiptSigner: gatewayKey,
     upstream,
     drain: options.drain as never,
+    ...(options.openRouterModels
+      ? { modelCatalog: new G.ModelCatalog({ enableLiveOpenRouter: true, fetchImpl: async () => Response.json({ data: options.openRouterModels }) }) }
+      : {}),
   });
   const request = async (path: string, init?: RequestInit) => {
     if (options.latencyMs) await sleep(options.latencyMs * (0.5 + Math.random()));
@@ -1018,6 +1023,46 @@ export const localChecks: Array<Check<Code>> = [
       } finally {
         restore();
       }
+    },
+  },
+  {
+    id: "G22",
+    area: "Gateway",
+    title: "Models that OpenRouter has retired are not offered",
+    seenIn: "0.1.13",
+    bug: "a built-in list kept two retired models on offer, and every request to them failed without a reason",
+    run: async (code) => {
+      const h = await local(code, { openRouterModels: [{ id: "openai/gpt-4o-mini", pricing: { prompt: "0.00000015", completion: "0.0000006" } }] });
+      const { data } = (await (await h.app.request("/v1/models")).json()) as { data: Array<{ id: string }> };
+      const ids = data.map((m) => m.id);
+      must(ids.length === 1 && ids[0] === "openai/gpt-4o-mini", `offered ${ids.join(", ")}`);
+      const res = await h.app.request(
+        "/v1/chat/completions",
+        h.signed("/v1/chat/completions", JSON.stringify({ model: EXPENSIVE, messages: [{ role: "user", content: "hi" }] })),
+      );
+      must(res.status === 404, `a retired model answered with status ${res.status}`);
+      return "only what OpenRouter lists is offered, and the rest is answered with MODEL_NOT_FOUND";
+    },
+  },
+  {
+    id: "G23",
+    area: "Gateway",
+    title: "Audio is refused by models that charge more for it than for text",
+    seenIn: "0.1.13",
+    bug: "audio was billed at the text price, up to 1,000 times below what the gateway pays",
+    run: async (code) => {
+      const pricing = { prompt: "0.0000001", completion: "0.0000003" };
+      const h = await local(code, { openRouterModels: [{ id: "test/dear-audio", pricing: { ...pricing, audio: "0.0001" } }, { id: "test/audio", pricing }] });
+      const ask = async (model: string, audio: boolean) => {
+        const content = audio ? [{ type: "input_audio", input_audio: { data: "UklGRg==", format: "wav" } }] : "hi";
+        const res = await h.app.request("/v1/chat/completions", h.signed("/v1/chat/completions", JSON.stringify({ model, messages: [{ role: "user", content }] })));
+        return ((await res.json()) as { error?: string }).error;
+      };
+      const refused = await ask("test/dear-audio", true);
+      must(refused === "AUDIO_NOT_SUPPORTED", `the answer was ${refused ?? "sold"}`);
+      must((await ask("test/dear-audio", false)) !== refused, "text was refused too");
+      must((await ask("test/audio", true)) !== refused, "audio at the text price was refused too");
+      return "audio is refused before anything is billed; text, and audio at the text price, go through";
     },
   },
   // ---------------------------------------------------------------- SDK

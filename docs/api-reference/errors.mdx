@@ -14,6 +14,7 @@ Errors are JSON with an `error` code, and usually a `message` for people.
 | `CHANNEL_CLOSING`, `CHANNEL_NOT_OPEN` | 409 | Open a new channel |
 | `COST_LIMIT_TOO_LOW` | 400 | Raise `max_cost_units`, or shorten the prompt. Nothing was billed |
 | `TESTNET_FREE_MODELS_ONLY` | 403 | Use a model that ends in `:free` |
+| `AUDIO_NOT_SUPPORTED` | 400 | The model has a separate price for audio. Use another one that accepts audio |
 | `MODEL_NOT_FOUND` | 404 | Take an ID from `/v1/models` |
 | `DEPOSIT_EXCEEDS_CAP` | 400 | Deposit 5 units or less |
 | `UNTRUSTED_CHANNEL_CONTRACT`, `RECIPIENT_MISMATCH` | 4xx | Open the channel with the values from `/health` |

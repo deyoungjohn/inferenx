@@ -1468,6 +1468,18 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
+    const hasAudio = body.messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "input_audio"));
+    if (model.audioCostsMore && hasAudio) {
+      return c.json(
+        {
+          error: "AUDIO_NOT_SUPPORTED",
+          model: model.id,
+          message: "This model has a separate price for audio, which this gateway does not offer. Use another model that accepts audio.",
+        },
+        400,
+      );
+    }
+
     const modeHeader = c.req.header("x-mpp-mode")?.toLowerCase();
     const mode: "stream-checkpoint" | "turn-based" =
       modeHeader === "stream-checkpoint" ? "stream-checkpoint" : "turn-based";

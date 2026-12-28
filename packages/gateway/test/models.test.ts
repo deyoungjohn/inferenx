@@ -70,4 +70,12 @@ describe("Dynamic OpenRouter ModelCatalog & pricing conversion", () => {
     expect(resolved!.id).toBe("nvidia/nemotron-3.5-super-vl:free");
     expect(resolved!.outputPriceUnitsPer1M).toBe(FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M);
   });
+
+  it("uses the highest price of a model that has several", async () => {
+    const pricing = { prompt: "0.0000001", completion: "0.0000004", overrides: [{ min_prompt_tokens: 32000, prompt: "0.0000003", completion: "0.0000004" }, { prompt: "0.0000002", completion: "0.0000012" }] };
+    const catalog = new ModelCatalog({ enableLiveOpenRouter: true, fetchImpl: async () => Response.json({ data: [{ id: "a/tiered", pricing }] }) });
+    const model = await catalog.resolveModel("a/tiered");
+    expect(model!.inputPriceUnitsPer1M).toBe(3_000_000n);
+    expect(model!.outputPriceUnitsPer1M).toBe(12_000_000n);
+  });
 });

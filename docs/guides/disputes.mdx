@@ -1,0 +1,32 @@
+---
+title: Take your money back alone
+sidebarTitle: Refund without the gateway
+description: What to do when a gateway is gone or refuses to close.
+icon: undo-2
+---
+
+Closing a channel together with the gateway takes seconds. If the gateway does not answer, the contract lets you leave alone.
+
+```bash Terminal
+npx -y @inferenx/cli dispute --wait
+```
+
+<Steps>
+  <Step title="Announce">
+    The command calls `close_start` on the contract, from the account that opened the channel.
+  </Step>
+  <Step title="Wait">
+    The gateway gets time to claim what you signed. That is about one minute on Testnet, and one day (17,280 ledgers) on Mainnet.
+  </Step>
+  <Step title="Withdraw">
+    `refund` returns everything that is left. With `--wait` the command does this by itself. Without it, run `dispute` again after the period.
+  </Step>
+</Steps>
+
+You can do the same in the web app, under **Channels**, **Emergency exit**.
+
+We did this on Mainnet: [the dispute and its refund a day later](https://github.com/deyoungjohn/inferenx/blob/main/scripts/verify/results/mainnet-dispute.md).
+
+<Warning>
+  The gateway may claim the smallest total you signed that covers its bill. Our clients sign a little at a time, so that is never much more. Do not sign a large amount in advance.
+</Warning>

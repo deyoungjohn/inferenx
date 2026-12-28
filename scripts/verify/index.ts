@@ -9,9 +9,9 @@ import { execFileSync, spawn } from "node:child_process";
 import { arch, cpus, platform } from "node:os";
 import { join, relative } from "node:path";
 import { writeFileSync } from "node:fs";
-import { Horizon, Keypair } from "@stellar/stellar-sdk";
+import { Keypair } from "@stellar/stellar-sdk";
 import { GATEWAY_XLM, LocalGateway, RELAY_USDC } from "../gateway/local.js";
-import { spendableXlm } from "../lib/horizon.js";
+import { horizonServer, spendableXlm } from "../lib/horizon.js";
 import { ownContracts } from "../lib/own-stack.js";
 import { terminalColumns, wrap } from "../lib/wrap.js";
 import { c, CANNOT_RUN, REPO_ROOT } from "./adversarial/core.js";
@@ -46,6 +46,7 @@ const SUITES: Suite[] = [
   },
   { id: "payments", group: "Product", title: "Real payments to x402 and MPP servers", commands: live("verify/payments.ts") },
   { id: "python", group: "Product", title: "Python client on a real channel", commands: live("verify/python-client.ts") },
+  { id: "action", group: "Product", title: "GitHub Action: a question, a pull request review and a cost limit", commands: live("verify/action.ts") },
   {
     id: "unit",
     group: "Code",
@@ -218,7 +219,7 @@ ${results.map((r) => `## ${r.id}\n\n<details><summary>${r.title}</summary>\n\n\`
 /** Better to say so now than to fail in the middle. The amounts include what is only lent. */
 async function checkFunds(ids: string[], localGateway: boolean): Promise<void> {
   const funder = Keypair.fromSecret(process.env.INFERENX_FUNDER_SECRET!.trim()).publicKey();
-  const account = await new Horizon.Server("https://horizon.stellar.org").loadAccount(funder);
+  const account = await horizonServer("mainnet").loadAccount(funder);
   const usdc = Number(
     account.balances.find((b) => "asset_issuer" in b && b.asset_code === "USDC" && b.asset_issuer.startsWith("GA5ZSEJY"))?.balance ?? 0,
   );
@@ -273,16 +274,16 @@ async function main(): Promise<number> {
     let result = await run(suite, commands, gateway?.url);
     // The other steps of a script can fail because of it, so one fault is enough to start over.
     if (result.outcome !== "pass" && /^RPC /m.test(result.output)) {
-      console.log(c.warn(`A Stellar RPC node failed during ${suite.id}. Running this suite once more.`));
+      console.log(c.warn(`A public Stellar server failed during ${suite.id}. Running this suite once more.`));
       const first = result;
       result = await run(suite, commands, gateway?.url);
       const why = first.output.match(/^RPC .*(?:\n {6,}.*)*/m)![0];
-      result.output = `This is the second attempt. A Stellar RPC node failed during the first:\n${why}\n\n${result.output}`;
+      result.output = `This is the second attempt. A public Stellar server failed during the first:\n${why}\n\n${result.output}`;
       result.seconds += first.seconds;
     }
     results.push(result);
     const line = `${suite.id}: ${checks(result)} passed in ${time(result.seconds)}`;
-    console.log({ pass: c.okBold(`PASS ${line}`), fail: c.err(`FAIL ${line}`), rpc: c.warn(`RPC  ${line}. A Stellar RPC node failed twice, which is not a fault of Inferenx`), skip: c.warn(`SKIP ${suite.id}: ${result.output.trim().split("\n").at(-1)}`) }[result.outcome]);
+    console.log({ pass: c.okBold(`PASS ${line}`), fail: c.err(`FAIL ${line}`), rpc: c.warn(`RPC  ${line}. A public Stellar server failed twice, which is not a fault of Inferenx`), skip: c.warn(`SKIP ${suite.id}: ${result.output.trim().split("\n").at(-1)}`) }[result.outcome]);
     if (result.outcome === "fail" && flags.has("--quiet")) console.log(result.output.split("\n").slice(-25).join("\n"));
   }
   const seconds = (Date.now() - started) / 1000;

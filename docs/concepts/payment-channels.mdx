@@ -1,0 +1,29 @@
+---
+title: Payment channels
+description: The contract that holds the deposit.
+icon: git-merge
+---
+
+A channel is one small contract on Stellar that holds one deposit. Inferenx uses Stellar's `one-way-channel`: money can only move from the agent to the gateway, or back to the agent.
+
+| Function | Who calls it | Effect |
+| :--- | :--- | :--- |
+| `open` | Agent, through the factory | Creates the channel with a deposit |
+| `top_up` | Agent | Adds money |
+| `settle` | Gateway | Takes what was signed so far, and the channel stays open |
+| `close` | Gateway | Takes what was signed, returns the rest |
+| `close_start` | Agent | Announces an exit without the gateway |
+| `refund` | Agent | Returns the rest after the waiting period |
+
+## Cumulative totals
+
+Each signature is for the total so far, not for one payment. If you signed 100, then 250, the gateway can take 250, not 350. Only the newest matters, so there is nothing to add up on chain and nothing to use twice.
+
+## Two ways to pay
+
+- **Checkpoints** (`X-MPP-Mode: stream-checkpoint`): the client signs a small amount at the start and more while the answer streams. All our clients use this.
+- **Turn-based**: the client signs the highest possible cost before the request. What is not used stays in the channel for the next one.
+
+## Which contracts are trusted
+
+The gateway checks that a channel runs the known contract code and names the gateway as receiver. The clients deposit only through known factories, so a fake gateway cannot send you to a contract of its own. The addresses are under [Contracts](/resources/contracts).

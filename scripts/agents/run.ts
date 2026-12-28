@@ -4,7 +4,7 @@ import "../lib/wrap.js";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { Asset, Horizon, Keypair, Operation } from "@stellar/stellar-sdk";
+import { Asset, type Horizon, Keypair, Operation } from "@stellar/stellar-sdk";
 import { createPalette, sanitizeTerminalText } from "../../packages/cli/dist/colors.js";
 import { loadGatewayConfig, RpcChainChannelService } from "../../packages/gateway/dist/index.js";
 import {
@@ -13,7 +13,7 @@ import {
   InferenxClient,
   transferFromSmartWallet,
 } from "../../packages/sdk-client/dist/index.js";
-import { spendableXlm, submitOperation } from "../lib/horizon.js";
+import { horizonServer, spendableXlm, submitOperation } from "../lib/horizon.js";
 import { formatBaseUnitsToDecimal } from "../../packages/shared/dist/index.js";
 
 export const c = createPalette();
@@ -73,7 +73,7 @@ export class Run {
   constructor(readonly options: RunOptions) {
     this.mainnet = options.network === "mainnet";
     this.gatewayUrl = options.gatewayUrl ?? `https://${this.mainnet ? "" : "testnet-"}api.inferenx.incepture.dev`;
-    this.horizon = new Horizon.Server(`https://horizon${this.mainnet ? "" : "-testnet"}.stellar.org`);
+    this.horizon = horizonServer(this.options.network);
     this.client = new InferenxClient({ gatewayUrl: this.gatewayUrl, network: options.network });
     if (options.askForFunds) {
       this.dir = join(homedir(), ".inferenx-agents", options.network);
@@ -359,6 +359,8 @@ export class Run {
         NODE_ENV: "development",
         CHAIN_NETWORK: this.options.network,
         GATEWAY_RECIPIENT_PUBLIC_KEY: this.health.gatewayRecipientPublicKey,
+        PAID_RPC_URL: this.rpc.rpcUrl,
+        CHAIN_RPC_URL: this.rpc.fallbackRpcUrl,
       }),
     );
     let paid = -1n;

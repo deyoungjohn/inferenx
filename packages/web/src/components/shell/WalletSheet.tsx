@@ -367,7 +367,16 @@ export function WalletSheet({
         assetCode: selectedAssetObj?.code,
         initialDepositUnits: parsedDepositUnits,
         signTransaction: session.mode === "ephemeral" ? undefined : signWithChainWallet,
+        onOpened: (opened) =>
+          onSessionChange({
+            ...session,
+            channelId: opened.channelId,
+            commitmentPublicKey: opened.commitmentPublicKey,
+            commitmentSecret: opened.commitmentSecret,
+            network: opened.network,
+          }),
       });
+      // Again, now that the gateway knows the channel and can show its balance.
       onSessionChange({
         ...session,
         channelId: result.channelId,
@@ -839,7 +848,7 @@ export function WalletSheet({
                   Paste a channel contract opened via CLI or SDK.
                 </p>
                 <a
-                  href="/docs#quickstart"
+                  href="/docs/quickstart"
                   className="inline-flex shrink-0 items-center gap-1 text-[11px] text-link hover:underline"
                 >
                   Open via CLI <ExternalLink className="h-3 w-3" />

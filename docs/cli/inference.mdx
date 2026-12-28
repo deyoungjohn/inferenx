@@ -1,0 +1,34 @@
+---
+title: Model commands
+description: Chat, images and the model list.
+icon: message-square
+---
+
+## Chat
+
+```bash Terminal
+npx -y @inferenx/cli chat "Write a haiku about ledgers"
+npx -y @inferenx/cli chat "What is in this picture?" --image-url https://example.com/photo.jpg
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `--model <id>` | The model. The default is a free one on Testnet and `openai/gpt-4o-mini` on Mainnet |
+| `--max-tokens <n>` | Longest answer |
+| `--max-cost-units <n>` | Most this answer may cost. 10000000 units are 1 USDC or 1 XLM |
+| `--image-url <url>` | Send an image along |
+
+## Image
+
+```bash Terminal
+npx -y @inferenx/cli image "A lighthouse at dusk" --out lighthouse.png
+```
+
+## Models
+
+```bash Terminal
+npx -y @inferenx/cli models --limit 50
+npx -y @inferenx/cli image-models
+```
+
+Prices are per million tokens, or per image.

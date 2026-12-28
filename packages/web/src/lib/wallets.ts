@@ -350,10 +350,8 @@ export async function signWithChainWallet(params: {
  * Claim 10,000 Testnet NATIVE from Testnet Faucet for any Testnet public key.
  */
 export async function claimTestnetFaucet(publicKey: string): Promise<void> {
-  const faucetUrl = (import.meta.env.VITE_FAUCET_URL as string | undefined)?.trim();
-  if (!faucetUrl) {
-    throw new Error("Missing VITE_FAUCET_URL in packages/web/.env.");
-  }
+  const faucetUrl =
+    (import.meta.env.VITE_FAUCET_URL as string | undefined)?.trim() || "https://friendbot.stellar.org";
   const res = await fetch(
     `${faucetUrl.replace(/\/+$/, "")}/?addr=${encodeURIComponent(publicKey)}`,
   );

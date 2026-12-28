@@ -1,0 +1,50 @@
+---
+title: Give an agent its own wallet
+sidebarTitle: Agent wallet
+description: A smart account that enforces a budget, even if the agent is hijacked.
+icon: wallet
+---
+
+With an ordinary account, whoever holds the key can send everything. The agent wallet is a Stellar contract with two keys. The **owner** key, which is yours, sets the rules. The **agent** key can only do what the rules allow:
+
+- spend up to a daily budget for each asset, and up to a maximum per payment
+- pay only approved receivers, with approved assets
+- open channels only through the approved factory
+
+A new asset has a budget of zero until you set one.
+
+## Create one
+
+In the [web app](https://inferenx.incepture.dev/app/wallet), or with the CLI:
+
+```bash Terminal
+npx -y @inferenx/cli wallet deploy --network testnet --faucet \
+  --daily-budget 5.0 --max-tx 3.0 --fund 5.0
+```
+
+Then let an agent pay from it:
+
+```bash Terminal
+npx -y @inferenx/cli agent run "Summarize this folder" --network testnet --use-wallet
+```
+
+## See the rules hold
+
+```bash Terminal
+npx -y @inferenx/cli wallet verify-limits --network testnet
+```
+
+This simulates three attacks with the agent's key against the real contract. Each must fail with the contract's own error: a receiver that is not approved, a payment over the maximum, and a change to the rules.
+
+## Manage it
+
+| Command | Effect |
+| :--- | :--- |
+| `wallet status` | Budget, what was spent today, receivers and balances |
+| `wallet set-budget <C...> --amount 2.0` | Change the daily budget |
+| `wallet approve-merchant <C...> <G...>` | Allow a receiver |
+| `wallet pause <C...>` | Stop the agent at once |
+
+<Warning>
+  The wallet contract is ours and has not been audited. Keep small amounts in it.
+</Warning>

@@ -489,7 +489,11 @@ export class RpcChainChannelService implements ChainChannelService {
   >();
 
   constructor(private readonly config: GatewayConfig) {
-    this.servers = [...new Set([config.paidRpcUrl, config.rpcUrl].filter(Boolean))].map((url) => new rpc.Server(url));
+    this.servers = [...new Set([config.paidRpcUrl, config.rpcUrl].filter(Boolean))].map((url) => {
+      // Plain HTTP only for a node or gateway on this computer.
+      const { protocol, hostname } = new URL(url);
+      return new rpc.Server(url, { allowHttp: protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(hostname) });
+    });
   }
 
   /**

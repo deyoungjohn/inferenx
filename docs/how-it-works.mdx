@@ -1,0 +1,43 @@
+---
+title: How Inferenx works
+description: One deposit, many small signatures, one settlement.
+icon: workflow
+---
+
+<Steps>
+  <Step title="Your agent opens a channel">
+    It calls Stellar's channel factory contract with a deposit, the gateway's address, a new key for this channel, and a waiting period for refunds. The money now sits in a contract that only pays the gateway what your key signs.
+  </Step>
+  <Step title="It asks for an answer">
+    The request is the same as for OpenAI, with the channel's ID and a signature in the headers. The signature covers the path and the body, and works once.
+  </Step>
+  <Step title="It pays while the answer streams">
+    Every so often the gateway sends a checkpoint with the new total. The client checks it against the tokens it received and signs that total. A signature costs nothing and replaces the one before. If the client stops signing, the answer stops.
+  </Step>
+  <Step title="It gets a receipt">
+    The last event holds the model, the tokens and the exact cost, signed by the gateway.
+  </Step>
+  <Step title="The channel closes">
+    The contract pays the last signed total to the gateway and the remainder to your agent, in one transaction.
+  </Step>
+</Steps>
+
+## Why not pay for each request on chain?
+
+A chain transaction per request adds seconds and a fee, and you have to agree on a price before the answer exists. A channel needs two transactions however many requests you make, and the price is what the answer turned out to cost.
+
+## Who holds what
+
+| Key | Who has it | What it can do |
+| :--- | :--- | :--- |
+| Funding key | You | Open, top up, dispute and withdraw |
+| Channel key | Your agent | Sign payments from this one channel |
+| Gateway key | The gateway | Settle or close with your signatures, and sign receipts |
+
+An agent needs only the channel key. If it leaks, the most anyone can lose is what is left in that channel.
+
+## If something goes wrong
+
+- **The gateway goes offline.** Start a dispute from your account, wait for the refund period, and withdraw. See [Take your money back alone](/guides/disputes).
+- **The gateway asks for too much.** The client compares every total with what it received and refuses to sign.
+- **Your client crashes.** The gateway stops when the connection is cut, and bills only what it wrote. The channel stays open for later.

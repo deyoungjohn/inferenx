@@ -1,0 +1,31 @@
+---
+title: Ready-made agent
+description: Give it a goal and a folder. It reads, thinks, writes a report, and pays for its own inference.
+icon: bot
+---
+
+```bash Terminal
+npx -y @inferenx/cli agent run "Summarize this project and list its three biggest risks" \
+  --network testnet --faucet --workspace . --out report.md
+```
+
+The agent opens a channel, works through the goal with its tools, writes `report.md`, and closes the channel. The report ends with every receipt and links to the transactions.
+
+It can list, read and search files in the workspace folder, and look up live Stellar data. It cannot change your files or run commands.
+
+## Options
+
+| Option | Meaning | Default |
+| :--- | :--- | :--- |
+| `--workspace <dir>` | The folder it may read | Current folder |
+| `--out <file.md>` | Where the report goes | `inferenx-agent-report.md` |
+| `--max-spend <amount>` | Most it may spend in total | 0.20 on Mainnet, 2.0 on Testnet |
+| `--deposit <amount>` | What it puts in the channel | 0.20 on Mainnet, 1.0 on Testnet |
+| `--max-steps <n>` | Most rounds of thinking and tools | 6 |
+| `--model <id>` | Model for the work and the report | Network default |
+| `--planner-model <id>` | A cheaper model for the steps in between | Same as `--model` |
+| `--wallet <C...>` | Pay from an [agent wallet](/guides/agent-wallet) | |
+| `--allow-image` | Let it generate images | Off |
+| `--keep-open` | Leave the channel open afterwards | Off |
+
+To use a channel you already have, set `INFERENX_AGENT_TOKEN` to its [agent token](/concepts/agent-tokens).

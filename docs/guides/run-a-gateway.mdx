@@ -1,0 +1,44 @@
+---
+title: Run your own gateway
+description: The gateway is open source. Start one on your computer, or deploy it.
+icon: server
+---
+
+```bash Terminal
+git clone https://github.com/deyoungjohn/inferenx
+cd inferenx
+pnpm install
+pnpm run gateway
+```
+
+It listens on `http://127.0.0.1:8787`, creates its own Testnet account and accepts every asset. With `OPENROUTER_API_KEY` set, it uses your OpenRouter account. Without it, it buys its answers from our hosted gateway over a payment channel, so you need no key at all.
+
+Point any client at it:
+
+```bash Terminal
+npx -y @inferenx/cli open --faucet --network testnet --gateway http://127.0.0.1:8787
+```
+
+## With your own contracts
+
+```bash Terminal
+pnpm run reproduce --deploy-contracts
+```
+
+This asks for your OpenRouter key, creates a gateway key, deploys your own copy of all four contracts and runs every test on them. Add `--no-tests` to only keep the gateway running.
+
+## Deploy it
+
+`.env.example` in the repository lists every setting. The ones that matter most:
+
+| Setting | Meaning |
+| :--- | :--- |
+| `CHAIN_NETWORK` | `testnet` or `mainnet` |
+| `GATEWAY_SIGNER_SECRET_KEY` | The account that receives payments and signs receipts |
+| `OPENROUTER_API_KEY` | Where the models come from |
+| `PAID_RPC_URL` | Your own Stellar RPC node. The public one is then the fallback |
+| `MAX_CHANNEL_DEPOSIT_UNITS` | The largest channel you accept |
+
+<Warning>
+  The signing key on a Mainnet gateway receives real money. Keep it in your host's secret store and nowhere else.
+</Warning>

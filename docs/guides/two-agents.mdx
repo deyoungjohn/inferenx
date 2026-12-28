@@ -1,0 +1,27 @@
+---
+title: See two agents work
+description: One repairs a code library. The other writes a briefing from live data. Both pay for their inference.
+icon: users
+---
+
+```bash Terminal
+git clone https://github.com/deyoungjohn/inferenx
+cd inferenx
+pnpm install
+pnpm run agents
+```
+
+This runs on Testnet, funds itself and takes 2 to 4 minutes.
+
+| | The Engineer | The Analyst |
+| :--- | :--- | :--- |
+| Job | Repairs a billing library whose tests fail | Writes a treasury briefing from live Stellar data |
+| Done when | All 10 tests pass, and 11 checks that it never sees | Every number matches the data |
+| Pays from | An ordinary account | An agent wallet with a daily budget |
+| Uses | CLI, local proxy, tool calls, streaming | MCP server, SDK, image generation |
+
+At the end, the script adds up the signed receipts and compares them with what the contract paid, read from a public Stellar node. The two must match to the last unit.
+
+What the agents made is in `agent-output/testnet`: the repaired code, the briefing, and a page with a link to every transaction.
+
+With `--mainnet` it prints an address, waits for 5 XLM, spends a few cents and sends the rest back.

@@ -7,11 +7,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClientFactory } from "@a2a-js/sdk/client";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { Asset, Horizon, Keypair, Operation } from "@stellar/stellar-sdk";
+import { Asset, Keypair, Operation } from "@stellar/stellar-sdk";
 import { streamText } from "ai";
 import OpenAI from "openai";
 import { createInferenxOpenAICompatibleOptions } from "../../packages/sdk-client/dist/ai-sdk.js";
-import { submitOperation } from "../lib/horizon.js";
+import { horizonServer, submitOperation } from "../lib/horizon.js";
 import { Inconclusive, must, REPO_ROOT, sleep, type Check } from "./adversarial/core.js";
 import type { Live } from "./adversarial/live.js";
 import { extraFactories, ownContracts, walletFactory } from "../lib/own-stack.js";
@@ -58,7 +58,7 @@ const BUY = "0.12";
 /** Sells what is left of an asset, so that the next person can buy it. */
 async function giveBack(live: Live, asset: { code: string; issuer?: string }): Promise<void> {
   if (live.mainnet || !asset.issuer) return;
-  const horizon = new Horizon.Server("https://horizon-testnet.stellar.org");
+  const horizon = horizonServer("testnet");
   const { balances } = await horizon.loadAccount(live.funder.publicKey());
   const left = balances.find((b) => "asset_issuer" in b && b.asset_issuer === asset.issuer)?.balance ?? "0";
   if (!Number(left)) return;
@@ -84,7 +84,7 @@ async function giveBack(live: Live, asset: { code: string; issuer?: string }): P
 /** Testnet accounts buy the other assets on the Stellar exchange with free XLM. */
 async function acquire(live: Live, asset: { code: string; issuer?: string }): Promise<boolean> {
   if (!asset.issuer) return true;
-  const horizon = new Horizon.Server(`https://horizon${live.mainnet ? "" : "-testnet"}.stellar.org`);
+  const horizon = horizonServer(live.mainnet ? "mainnet" : "testnet");
   if (!live.mainnet) {
     const token = new Asset(asset.code, asset.issuer);
     await submitOperation(horizon, "testnet", live.funder as never, Operation.changeTrust({ asset: token }) as never);
@@ -110,12 +110,12 @@ async function acquire(live: Live, asset: { code: string; issuer?: string }): Pr
   return Number(held?.balance ?? 0) >= 0.1;
 }
 
-/** A red square, 64 by 64, and half a second of a 440 Hz tone. */
+/** A red square, 64 by 64, and two seconds of a 440 Hz tone. */
 const RED_SQUARE =
   "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsItw/dMZxQi+hcEKLNO+FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGBywLQTQDx3uY1cQAAAABJRU5ErkJggg==";
 function tone(): string {
   const rate = 16_000;
-  const samples = rate / 2;
+  const samples = rate * 2;
   const wav = Buffer.alloc(44 + samples * 2);
   wav.write("RIFF", 0);
   wav.writeUInt32LE(36 + samples * 2, 4);
@@ -144,8 +144,9 @@ async function firstAnswer(live: Live, models: string[], content: unknown[]): Pr
       if (r.content.trim()) return { model, text: r.content.trim() };
       problems.push(`${model}: empty answer (finish reason: ${r.finishReason ?? "none"})`);
     } catch (err) {
-      if (!(err instanceof Error) || !BUSY.test(err.message)) throw err;
-      problems.push(`${model}: busy`);
+      // The gateway reports a failing provider and bills nothing. Another model may still answer.
+      if (!(err instanceof Error) || !(BUSY.test(err.message) || /upstream/i.test(err.message))) throw err;
+      problems.push(`${model}: ${err.message.replace(/^Upstream stream error: /, "")}`);
     }
     await sleep(4_000);
   }

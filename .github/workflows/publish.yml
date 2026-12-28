@@ -1,0 +1,98 @@
+# Publishes the Python package to PyPI and the MCP server to the official MCP Registry, without any
+# stored secret: both accept GitHub's own proof of which repository and workflow is running.
+#
+# Publish the npm packages first, because the registry checks them. Then push the version tag:
+#   git tag v0.1.15 && git push origin v0.1.15
+#
+# PyPI needs one setup by the account's owner, at https://pypi.org/manage/account/publishing/ :
+#   project inferenx, owner deyoungjohn, repository inferenx, workflow publish.yml, environment pypi
+name: Publish
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "What to publish"
+        type: choice
+        options: [both, pypi, mcp-registry]
+        default: both
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: The tag, the npm manifests, server.json and the Python package must agree
+        run: |
+          node -e '
+            const { readFileSync } = require("node:fs");
+            const server = JSON.parse(readFileSync("server.json", "utf8"));
+            const found = {
+              "server.json": server.version,
+              "server.json package": server.packages[0].version,
+              "packages/mcp-server": JSON.parse(readFileSync("packages/mcp-server/package.json", "utf8")).version,
+              "python/pyproject.toml": /^version = "([^"]+)"/m.exec(readFileSync("python/pyproject.toml", "utf8"))[1],
+            };
+            if (process.env.GITHUB_REF_TYPE === "tag") found.tag = process.env.GITHUB_REF_NAME.slice(1);
+            console.log(found);
+            if (new Set(Object.values(found)).size > 1) {
+              console.log("::error::The versions differ. Run: pnpm run release:bump <version>");
+              process.exit(1);
+            }
+          '
+
+  pypi:
+    name: PyPI
+    needs: check
+    if: github.event_name == 'push' || inputs.target != 'mcp-registry'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/inferenx
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Test and build
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet build twine ./python
+          .venv/bin/python -m unittest discover -s python/tests
+          rm -rf python/build
+          .venv/bin/python -m build python -o dist
+          .venv/bin/twine check dist/*
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
+
+  mcp-registry:
+    name: MCP Registry
+    needs: check
+    if: github.event_name == 'push' || inputs.target != 'pypi'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PUBLISHER_VERSION: "v1.8.46"
+      PUBLISHER_SHA256: 545bee2f878d50c13eab426768d32d19c758e16be71a66a16ff26f5cc04c7508
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install the registry's publisher
+        run: |
+          curl -fsSL -o publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${PUBLISHER_SHA256}  publisher.tar.gz" | sha256sum --check
+          tar xzf publisher.tar.gz mcp-publisher
+      - name: Publish
+        run: |
+          ./mcp-publisher validate server.json
+          ./mcp-publisher wait-for-npm --timeout 10m server.json
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish server.json

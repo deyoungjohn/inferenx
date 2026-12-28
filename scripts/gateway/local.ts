@@ -10,10 +10,10 @@ import { createServer, type AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Asset, Horizon, Keypair, Networks, Operation } from "@stellar/stellar-sdk";
+import { Asset, type Horizon, Keypair, Networks, Operation } from "@stellar/stellar-sdk";
 import { InferenxClient } from "../../packages/sdk-client/dist/index.js";
 import { CHANNEL_HASH } from "../lib/contract-code.js";
-import { spendableXlm, submitOperations } from "../lib/horizon.js";
+import { horizonServer, spendableXlm, submitOperations } from "../lib/horizon.js";
 import { ownContracts } from "../lib/own-stack.js";
 import { startRelay, type Relay } from "./relay.js";
 
@@ -57,7 +57,7 @@ export class LocalGateway {
 
   constructor(private readonly options: LocalGatewayOptions) {
     this.mainnet = options.network === "mainnet";
-    this.horizon = new Horizon.Server(`https://horizon${this.mainnet ? "" : "-testnet"}.stellar.org`);
+    this.horizon = horizonServer(this.options.network);
     this.hosted = `https://${this.mainnet ? "" : "testnet-"}api.inferenx.incepture.dev`;
     this.client = new InferenxClient({ gatewayUrl: this.hosted, network: options.network });
     if (options.funder) {

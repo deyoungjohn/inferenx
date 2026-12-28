@@ -121,6 +121,8 @@ export interface OpenChannelInBrowserParams {
     network: NetworkMode;
     publicKey?: string;
   }) => Promise<string>;
+  /** Called as soon as the deposit is on chain, before the gateway knows the channel. Save the keys here. */
+  onOpened?: (opened: OpenChannelInBrowserResult) => void;
 }
 
 export interface OpenChannelInBrowserResult {
@@ -703,30 +705,49 @@ export async function openChannelInBrowser(
     throw new Error(`Unexpected channel contract ID returned: ${channelId}`);
   }
 
-  const regRes = await fetch(`${gatewayUrl}/v1/channels/register`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      channelId,
-      commitmentKey: commitmentKeypair.publicKey(),
-      ...(params.assetCode ? { assetCode: params.assetCode } : {}),
-      ...(sendRes.hash ? { openTxHash: sendRes.hash } : {}),
-    }),
-  });
-  if (!regRes.ok) {
-    const errText = await regRes.text().catch(() => "");
-    throw new Error(
-      `Channel ${channelId} opened on-chain, but gateway registration failed (${regRes.status}): ${errText}`,
-    );
-  }
-
-  return {
+  const opened: OpenChannelInBrowserResult = {
     channelId,
     txHash: sendRes.hash,
     commitmentPublicKey: commitmentKeypair.publicKey(),
     commitmentSecret: commitmentKeypair.secret(),
     network: health.network,
   };
+  // The deposit is on chain now. Hand over the keys before anything else can fail.
+  params.onOpened?.(opened);
+  await registerChannelInBrowser(gatewayUrl, {
+    channelId,
+    commitmentKey: opened.commitmentPublicKey,
+    ...(params.assetCode ? { assetCode: params.assetCode } : {}),
+    openTxHash: opened.txHash,
+  });
+  return opened;
+}
+
+/** Tells the gateway about a new channel. Stellar nodes can lag for a moment, so it tries for half a minute. */
+async function registerChannelInBrowser(
+  gatewayUrl: string,
+  body: { channelId: string; commitmentKey: string; assetCode?: string; openTxHash: string },
+): Promise<void> {
+  let reason = "";
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    if (attempt > 0) await new Promise((r) => setTimeout(r, 3_000));
+    try {
+      const res = await fetch(`${gatewayUrl}/v1/channels/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) return;
+      const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      reason = data.message ?? data.error ?? `HTTP ${res.status}`;
+      if (res.status < 500 && res.status !== 404 && res.status !== 429) break;
+    } catch {
+      reason = "the gateway could not be reached";
+    }
+  }
+  throw new Error(
+    `Your channel ${body.channelId} is open on Stellar and its key is saved in this session, but the gateway could not register it: ${reason}`,
+  );
 }
 
 export async function disputeChannelInBrowser(params: {

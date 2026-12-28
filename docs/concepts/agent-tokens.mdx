@@ -1,0 +1,20 @@
+---
+title: Agent tokens
+description: Hand one channel to an agent, without your account.
+icon: key-round
+---
+
+An agent token is one line of text that starts with `ifx_tok_v1.`. It holds the network, the gateway, the channel's ID and the channel's key. It is not encrypted.
+
+```bash Terminal
+npx -y @inferenx/cli export-token
+npx -y @inferenx/cli import-token ifx_tok_v1...
+```
+
+The CLI, the Python package, the GitHub Action and the ready-made agent also read it from `INFERENX_AGENT_TOKEN`. In the web app, copy it under **Channels**.
+
+Whoever has a token can spend what is left in that channel, and nothing else. It cannot open channels or reach the account that made the deposit, and unspent money always returns to that account.
+
+<Warning>
+  Treat it like cash. Keep it in a secret store or an environment variable, and out of code, logs and chats with a model.
+</Warning>

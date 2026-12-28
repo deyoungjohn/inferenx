@@ -4,11 +4,11 @@ Drop-in synchronous and asynchronous `httpx` transports that connect the officia
 
 ## Install
 
-The package is not on PyPI yet. Install it from this repository:
-
 ```bash
-pip install -e "./python[openai]"
+pip install "inferenx[openai]"
 ```
+
+To work on the package itself, run `pip install -e "./python[openai]"` in a clone of the repository.
 
 ## Quick Start (`openai.OpenAI` / `AsyncOpenAI`)
 

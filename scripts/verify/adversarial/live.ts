@@ -221,6 +221,9 @@ export class Live {
       NODE_ENV: "development",
       CHAIN_NETWORK: this.options.network,
       GATEWAY_RECIPIENT_PUBLIC_KEY: this.health.gatewayRecipientPublicKey,
+      // A public node first, so that this does not depend on the gateway that is being checked.
+      PAID_RPC_URL: `https://${this.mainnet ? "mainnet.sorobanrpc.com" : "soroban-testnet.stellar.org"}`,
+      CHAIN_RPC_URL: `${this.gatewayUrl}/v1/rpc`,
     });
     const chain = new this.code.gateway.RpcChainChannelService(config);
     let state = await chain.getOnChainState(channel.id);

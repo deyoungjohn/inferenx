@@ -1,0 +1,97 @@
+---
+title: MCP server
+sidebarTitle: Coding agents (MCP)
+description: Tools for Claude Code, Codex, Cursor and every other MCP client. Payments are signed on your computer.
+icon: plug
+---
+
+## With a channel you already have
+
+Open one on the [setup page](https://inferenx.incepture.dev/app/start), which fills in these values. Or run `npx -y @inferenx/cli open --faucet --network testnet` and take them from the session file it names.
+
+<CodeGroup>
+```bash Claude Code
+claude mcp add \
+  --env CHAIN_NETWORK=testnet \
+  --env INFERENX_CHANNEL_ID=C... \
+  --env INFERENX_COMMITMENT_SECRET=S... \
+  --transport stdio inferenx -- npx -y @inferenx/mcp-server
+```
+
+```bash Codex
+codex mcp add inferenx \
+  --env CHAIN_NETWORK=testnet \
+  --env INFERENX_CHANNEL_ID=C... \
+  --env INFERENX_COMMITMENT_SECRET=S... \
+  -- npx -y @inferenx/mcp-server
+```
+
+```json Cursor and others
+{
+  "mcpServers": {
+    "inferenx": {
+      "command": "npx",
+      "args": ["-y", "@inferenx/mcp-server"],
+      "env": {
+        "CHAIN_NETWORK": "testnet",
+        "INFERENX_CHANNEL_ID": "C...",
+        "INFERENX_COMMITMENT_SECRET": "S..."
+      }
+    }
+  }
+}
+```
+</CodeGroup>
+
+Restart the client, then ask it:
+
+```text Prompt
+Use inferenx_chat to explain payment channels in one sentence.
+Then show me what it cost with inferenx_channel_status.
+```
+
+## Let the agent open its own channel
+
+Give the server a funding key instead of a channel, and the agent can open, top up and close channels itself. Use an account that holds only what the agent may lose.
+
+```json MCP settings
+{
+  "mcpServers": {
+    "inferenx": {
+      "command": "npx",
+      "args": ["-y", "@inferenx/mcp-server"],
+      "env": {
+        "CHAIN_NETWORK": "testnet",
+        "INFERENX_FUNDER_SECRET": "S..."
+      }
+    }
+  }
+}
+```
+
+## Tools
+
+| Tool | What it does |
+| :--- | :--- |
+| `inferenx_list_models` | Lists models with their prices |
+| `inferenx_open_channel` | Opens and registers a channel |
+| `inferenx_chat` | Gets an answer and pays for it |
+| `inferenx_channel_status` | Shows the balance and what was billed |
+| `inferenx_top_up` | Adds money to the channel |
+| `inferenx_close_channel` | Pays the bill and returns the rest |
+
+## Settings
+
+| Variable | Meaning |
+| :--- | :--- |
+| `CHAIN_NETWORK` | `testnet` (default) or `mainnet` |
+| `INFERENX_FUNDER_SECRET` | Account that opens and tops up channels |
+| `INFERENX_CHANNEL_ID`, `INFERENX_COMMITMENT_SECRET` | A channel that is already open, and its key |
+| `INFERENX_MAX_COST_UNITS` | Most each request may cost. 10000000 units are 1 USDC or 1 XLM |
+| `INFERENX_GATEWAY_URL` | Another gateway |
+
+If a channel opens but its registration fails, the server keeps the key in `~/.inferenx/recovery` and tells the agent how to continue.
+
+## Hosted server
+
+Clients that accept only a URL can use `https://testnet-api.inferenx.incepture.dev/mcp` or `https://api.inferenx.incepture.dev/mcp`. The hosted server never sees your keys, so the client must sign its paid calls itself. Use the local server unless you have a reason not to.

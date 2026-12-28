@@ -1,0 +1,22 @@
+---
+title: Images, audio and video
+description: Send media to models that accept it, and generate images, from the same channel.
+icon: image
+---
+
+## Ask about an image
+
+```bash Terminal
+npx -y @inferenx/cli chat "What is in this picture?" --image-url https://example.com/photo.jpg
+```
+
+In code, use the OpenAI message format with `image_url`, `input_audio` or `video_url`. Links must be `https`. A request can hold up to four images, one audio file and one video.
+
+## Generate an image
+
+```bash Terminal
+npx -y @inferenx/cli image-models
+npx -y @inferenx/cli image "A lighthouse at dusk, flat colors" --out lighthouse.png
+```
+
+Images have a fixed price each, shown by `image-models`. The Testnet model is a free placeholder that draws patterns, so that you can test the payment. Real image models are on Mainnet.

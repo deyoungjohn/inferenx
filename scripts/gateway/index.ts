@@ -7,6 +7,7 @@
 import "../lib/wrap.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { createPalette } from "../../packages/cli/dist/colors.js";
+import { describeHorizonFault, isHorizonFault } from "../lib/horizon.js";
 import { LocalGateway } from "./local.js";
 
 const c = createPalette();
@@ -46,6 +47,6 @@ try {
   ${c.label(`Its log is in ${gateway.logPath}. Press Ctrl-C to stop it.`)}`);
   setInterval(() => {}, 1 << 30);
 } catch (err) {
-  console.error(c.err(err instanceof Error ? err.message : String(err)));
+  console.error(c.err(isHorizonFault(err) ? describeHorizonFault(err) : err instanceof Error ? err.message : String(err)));
   process.exit(1);
 }

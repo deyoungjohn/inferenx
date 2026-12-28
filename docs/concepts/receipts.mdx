@@ -1,0 +1,11 @@
+---
+title: Receipts
+description: Signed proof of what each answer cost.
+icon: receipt
+---
+
+Every answer ends with a receipt: the channel, the model, the tokens in and out, the exact cost and the new total, signed with the gateway's Stellar key. Anyone who knows that key can check it. It is `gatewayRecipientPublicKey` in [`/health`](https://api.inferenx.incepture.dev/health).
+
+All our clients check each receipt. They refuse one that has a wrong signature, belongs to another request, or claims more than the client can account for.
+
+Costs are whole numbers with seven decimals, from the first token to the contract. Nothing is rounded to cents, so the receipts of a channel add up to exactly what the contract pays.

@@ -1,0 +1,110 @@
+---
+title: TypeScript
+description: Keep the OpenAI SDK. Give it a fetch that pays.
+icon: braces
+---
+
+<Steps>
+  <Step title="Install">
+    ```bash Terminal
+    npm install @inferenx/sdk-client @inferenx/shared @stellar/stellar-sdk openai
+    ```
+  </Step>
+  <Step title="Write the agent">
+    ```js agent.mjs
+    import OpenAI from "openai";
+    import { Keypair } from "@stellar/stellar-sdk";
+    import { InferenxClient } from "@inferenx/sdk-client";
+    import { decodeAgentToken } from "@inferenx/shared";
+
+    const { gatewayUrl, network, channelId, commitmentSecret } =
+      decodeAgentToken(process.env.INFERENX_AGENT_TOKEN);
+    const inferenx = new InferenxClient({ gatewayUrl, network });
+
+    const openai = new OpenAI({
+      baseURL: `${gatewayUrl}/v1`,
+      apiKey: "not-needed",
+      fetch: inferenx.createMeteredFetch({
+        channelId,
+        commitmentKeypair: Keypair.fromSecret(commitmentSecret),
+      }),
+    });
+
+    const answer = await openai.chat.completions.create({
+      model: "nvidia/nemotron-3.5-super-vl:free",
+      messages: [{ role: "user", content: "Explain payment channels in one sentence." }],
+    });
+    console.log(answer.choices[0].message.content);
+    ```
+  </Step>
+  <Step title="Run it with a channel">
+    ```bash Terminal
+    npx -y @inferenx/cli open --faucet --network testnet
+    INFERENX_AGENT_TOKEN="$(npx -y @inferenx/cli export-token)" node agent.mjs
+    ```
+  </Step>
+</Steps>
+
+Streaming, tool calls and images work as usual.
+
+## Open the channel in code
+
+```js open.mjs
+import { Keypair } from "@stellar/stellar-sdk";
+import { InferenxClient } from "@inferenx/sdk-client";
+
+const client = new InferenxClient({
+  gatewayUrl: "https://testnet-api.inferenx.incepture.dev",
+  network: "testnet",
+});
+const health = await client.getHealth();
+const { data: assets } = await client.listAssets();
+const xlm = assets.find((asset) => asset.code === "XLM");
+
+const { channelId, commitmentKeypair } = await client.openChannel({
+  factoryContractId: health.channelFactoryContract,
+  recipientPublicKey: health.gatewayRecipientPublicKey,
+  refundWaitingPeriodLedgers: health.minRefundWaitingPeriodLedgers,
+  assetContractId: xlm.contractId,
+  assetCode: "XLM",
+  funderKeypair: Keypair.fromSecret(process.env.INFERENX_FUNDER_SECRET),
+  initialDepositUnits: 10_000_000n, // 1 XLM
+  onOpened: ({ channelId, commitmentKeypair }) => {
+    // Save both now. The deposit is on chain, but the gateway does not know the channel yet.
+  },
+});
+
+// ... work ...
+
+await client.closeChannel(channelId, commitmentKeypair);
+```
+
+## Vercel AI SDK
+
+```js ai-sdk.mjs
+import { generateText } from "ai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { createInferenxOpenAICompatibleOptions } from "@inferenx/sdk-client/ai-sdk";
+
+const inferenx = createOpenAICompatible(
+  createInferenxOpenAICompatibleOptions({
+    network: "testnet",
+    gatewayUrl: "https://testnet-api.inferenx.incepture.dev",
+    channelId: process.env.INFERENX_CHANNEL_ID,
+    commitmentKeypair: process.env.INFERENX_COMMITMENT_SECRET,
+  }),
+);
+
+const { text } = await generateText({
+  model: inferenx("nvidia/nemotron-3.5-super-vl:free"),
+  prompt: "Explain payment channels in one sentence.",
+});
+```
+
+## Agent frameworks
+
+`@inferenx/sdk-client/agent-plugin` has actions for ElizaOS, and tools for Mastra and LangChain JS. They let the model open a channel, chat, generate images and close it, within the deposit limit you set.
+
+## Limits
+
+Pass `maxCostUnitsPerRequest` to the client, to `createMeteredFetch` or to a single request. See [Limit what an agent spends](/guides/limit-spending).

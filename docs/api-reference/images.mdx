@@ -1,0 +1,17 @@
+---
+title: Images
+description: "POST /v1/images/generations"
+icon: image
+---
+
+| Field | Meaning | Default |
+| :--- | :--- | :--- |
+| `model` | From `GET /v1/images/models` | Required |
+| `prompt` | Up to 4,000 characters | Required |
+| `n` | 1 to 4 | 1 |
+| `aspect_ratio` | `1:1`, `4:3`, `3:4`, `16:9` or `9:16` | |
+| `size` | `512x512` or `1024x1024` | |
+| `response_format` | `b64_json` or `url` | `b64_json` |
+| `max_cost_units` | Most the request may cost | No limit |
+
+The whole price is signed before the image is made, so the first request usually gets a 402 with the total to sign. A failed image is not billed.

@@ -22,3 +22,6 @@ __pycache__/
 agent-output/
 .venv/
 contracts/*/test_snapshots/
+python/build/
+python/dist/
+*.egg-info/

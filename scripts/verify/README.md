@@ -9,7 +9,7 @@ pnpm run verify --testnet     # all 14 suites; funds itself
 INFERENX_FUNDER_SECRET=S... pnpm run verify --mainnet
 ```
 
-Recorded results with full output: [Testnet](results/testnet.md). Add `--report` to write your own.
+Recorded results with full output: [Testnet](results/testnet.md) and [Mainnet](results/mainnet.md). Add `--report` to write your own.
 
 ## Suites
 
@@ -60,7 +60,7 @@ Everything in the live suites: the deployed gateway, Stellar contracts and model
 
 ## Mainnet
 
-`pnpm run verify --mainnet` needs 8 XLM and 0.50 USDC to spare on one account, and checks that first. Stellar locks 1 XLM, plus 0.5 for each asset the account holds, and that does not count. It spends about 2 XLM on network fees and a few cents on inference, and returns the rest when each suite ends.
+`pnpm run verify --mainnet` needs 6 XLM and 0.50 USDC to spare on one account, and checks that first. Stellar locks 1 XLM, plus 0.5 for each asset the account holds, and that does not count. It spends about 2 XLM on network fees and a few cents on inference, and returns the rest when each suite ends.
 
 ## Adding tests
 

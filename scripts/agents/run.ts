@@ -26,7 +26,7 @@ export const DEPOSIT_UNITS = 10_000_000n;
 /** Two deposits, the account's reserve, network fees, and room to spare. */
 const FUNDING_XLM = 5;
 /** Enough to go on with, for example after an interrupted run. */
-const NEEDED_XLM = 3.5;
+const NEEDED_XLM = 3.2;
 
 export interface SavedChannel {
   id: string;
@@ -128,16 +128,27 @@ export class Run {
 
   // Money ---------------------------------------------------------------------------------------
 
-  async start(funderSecret?: string): Promise<void> {
+  /** Collects what an interrupted run left behind. Returns false if there is nothing. */
+  async recover(): Promise<boolean> {
+    if (!existsSync(this.statePath)) return false;
+    await this.load();
+    return true;
+  }
+
+  private async load(): Promise<void> {
     this.health = (await this.client.getHealth()) as unknown as Run["health"];
     const assets = (await this.client.listAssets()) as { data: Array<{ code: string; contractId: string; enabled?: boolean }> };
     const asset = assets.data.find((a) => a.code === "XLM" && a.enabled !== false);
     if (!asset) throw new Error(`XLM is not enabled on ${this.gatewayUrl}`);
     this.asset = asset;
+    if (!existsSync(this.statePath)) return;
+    this.state = JSON.parse(readFileSync(this.statePath, "utf8")) as State;
+    this.owner = Keypair.fromSecret(this.state.ownerSecret);
+  }
 
+  async start(funderSecret?: string): Promise<void> {
+    await this.load();
     if (existsSync(this.statePath)) {
-      this.state = JSON.parse(readFileSync(this.statePath, "utf8")) as State;
-      this.owner = Keypair.fromSecret(this.state.ownerSecret);
       this.result("An earlier run was interrupted. Using its account and collecting what it left behind.", false);
       await this.collect();
     } else {
@@ -233,22 +244,41 @@ export class Run {
 
   walletBalance = (wallet: string) => getSmartWalletTokenBalance(this.rpc, wallet, this.asset.contractId);
 
-  /** The owner takes back everything an agent wallet still holds. */
+  /**
+   * The owner takes back everything an agent wallet still holds. Right after a refund, some RPC nodes
+   * know about it and others do not, so this goes on until the wallet is seen empty 3 times in a row.
+   */
   async emptyWallet(wallet: string): Promise<{ units: bigint; explorerUrl?: string }> {
-    const units = await this.walletBalance(wallet);
-    if (units === 0n) return { units };
-    const { explorerUrl } = await transferFromSmartWallet({
-      net: this.rpc,
-      walletContractId: wallet,
-      signerKeypair: this.owner,
-      submitterKeypair: this.owner,
-      tokenContractId: this.asset.contractId,
-      recipientAddress: this.owner.publicKey(),
-      amountUnits: units,
-    });
-    this.state.wallets = this.state.wallets.filter((w) => w !== wallet);
-    this.save();
-    return { units, explorerUrl };
+    let units = 0n;
+    let explorerUrl: string | undefined;
+    let problem: unknown = new Error("its balance did not settle");
+    for (let attempt = 0, empty = 0; attempt < 15; attempt += 1) {
+      if (attempt > 0) await sleep(2_500);
+      try {
+        const amountUnits = await this.walletBalance(wallet);
+        if (amountUnits === 0n) {
+          if ((empty += 1) < 3) continue;
+          this.state.wallets = this.state.wallets.filter((w) => w !== wallet);
+          this.save();
+          return { units, explorerUrl };
+        }
+        empty = 0;
+        ({ explorerUrl } = await transferFromSmartWallet({
+          net: this.rpc,
+          walletContractId: wallet,
+          signerKeypair: this.owner,
+          submitterKeypair: this.owner,
+          tokenContractId: this.asset.contractId,
+          recipientAddress: this.owner.publicKey(),
+          amountUnits,
+        }));
+        units += amountUnits;
+      } catch (err) {
+        empty = 0;
+        problem = err;
+      }
+    }
+    throw problem;
   }
 
   /** Closes channels and empties wallets that an error or an interrupted run left open. */
@@ -262,7 +292,17 @@ export class Run {
           return {};
         })) as { status?: string };
         if (status.status !== "CLOSED") {
-          await this.client.closeChannel(channel.id, key);
+          // The gateway frees the budget of an answer that was cut off after about 2 minutes.
+          for (let attempt = 1; ; attempt += 1) {
+            try {
+              await this.client.closeChannel(channel.id, key);
+              break;
+            } catch (err) {
+              if (attempt >= 20 || !errorText(err).includes("STREAM_IN_FLIGHT")) throw err;
+              if (attempt === 1) this.result("Waiting for an unfinished answer to be released, about 2 minutes.", false);
+              await sleep(10_000);
+            }
+          }
           this.result(`Closed channel ${channel.id}`);
         }
         this.forgetChannel(channel.id);
@@ -270,14 +310,19 @@ export class Run {
         this.problems.push(`Channel ${channel.id} is still open: ${errorText(err)}`);
       }
     }
+    // An open channel still has money that will go back to its wallet.
+    if (this.state.channels.length > 0) return;
     for (const wallet of [...this.state.wallets]) {
-      await this.emptyWallet(wallet).catch((err) => this.problems.push(`Wallet ${wallet} still holds money: ${errorText(err)}`));
+      await this.emptyWallet(wallet)
+        .then(({ units }) => units > 0n && this.result(`Took ${xlm(units)} back from wallet ${wallet}`))
+        .catch((err) => this.problems.push(`Wallet ${wallet} still holds money: ${errorText(err)}`));
     }
   }
 
   /** Returns what is left. The keys are deleted only when nothing depends on them any more. */
   async finish(): Promise<void> {
     if (!this.state) return;
+    this.problems.length = 0;
     await this.collect();
     if (this.options.askForFunds && existsSync(this.statePath)) {
       try {
@@ -294,7 +339,7 @@ export class Run {
         this.problems.push(`The account ${this.owner.publicKey()} was not returned: ${errorText(err)}`);
       }
       if (this.problems.length > 0) {
-        this.problems.push(`Its key is in ${this.statePath}. Run the same command again to collect what is left.`);
+        this.problems.push(`Its key is in ${this.statePath}. Run the same command with --collect to get it back.`);
         return;
       }
     }
@@ -325,10 +370,10 @@ export class Run {
     return paid;
   }
 
-  /** Tries the next model when a free one is overloaded. Errors of our own are not retried. */
-  async withModel<T>(ask: (model: string) => Promise<T>): Promise<T> {
+  /** Starts with the given model and tries the next when it is overloaded. Our own errors are not retried. */
+  async withModel<T>(ask: (model: string) => Promise<T>, first = 0): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
-      const model = this.options.models[attempt % this.options.models.length]!;
+      const model = this.options.models[(first + attempt) % this.options.models.length]!;
       try {
         return await ask(model);
       } catch (err) {

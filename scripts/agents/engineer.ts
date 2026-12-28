@@ -174,9 +174,9 @@ export async function engineer(run: Run, out: string): Promise<void> {
     },
     { role: "user", content: "The billing library is broken and customers get wrong invoices. Fix it." },
   ];
-  const ask = async (tools: boolean) => {
+  const ask = async (tools: boolean, step = 1) => {
     const known = receipts.length;
-    const answer = await run.withModel((model) => complete(proxy, model, messages, tools));
+    const answer = await run.withModel((model) => complete(proxy, model, messages, tools), step > MAX_STEPS / 2 ? 1 : 0);
     for (const r of receipts.slice(known)) run.paid(r.units, `${r.tokens} tokens · receipt ${r.verified ? "verified" : "NOT VERIFIED"}`);
     return answer;
   };
@@ -218,7 +218,7 @@ export async function engineer(run: Run, out: string): Promise<void> {
 
   try {
     for (let step = 1; step <= MAX_STEPS && !done; step += 1) {
-      const { content, calls } = await ask(true);
+      const { content, calls } = await ask(true, step);
       if (content && calls.length > 0) run.says(content.slice(0, 400));
       messages.push({
         role: "assistant",

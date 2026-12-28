@@ -1,4 +1,5 @@
 /** Runs one list of live checks from the command line. Used by the threat, payment and Python suites. */
+import { reportStop } from "../lib/rpc-fault.js";
 import { c, loadCode, REPO_ROOT, runChecks, type Check } from "./adversarial/core.js";
 import { Live } from "./adversarial/live.js";
 
@@ -26,14 +27,15 @@ export async function runSuite(title: string, checks: Array<Check<Live>>, channe
     await live.start();
     console.log(`${c.label("Gateway:")} ${c.url(live.gatewayUrl)}`);
     console.log(`${c.label("Funder: ")} ${c.id(live.funder.publicKey())}\n`);
-    const results = await runChecks("live", checks, live, { only });
+    const results = await runChecks("live", checks, live, { only, live: true });
     const passed = results.filter((r) => r.outcome === "pass").length;
     const skipped = results.filter((r) => r.outcome === "skip").length;
+    const rpc = results.filter((r) => r.outcome === "rpc").length;
     failed = results.length - passed - skipped;
-    const line = `${passed} of ${results.length} checks passed${skipped ? `, ${skipped} inconclusive` : ""}.`;
-    console.log(`\n${failed ? c.err(line) : skipped ? c.warn(line) : c.okBold(line)}`);
+    const line = `${passed} of ${results.length} checks passed${skipped ? `, ${skipped} inconclusive` : ""}${rpc ? `, ${rpc} stopped by a failing Stellar RPC node` : ""}.`;
+    console.log(`\n${failed > rpc ? c.err(line) : skipped || rpc ? c.warn(line) : c.okBold(line)}`);
   } catch (err) {
-    console.error(c.err(err instanceof Error ? err.message : String(err)));
+    await reportStop(err);
   } finally {
     left = await live.finish();
     for (const text of left) console.log(c.err(text));

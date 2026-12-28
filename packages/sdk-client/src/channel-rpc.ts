@@ -411,9 +411,15 @@ function isRpcServerError(err: unknown): boolean {
   return typeof code === "number" && (code === -32603 || (code <= -32000 && code >= -32099));
 }
 
+/** Plain HTTP is allowed only on this computer, where a gateway of your own may run. */
+function rpcServer(url: string): rpc.Server {
+  const { protocol, hostname } = new URL(url);
+  return new rpc.Server(url, { allowHttp: protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(hostname) });
+}
+
 /**
  * Runs `fn` against the configured RPC, then once against the fallback if the first one let us down.
- * If both are overloaded, it waits and starts over, twice. A signed transaction that is sent again is
+ * If both fail, it waits and starts over, twice. A signed transaction that is sent again is
  * the same transaction, so nothing can happen twice.
  */
 export async function withRpcFallback<T>(
@@ -425,7 +431,7 @@ export async function withRpcFallback<T>(
   for (let round = 1; ; round += 1) {
     let problem: unknown;
     try {
-      return await fn(new rpc.Server(net.rpcUrl));
+      return await fn(rpcServer(net.rpcUrl));
     } catch (thrown) {
       problem = toRpcError(thrown);
     }
@@ -439,16 +445,21 @@ export async function withRpcFallback<T>(
         reason: problem instanceof Error ? problem.message : String(problem),
       });
       try {
-        return await fn(new rpc.Server(fallbackUrl));
+        return await fn(rpcServer(fallbackUrl));
       } catch (thrown) {
         // A gateway without an RPC of its own has no fallback, so the first problem says more.
         const second = toRpcError(thrown);
-        if (!/404|not found/i.test(second instanceof Error ? second.message : String(second)) || isAccountNotFound(second)) {
-          problem = second;
-        }
+        const absent = /404|not found/i.test(second instanceof Error ? second.message : String(second)) && !isAccountNotFound(second);
+        if (!absent) problem = second;
+        // This node did answer, and the answer is no.
+        if (!absent && !isTransientRpcError(second) && !isRpcServerError(second) && !isAccountNotFound(second)) throw second;
       }
     }
-    if (!busy || round >= RPC_ROUNDS) throw problem;
+    // An unknown account gets one more round: a node that is behind usually catches up in that time.
+    if (round >= (busy ? RPC_ROUNDS : 2)) {
+      if (!busy) throw problem;
+      throw new Error(`Stellar RPC is unavailable: ${problem instanceof Error ? problem.message : String(problem)}`, { cause: problem });
+    }
     await new Promise((r) => setTimeout(r, 1_500 * round));
   }
 }

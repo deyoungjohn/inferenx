@@ -8,6 +8,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { reportStop } from "../lib/rpc-fault.js";
 import { analyst } from "./analyst.js";
 import { engineer } from "./engineer.js";
 import { c, errorText, Run, xlm } from "./run.js";
@@ -92,7 +93,8 @@ async function main(): Promise<number> {
     for (const [name, work] of Object.entries(AGENTS)) if (!only || only === name) await work(run, out);
   } catch (err) {
     failure = errorText(err);
-    console.log(`\n${c.err(failure)}`);
+    console.log("");
+    await reportStop(failure);
   }
   await run.finish();
 

@@ -11,6 +11,7 @@
  *   INFERENX_FUNDER_SECRET=S... pnpm run verify:dispute --mainnet [--asset USDC|USDe|PYUSD|USDT0|EURC] [--deposit 0.05]
  */
 import "../lib/wrap.js";
+import { reportStop } from "../lib/rpc-fault.js";
 import { writeFileSync } from "node:fs";
 import { InferenxClient } from "../../packages/sdk-client/src/index.js";
 import {
@@ -277,7 +278,7 @@ async function main() {
   console.log(`\n${c.okBold(`${passed} of ${total} checks passed.`)}`);
 }
 
-main().catch((err) => {
-  console.error(c.err("Verification failed:"), err instanceof Error ? err.message : err);
+main().catch(async (err) => {
+  await reportStop(err, "Verification failed:");
   process.exit(1);
 });

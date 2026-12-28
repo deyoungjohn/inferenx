@@ -138,7 +138,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
 
   const walletSessionPath = getStr(flags, "wallet-session") ?? defaultWalletSessionPath();
   const savedWallet = loadWalletSession(walletSessionPath);
-  const net = defaultRpcConfig(network, ctx.rpcUrl, ctx.networkPassphrase);
+  const net = defaultRpcConfig(network, ctx.rpcUrl, ctx.networkPassphrase, `${gatewayUrl.replace(/\/+$/, "")}/v1/rpc`);
 
   if (subcommand === "deploy") {
     let ownerKp = resolveKeypair(flags, {

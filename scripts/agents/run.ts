@@ -1,4 +1,5 @@
 /** What both agents share: the owner's account, its keys on disk, printing, and proof of payment. */
+import { walletFactory } from "../lib/own-stack.js";
 import "../lib/wrap.js";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -7,7 +8,6 @@ import { Asset, Horizon, Keypair, Operation } from "@stellar/stellar-sdk";
 import { createPalette, sanitizeTerminalText } from "../../packages/cli/dist/colors.js";
 import { loadGatewayConfig, RpcChainChannelService } from "../../packages/gateway/dist/index.js";
 import {
-  AGENT_WALLET_FACTORIES,
   defaultRpcConfig,
   getSmartWalletTokenBalance,
   InferenxClient,
@@ -88,7 +88,7 @@ export class Run {
     return defaultRpcConfig(this.options.network, undefined, undefined, `${this.gatewayUrl}/v1/rpc`);
   }
   get walletFactory() {
-    return AGENT_WALLET_FACTORIES[this.options.network];
+    return walletFactory(this.options.network);
   }
   private get statePath() {
     return join(this.dir, "keys.json");

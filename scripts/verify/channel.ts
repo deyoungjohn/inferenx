@@ -9,6 +9,7 @@
  * The funder needs the deposit in the chosen asset. Gas is sponsored on Mainnet by default.
  */
 import "../lib/wrap.js";
+import { isRpcFault, reportStop, RPC_NOTE } from "../lib/rpc-fault.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { createPalette, sanitizeTerminalText } from "../../packages/cli/src/colors.js";
 import { CostLimitError, InferenxClient } from "../../packages/sdk-client/src/index.js";
@@ -40,12 +41,15 @@ const results: Array<{ name: string; ok: boolean; detail: string }> = [];
 async function check(name: string, run: () => Promise<string>): Promise<void> {
   const started = Date.now();
   let ok = true;
+  let rpcFault = false;
   let detail: string;
   try {
     detail = await run();
   } catch (err) {
     ok = false;
     detail = err instanceof Error ? err.message : String(err);
+    rpcFault = await isRpcFault(detail);
+    if (rpcFault) detail = `${RPC_NOTE} ${detail}`;
   }
   results.push({ name, ok, detail });
   const seconds = `(${((Date.now() - started) / 1000).toFixed(1)}s)`;
@@ -54,7 +58,7 @@ async function check(name: string, run: () => Promise<string>): Promise<void> {
     .split(/(https?:\/\/\S+)/)
     .map((part, i) => (i % 2 === 1 ? c.url(part) : ok ? part : c.warn(part)))
     .join("");
-  console.log(`${ok ? c.okBold("PASS") : c.err("FAIL")}  ${c.value(name)} ${c.label(seconds)}: ${shown}`);
+  console.log(`${ok ? c.okBold("PASS") : rpcFault ? c.warn("RPC ") : c.err("FAIL")}  ${c.value(name)} ${c.label(seconds)}: ${shown}`);
 }
 function expect(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -241,7 +245,7 @@ async function main(): Promise<void> {
   if (failed.length > 0) process.exitCode = 1;
 }
 
-main().catch((err) => {
-  console.error(c.err(sanitizeTerminalText(err instanceof Error ? err.message : String(err))));
+main().catch(async (err) => {
+  await reportStop(sanitizeTerminalText(err instanceof Error ? err.message : String(err)));
   process.exitCode = 1;
 });

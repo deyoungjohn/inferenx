@@ -12,13 +12,14 @@ import { writeFileSync } from "node:fs";
 import { Horizon, Keypair } from "@stellar/stellar-sdk";
 import { GATEWAY_XLM, LocalGateway, RELAY_USDC } from "../gateway/local.js";
 import { spendableXlm } from "../lib/horizon.js";
+import { ownContracts } from "../lib/own-stack.js";
 import { terminalColumns, wrap } from "../lib/wrap.js";
 import { c, CANNOT_RUN, REPO_ROOT } from "./adversarial/core.js";
 
 type Network = "testnet" | "mainnet";
 interface Suite {
   id: string;
-  group: "Code" | "Security" | "Live";
+  group: "Product" | "Code" | "Adversarial" | "Security";
   title: string;
   /** One or more commands. `null` means that the suite cannot run in this mode. */
   commands: (network?: Network) => string[][] | null;
@@ -30,7 +31,21 @@ const vitest = (name: string, ...args: string[]) => ["pnpm", "--filter", `@infer
 const ATTACKS = ["test/security", "test/rpc-proxy", "test/channel-guard", "test/commitment-verification", "test/rate-limit"];
 const live = (file: string, ...args: string[]) => (network?: Network) => (network ? [script(file, `--${network}`, ...args)] : null);
 
+/** The product at work comes first, then its code, then the attempts to break it. */
 const SUITES: Suite[] = [
+  { id: "agents", group: "Product", title: "Two agents do real work and pay for it", commands: live("agents/index.ts") },
+  { id: "features", group: "Product", title: "Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio", commands: live("verify/features.ts") },
+  { id: "e2e", group: "Product", title: "One small agent: open, work, settle, close", commands: live("live-e2e.ts") },
+  { id: "channel", group: "Product", title: "Parallel calls, cost limits, top-up and exact close on one channel", commands: live("verify/channel.ts") },
+  { id: "wallet", group: "Product", title: "Agent wallet: limits, inference, refund without the gateway, withdrawal", commands: live("verify/wallet.ts") },
+  {
+    id: "images",
+    group: "Product",
+    title: "Image generation, vision, and taking a deposit back without the gateway",
+    commands: (network) => (network ? [script("verify/dispute-and-images.ts", `--${network}`, ...(network === "mainnet" ? ["--sponsored"] : []))] : null),
+  },
+  { id: "payments", group: "Product", title: "Real payments to x402 and MPP servers", commands: live("verify/payments.ts") },
+  { id: "python", group: "Product", title: "Python client on a real channel", commands: live("verify/python-client.ts") },
   {
     id: "unit",
     group: "Code",
@@ -49,9 +64,15 @@ const SUITES: Suite[] = [
   },
   {
     id: "adversarial",
-    group: "Code",
+    group: "Adversarial",
     title: "Adversarial suite: every bug we fixed, repeated with injected faults",
     commands: () => [script("verify/adversarial/index.ts")],
+  },
+  {
+    id: "adversarial-live",
+    group: "Adversarial",
+    title: "Adversarial suite: every bug that needs a real gateway and real contracts",
+    commands: live("verify/adversarial/index.ts", "--skip-local"),
   },
   {
     id: "threats-code",
@@ -60,25 +81,6 @@ const SUITES: Suite[] = [
     commands: () => [vitest("gateway", ...ATTACKS)],
   },
   { id: "threats", group: "Security", title: "Attacks on the deployed gateway and on our client", commands: live("verify/threats.ts") },
-  { id: "agents", group: "Live", title: "Two agents do real work and pay for it", commands: live("agents/index.ts") },
-  { id: "e2e", group: "Live", title: "One small agent: open, work, settle, close", commands: live("live-e2e.ts") },
-  {
-    id: "adversarial-live",
-    group: "Live",
-    title: "Adversarial suite: every bug that needs a real gateway and real contracts",
-    commands: live("verify/adversarial/index.ts", "--skip-local"),
-  },
-  { id: "channel", group: "Live", title: "Parallel calls, cost limits, top-up and exact close on one channel", commands: live("verify/channel.ts") },
-  { id: "wallet", group: "Live", title: "Agent wallet: limits, inference, refund without the gateway, withdrawal", commands: live("verify/wallet.ts") },
-  {
-    id: "images",
-    group: "Live",
-    title: "Image generation, vision, and taking a deposit back without the gateway",
-    commands: (network) => (network ? [script("verify/dispute-and-images.ts", `--${network}`, ...(network === "mainnet" ? ["--sponsored"] : []))] : null),
-  },
-  { id: "payments", group: "Live", title: "Real payments to x402 and MPP servers", commands: live("verify/payments.ts") },
-  { id: "features", group: "Live", title: "Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio", commands: live("verify/features.ts") },
-  { id: "python", group: "Live", title: "Python client on a real channel", commands: live("verify/python-client.ts") },
 ];
 
 const HELP = `Usage: pnpm run verify [options]
@@ -115,7 +117,8 @@ function fail(message: string): never {
 }
 
 interface Result extends Pick<Suite, "id" | "group" | "title"> {
-  outcome: "pass" | "fail" | "skip";
+  /** `rpc`: stopped by a failing Stellar RPC node. Not our fault, but not a pass either. */
+  outcome: "pass" | "fail" | "skip" | "rpc";
   passed: number;
   total: number;
   seconds: number;
@@ -159,7 +162,7 @@ async function run(suite: Suite, commands: string[][], gatewayUrl?: string): Pro
         cwd: REPO_ROOT,
         shell: process.platform === "win32",
         // Only the live suites get to see a real key.
-        env: { ...process.env, ...(suite.commands(undefined) ? { INFERENX_FUNDER_SECRET: "" } : {}), ...(process.stdout.isTTY && !process.env.NO_COLOR ? { FORCE_COLOR: "1" } : {}), ...(process.stdout.columns ? { COLUMNS: String(process.stdout.columns) } : {}) },
+        env: { ...process.env, OPENROUTER_API_KEY: "", ...(suite.commands(undefined) ? { INFERENX_FUNDER_SECRET: "" } : {}), ...(process.stdout.isTTY && !process.env.NO_COLOR ? { FORCE_COLOR: "1" } : {}), ...(process.stdout.columns ? { COLUMNS: String(process.stdout.columns) } : {}) },
         stdio: ["ignore", "pipe", "pipe"],
       });
       for (const [stream, target] of [[child.stdout, process.stdout], [child.stderr, process.stderr]] as const) {
@@ -177,7 +180,7 @@ async function run(suite: Suite, commands: string[][], gatewayUrl?: string): Pro
     code ||= exit;
   }
   output = output.replace(/\x1b\[[0-9;]*m/g, "");
-  const outcome = code === 0 ? "pass" : code === CANNOT_RUN ? "skip" : "fail";
+  const outcome = code === 0 ? "pass" : code === CANNOT_RUN ? "skip" : /^RPC /m.test(output) && !/^(FAIL|ERR) /m.test(output) ? "rpc" : "fail";
   const { id, group, title } = suite;
   return { id, group, title, outcome, ...count(output), seconds: (Date.now() - started) / 1000, output };
 }
@@ -186,14 +189,24 @@ const time = (seconds: number) => (seconds < 60 ? `${Math.round(seconds)}s` : `$
 /** "19 of 20", or nothing for a script that is one single check. */
 const checks = (r: Result) => (r.total ? `${r.passed} of ${r.total}` : r.outcome === "pass" ? "1 of 1" : r.outcome === "skip" ? "-" : "0 of 1");
 
+/** What the run used, when it was not our hosted gateway. */
+function setup(localGateway: boolean): string {
+  if (!localGateway) return "";
+  const models = process.env.INFERENX_OWN_KEY ? "models from OpenRouter with an API key of the person who ran it" : "models bought from the hosted gateway";
+  const contracts = ownContracts
+    ? `, and contracts deployed for this run:\n\n${ownContracts.steps.map((s) => `- ${s.what}: ${s.url ? `[${s.how}](${s.url})` : `\`${s.how}\``}`).join("\n")}\n`
+    : ".\n";
+  return `\nThe gateway was started from this code, with a new Stellar key and ${models}${contracts}`;
+}
+
 function report(results: Result[], mode: string, seconds: number, localGateway: boolean): string {
-  const label = { pass: "Pass", fail: "**Fail**", skip: "Not run" };
+  const label = { pass: "Pass", fail: "**Fail**", skip: "Not run", rpc: "Stellar RPC fault" };
   const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
   const tidy = (s: string) => s.replaceAll(REPO_ROOT, ".").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
   return `# Verification results: ${mode}
 
 Written by \`pnpm run verify${mode === "local" ? "" : ` --${mode}`} --report\` at commit \`${commit}\`, ${new Date().toISOString()}. ${platform()} ${arch()}, ${cpus().length} CPUs, Node ${process.versions.node}. Total time: ${time(seconds)}.
-
+${setup(localGateway)}
 | Suite | What it covers | Passed | Time | Result |
 | :--- | :--- | ---: | ---: | :--- |
 ${results.map((r) => `| [\`${r.id}\`](#${r.id}) | ${r.title} | ${checks(r)} | ${time(r.seconds)} | ${label[r.outcome]} |`).join("\n")}
@@ -222,7 +235,7 @@ async function checkFunds(ids: string[], localGateway: boolean): Promise<void> {
 async function main(): Promise<number> {
   if (flags.has("--help")) return console.log(HELP), 0;
   if (flags.has("--list")) {
-    for (const s of SUITES) console.log(`${c.id(s.id.padEnd(16))} ${c.label(s.group.padEnd(9))} ${s.title}`);
+    for (const s of SUITES) console.log(`${c.id(s.id.padEnd(16))} ${c.label(s.group.padEnd(11))} ${s.title}`);
     return 0;
   }
   if (flags.has("--testnet") && flags.has("--mainnet")) fail("Choose --testnet or --mainnet.");
@@ -257,10 +270,19 @@ async function main(): Promise<number> {
   const results: Result[] = [];
   for (const [i, { suite, commands }] of chosen.entries()) {
     console.log(`\n${c.step(`[${i + 1}/${chosen.length}] ${suite.id}: ${suite.title}`)}`);
-    const result = await run(suite, commands, gateway?.url);
+    let result = await run(suite, commands, gateway?.url);
+    // The other steps of a script can fail because of it, so one fault is enough to start over.
+    if (result.outcome !== "pass" && /^RPC /m.test(result.output)) {
+      console.log(c.warn(`A Stellar RPC node failed during ${suite.id}. Running this suite once more.`));
+      const first = result;
+      result = await run(suite, commands, gateway?.url);
+      const why = first.output.match(/^RPC .*(?:\n {6,}.*)*/m)![0];
+      result.output = `This is the second attempt. A Stellar RPC node failed during the first:\n${why}\n\n${result.output}`;
+      result.seconds += first.seconds;
+    }
     results.push(result);
     const line = `${suite.id}: ${checks(result)} passed in ${time(result.seconds)}`;
-    console.log({ pass: c.okBold(`PASS ${line}`), fail: c.err(`FAIL ${line}`), skip: c.warn(`SKIP ${suite.id}: ${result.output.trim().split("\n").at(-1)}`) }[result.outcome]);
+    console.log({ pass: c.okBold(`PASS ${line}`), fail: c.err(`FAIL ${line}`), rpc: c.warn(`RPC  ${line}. A Stellar RPC node failed twice, which is not a fault of Inferenx`), skip: c.warn(`SKIP ${suite.id}: ${result.output.trim().split("\n").at(-1)}`) }[result.outcome]);
     if (result.outcome === "fail" && flags.has("--quiet")) console.log(result.output.split("\n").slice(-25).join("\n"));
   }
   const seconds = (Date.now() - started) / 1000;
@@ -274,19 +296,19 @@ async function main(): Promise<number> {
   let group = "";
   for (const r of results) {
     if (r.group !== group) console.log(c.step((group = r.group)));
-    const badge = { pass: c.okBold("PASS"), fail: c.err("FAIL"), skip: c.warn("SKIP") }[r.outcome];
+    const badge = { pass: c.okBold("PASS"), fail: c.err("FAIL"), skip: c.warn("SKIP"), rpc: c.warn("RPC ") }[r.outcome];
     console.log(`  ${badge} ${c.value(r.id.padEnd(16))} ${checks(r).padStart(10)}  ${c.label(time(r.seconds).padStart(7))}  ${wrap(r.title, (terminalColumns() ?? 200) - 47, 0).replaceAll("\n", `\n${" ".repeat(46)}`)}`);
   }
   const count = (outcome: string) => results.filter((r) => r.outcome === outcome).length;
-  const line = `${count("pass")} of ${results.length} suites passed${count("skip") ? `, ${count("skip")} not run` : ""}, ${results.reduce((n, r) => n + (r.total ? r.passed : Number(r.outcome === "pass")), 0)} checks in ${time(seconds)}.`;
-  console.log(`\n${count("fail") ? c.err(line) : count("skip") ? c.warn(line) : c.okBold(line)}`);
+  const line = `${count("pass")} of ${results.length} suites passed${count("skip") ? `, ${count("skip")} not run` : ""}${count("rpc") ? `, ${count("rpc")} stopped by a failing Stellar RPC node (run again: --only ${results.filter((r) => r.outcome === "rpc").map((r) => r.id).join(",")})` : ""}, ${results.reduce((n, r) => n + (r.total ? r.passed : Number(r.outcome === "pass")), 0)} checks in ${time(seconds)}.`;
+  console.log(`\n${count("fail") ? c.err(line) : count("skip") || count("rpc") ? c.warn(line) : c.okBold(line)}`);
   if (flags.has("--report")) {
-    const name = gateway ? `${mode}-local-gateway` : mode;
+    const name = process.env.INFERENX_OWN_KEY ? `${mode}-own-stack` : gateway ? `${mode}-local-gateway` : mode;
     const file = join(REPO_ROOT, "scripts/verify/results", `${name}.md`);
     writeFileSync(file, report(results, mode, seconds, Boolean(gateway)));
     console.log(`${c.label("Report:")} ${c.value(relative(process.cwd(), file))}`);
   }
-  return count("fail") || leftBehind ? 1 : 0;
+  return count("fail") || count("rpc") || leftBehind ? 1 : 0;
 }
 
 main().then(

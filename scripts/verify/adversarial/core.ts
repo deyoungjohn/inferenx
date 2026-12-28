@@ -1,5 +1,6 @@
 /** Shared pieces of the adversarial verification suite: what a check is, how it runs and how it reports. */
 import "../../lib/wrap.js";
+import { isRpcFault, RPC_NOTE } from "../../lib/rpc-fault.js";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -48,7 +49,8 @@ export function must(condition: unknown, seen: string): asserts condition {
   if (!condition) throw new Violation(seen);
 }
 
-export type Outcome = "pass" | "fail" | "error" | "skip";
+/** `rpc`: a Stellar RPC node failed, twice. Not our fault, but not a pass either. */
+export type Outcome = "pass" | "fail" | "error" | "skip" | "rpc";
 export interface Result {
   id: string;
   area: Area;
@@ -68,7 +70,7 @@ export async function runChecks<Ctx>(
   part: string,
   checks: Array<Check<Ctx>>,
   ctx: Ctx,
-  options: { only?: Set<string>; before?: boolean; quiet?: boolean } = {},
+  options: { only?: Set<string>; before?: boolean; quiet?: boolean; live?: boolean } = {},
 ): Promise<Result[]> {
   const results: Result[] = [];
   for (const check of checks) {
@@ -78,10 +80,20 @@ export async function runChecks<Ctx>(
     let detail: string;
     const unmute = options.quiet ? muteConsole() : () => {};
     try {
-      detail = await check.run(ctx);
+      try {
+        detail = await check.run(ctx);
+      } catch (err) {
+        if (!options.live || !(await isRpcFault(String(err)))) throw err;
+        await sleep(8_000);
+        detail = `${await check.run(ctx)} (second attempt: a Stellar RPC node failed during the first)`;
+      }
     } catch (err) {
       detail = err instanceof Error ? err.message : String(err);
       outcome = err instanceof Violation ? "fail" : err instanceof Inconclusive ? "skip" : "error";
+      if (options.live && (await isRpcFault(detail))) {
+        outcome = "rpc";
+        detail = `${RPC_NOTE} ${detail}`;
+      }
     }
     unmute();
     const seconds = (Date.now() - started) / 1000;
@@ -107,12 +119,14 @@ function print(r: Result, before: boolean): void {
         fail: r.bug ? c.warn("BUG SHOWN") : c.err("FAIL     "),
         error: c.label("N/A      "),
         skip: c.label("SKIP     "),
+        rpc: c.label("SKIP     "),
       }[r.outcome]
     : {
         pass: c.okBold("PASS"),
         fail: c.err("FAIL"),
         error: c.err("ERR "),
         skip: c.warn("SKIP"),
+        rpc: c.warn("RPC "),
       }[r.outcome];
   console.log(`${badge} ${c.id(r.id)} ${c.value(r.title)} ${c.label(`(${r.seconds.toFixed(1)}s)`)}`);
   const indent = "       ";

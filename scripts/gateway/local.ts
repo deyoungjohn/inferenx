@@ -12,7 +12,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Asset, Horizon, Keypair, Networks, Operation } from "@stellar/stellar-sdk";
 import { InferenxClient } from "../../packages/sdk-client/dist/index.js";
+import { CHANNEL_HASH } from "../lib/contract-code.js";
 import { spendableXlm, submitOperations } from "../lib/horizon.js";
+import { ownContracts } from "../lib/own-stack.js";
 import { startRelay, type Relay } from "./relay.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -128,8 +130,10 @@ export class LocalGateway {
         if (!asset) throw new Error(`${a.code} does not match its contract.`);
         return Operation.changeTrust({ asset });
       });
-    await submitOperations(this.horizon, this.options.network, this.key, trust);
-    this.log(`Account ${destination}, ready for XLM and ${trust.length} other assets`);
+    const hash = await submitOperations(this.horizon, this.options.network, this.key, trust);
+    this.log(`New key ${destination}`);
+    this.log(`Trustlines for ${trust.length} assets: https://stellar.expert/explorer/${this.mainnet ? "public" : "testnet"}/tx/${hash}`);
+    if (ownContracts) this.log(`Channel factory ${ownContracts.channelFactory}, your own`);
   }
 
   /** Your own OpenRouter key if there is one. Otherwise models are bought from the hosted gateway. */
@@ -181,10 +185,15 @@ export class LocalGateway {
         PORT: String(port),
         PUBLIC_BASE_URL: this.url,
         LOCAL_DB_PATH: join(this.dir, "channels.json"),
-        EXPECTED_CHANNEL_WASM_HASH: "3fa539813cd0aa12bf73b3fbb2013ab9e7249a0a7b82825fe7f3531350947b62",
+        EXPECTED_CHANNEL_WASM_HASH: CHANNEL_HASH,
+        ...(ownContracts ? { CHANNEL_FACTORY_CONTRACT: ownContracts.channelFactory } : {}),
         GATEWAY_SIGNER_SECRET_KEY: this.state.secret,
         GATEWAY_RECIPIENT_PUBLIC_KEY: this.key.publicKey(),
         MPP_SECRET_KEY: randomBytes(32).toString("hex"),
+        // A public node fails now and then. With a second one, the gateway and its clients can change over.
+        PAID_RPC_URL: process.env.PAID_RPC_URL?.trim() || `https://soroban-rpc.${this.options.network}.stellar.gateway.fm`,
+        RPC_PROXY_READ_RPM: "300",
+        RPC_PROXY_SEND_RPM: "60",
         SPONSOR_OPEN_RPM: "30",
         UPSTREAM_PROVIDER: "openrouter",
         OPENROUTER_API_KEY: upstream.key,

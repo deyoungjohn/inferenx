@@ -14,6 +14,7 @@ import { createInferenxOpenAICompatibleOptions } from "../../packages/sdk-client
 import { submitOperation } from "../lib/horizon.js";
 import { Inconclusive, must, REPO_ROOT, sleep, type Check } from "./adversarial/core.js";
 import type { Live } from "./adversarial/live.js";
+import { extraFactories, ownContracts, walletFactory } from "../lib/own-stack.js";
 import { runSuite } from "./suite.js";
 
 type Channel = Awaited<ReturnType<Live["main"]>>;
@@ -50,6 +51,35 @@ function adopt(live: Live, session: string): Channel {
 const deposit = (live: Live) => (live.mainnet ? "0.10" : "1");
 const asked = (text: string, pattern: RegExp, what: string) => must(pattern.test(text), `${what}: ${text.trim().slice(-250)}`);
 
+/** Little is on sale on Testnet, so buy no more than one deposit takes. */
+const BUY = "0.12";
+
+/** Sells what is left of an asset, so that the next person can buy it. */
+async function giveBack(live: Live, asset: { code: string; issuer?: string }): Promise<void> {
+  if (live.mainnet || !asset.issuer) return;
+  const horizon = new Horizon.Server("https://horizon-testnet.stellar.org");
+  const { balances } = await horizon.loadAccount(live.funder.publicKey());
+  const left = balances.find((b) => "asset_issuer" in b && b.asset_issuer === asset.issuer)?.balance ?? "0";
+  if (!Number(left)) return;
+  const token = new Asset(asset.code, asset.issuer);
+  const { records } = await horizon.strictSendPaths(token, left, [Asset.native()]).call();
+  const route = records.sort((a, b) => Number(b.destination_amount) - Number(a.destination_amount))[0];
+  if (!route) return;
+  await submitOperation(
+    horizon,
+    "testnet",
+    live.funder as never,
+    Operation.pathPaymentStrictSend({
+      sendAsset: token,
+      sendAmount: left,
+      destination: live.funder.publicKey(),
+      destAsset: Asset.native(),
+      destMin: "0.0000001",
+      path: route.path.map((p) => (p.asset_type === "native" ? Asset.native() : new Asset(p.asset_code, p.asset_issuer))),
+    }) as never,
+  );
+}
+
 /** Testnet accounts buy the other assets on the Stellar exchange with free XLM. */
 async function acquire(live: Live, asset: { code: string; issuer?: string }): Promise<boolean> {
   if (!asset.issuer) return true;
@@ -57,7 +87,7 @@ async function acquire(live: Live, asset: { code: string; issuer?: string }): Pr
   if (!live.mainnet) {
     const token = new Asset(asset.code, asset.issuer);
     await submitOperation(horizon, "testnet", live.funder as never, Operation.changeTrust({ asset: token }) as never);
-    const { records } = await horizon.strictReceivePaths([Asset.native()], token, "0.5").call();
+    const { records } = await horizon.strictReceivePaths([Asset.native()], token, BUY).call();
     const route = records.sort((a, b) => Number(a.source_amount) - Number(b.source_amount))[0];
     if (!route) return false;
     await submitOperation(
@@ -66,10 +96,10 @@ async function acquire(live: Live, asset: { code: string; issuer?: string }): Pr
       live.funder as never,
       Operation.pathPaymentStrictReceive({
         sendAsset: Asset.native(),
-        sendMax: "500",
+        sendMax: "5000",
         destination: live.funder.publicKey(),
         destAsset: token,
-        destAmount: "0.5",
+        destAmount: BUY,
         path: route.path.map((p) => (p.asset_type === "native" ? Asset.native() : new Asset(p.asset_code, p.asset_issuer))),
       }) as never,
     );
@@ -171,7 +201,7 @@ const checks: Array<Check<Live>> = [
       await command(
         live,
         "bin",
-        ["open", "--deposit", live.mainnet ? "0.05" : "1", "--asset", live.asset.code, "--wait-ledgers", "6", "--no-register", ...(live.mainnet ? ["--sponsored"] : [])],
+        ["open", "--deposit", live.mainnet ? "0.05" : "1", "--asset", live.asset.code, "--wait-ledgers", "6", "--no-register"],
         session,
       );
       const { channelId } = JSON.parse(readFileSync(session, "utf8")) as { channelId: string };
@@ -208,7 +238,7 @@ const checks: Array<Check<Live>> = [
     run: async (live) => {
       const amount = live.mainnet ? "0.10" : "2";
       const limits = live.mainnet ? ["--daily-budget", "0.05", "--max-tx", "0.03"] : ["--daily-budget", "1", "--max-tx", "0.5"];
-      const deployed = await command(live, "bin", ["wallet", "deploy", "--asset", live.asset.code, ...limits, "--fund", amount]);
+      const deployed = await command(live, "bin", ["wallet", "deploy", "--asset", live.asset.code, ...limits, "--fund", amount, "--wallet-factory", walletFactory(live.options.network)]);
       const wallet = deployed.match(/\bC[A-Z2-7]{55}\b/)?.[0];
       must(wallet, `no wallet address: ${deployed.slice(-250)}`);
       const net = live.code.sdk.defaultRpcConfig(live.options.network, undefined, undefined, `${live.gatewayUrl}/v1/rpc`);
@@ -269,7 +299,7 @@ const checks: Array<Check<Live>> = [
     run: async (live) => {
       const body = JSON.stringify({ model: live.model, stream: true, max_tokens: 400, messages: [{ role: "user", content: "Say hello." }] });
       const output = await live.whenModelAnswers(() =>
-        command(live, "stellar-checkout", [`${live.gatewayUrl}/v1/chat/completions`, "-X", "POST", "-d", body, "--deposit", deposit(live), "--auto-close"]),
+        command(live, "stellar-checkout", [`${live.gatewayUrl}/v1/chat/completions`, "-X", "POST", "-d", body, "--deposit", deposit(live), "--auto-close", ...extraFactories.flatMap((f) => ["--allow-factory", f])]),
       );
       const links = output.match(/https:\/\/\S+\/tx\/\w+/g) ?? [];
       must(links.length >= 2, `expected an open and a close: ${output.slice(-300)}`);
@@ -303,11 +333,12 @@ const checks: Array<Check<Live>> = [
           const { withdrawnUnits } = await live.onChain(channel, billed);
           must(billed > 0n && withdrawnUnits === billed, `${asset.code}: billed ${billed}, paid ${withdrawnUnits}`);
           seen.push(`${asset.code} ${billed} units`);
+          await giveBack(live, asset).catch(() => undefined);
         }
       } finally {
         live.asset = main;
       }
-      if (missing.length) throw new Inconclusive(`paid in ${seen.join(", ")}. The funder holds less than 0.10 of ${missing.join(", ")}`);
+      if (missing.length) throw new Inconclusive(`paid in ${seen.join(", ")}. ${live.mainnet ? "The funder holds less than 0.10 of" : "The Testnet exchange has too little of"} ${missing.join(", ")}`);
       return seen.join(", ");
     },
   },
@@ -357,6 +388,7 @@ const checks: Array<Check<Live>> = [
         network: live.options.network,
         funderSecret: live.funder.secret(),
         commitmentSecret: undefined,
+        allowedFactoryContracts: ownContracts && extraFactories,
         expectedGatewayPublicKey: live.health.gatewayRecipientPublicKey,
       });
       const use = async (name: string, args: Record<string, unknown> = {}) => {
@@ -413,9 +445,8 @@ const checks: Array<Check<Live>> = [
       must(JSON.parse(mpp!).recipient === live.health.gatewayRecipientPublicKey, "mpp.json names another recipient");
       must(llms!.includes("/v1/chat/completions"), "llms.txt does not name the endpoint");
       JSON.parse(stats!);
-      const { sdk } = live.code;
       const code = live.mainnet ? "CB6EPALRD6YWCPQCY7DYP7VTTIHOH6ZT3E4OLZD3GD3XNLIUJ5LFBJUO" : "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
-      must(factory === code && sdk.AGENT_WALLET_FACTORIES[live.options.network], "the factory is not the one in the README");
+      must(factory === (ownContracts?.channelFactory ?? code), "the factory is not the one in the README");
       return "agent card, mpp.json, llms.txt and stats all match";
     },
   },
@@ -440,7 +471,7 @@ const checks: Array<Check<Live>> = [
     area: "Gateway",
     title: "Models hear audio, and the answer is metered",
     run: async (live) => {
-      const models = live.mainnet ? ["google/gemini-2.5-flash"] : ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
+      const models = live.mainnet ? ["google/gemini-2.5-flash", "openai/gpt-audio-mini", "openai/gpt-audio"] : ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
       const { model, text } = await firstAnswer(live, models, [
         { type: "text", text: "Is this recording speech or a tone? Answer with one word." },
         { type: "input_audio", input_audio: { data: tone(), format: "wav" } },

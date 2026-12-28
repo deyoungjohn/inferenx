@@ -284,6 +284,25 @@ async function parallel(code: Code, shared: boolean, metered: boolean, model: st
   return all.filter((r) => r !== "stop" && r !== "length");
 }
 
+/** Answers JSON-RPC like a set of Stellar nodes. A node that is not listed has an internal fault. */
+async function withNodes<T>(healthy: Record<string, (method: string) => unknown>, run: (asked: string[]) => Promise<T>): Promise<T> {
+  const asked: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(String(input), init);
+    const { id, method } = (await request.json()) as { id: unknown; method: string };
+    const { host } = new URL(request.url);
+    asked.push(host);
+    const answer = healthy[host];
+    return Response.json({ jsonrpc: "2.0", id, ...(answer ? { result: answer(method) } : { error: { code: -32603, message: "could not load the ledger" } }) });
+  }) as typeof fetch;
+  try {
+    return await run(asked);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
 export const localChecks: Array<Check<Code>> = [
   // ---------------------------------------------------------------- Gateway: money
   {
@@ -677,6 +696,29 @@ export const localChecks: Array<Check<Code>> = [
       }
       must((await h.status()).billed === 0n, "a refused request was billed");
       return `401 for: ${seen.join(", ")}`;
+    },
+  },
+  {
+    id: "G18",
+    area: "Gateway",
+    title: "When the gateway's own RPC node fails, it asks the public one",
+    seenIn: "0.1.10",
+    bug: "a short fault of one node stopped payments and sponsored channel opens",
+    run: async (code) => {
+      const config = code.gateway.loadGatewayConfig({
+        NODE_ENV: "development",
+        CHAIN_NETWORK: "testnet",
+        PAID_RPC_URL: "https://faulty.example",
+        CHAIN_RPC_URL: "https://public.example",
+        GATEWAY_RECIPIENT_PUBLIC_KEY: Keypair.random().publicKey(),
+        UPSTREAM_PROVIDER: "mock",
+      });
+      return withNodes({ "public.example": () => ({ entries: [], latestLedger: 1 }) }, async (asked) => {
+        await new code.gateway.RpcChainChannelService(config).getOnChainState(CHANNEL_ID).catch(() => undefined);
+        must(asked[0] === "faulty.example", `asked ${asked.join(", ") || "nobody"}`);
+        must(asked.includes("public.example"), `asked faulty.example ${asked.length} times and gave up`);
+        return "the first node failed, the second answered";
+      });
     },
   },
   // ---------------------------------------------------------------- Hosted MCP
@@ -1308,6 +1350,22 @@ export const localChecks: Array<Check<Code>> = [
         await proxy.close();
       }
     },
+  },
+  {
+    id: "C08",
+    area: "CLI",
+    title: "`wallet` commands ask the gateway's RPC when the public node fails",
+    seenIn: "0.1.10",
+    bug: "on Mainnet, `wallet pause` ended with 'Account not found' for an account that exists",
+    run: async (code) =>
+      withNodes({}, async (asked) => {
+        const wallet = CHANNEL_ID;
+        await cli(code, ["wallet", "pause", wallet, "--network", "testnet", "--gateway", "http://127.0.0.1:8787", "--owner-secret", Keypair.random().secret()], {});
+        const gateway = "127.0.0.1:8787";
+        must(asked.length > 0, "no node was asked");
+        must(asked.includes(gateway), `asked only ${[...new Set(asked)].join(", ")}`);
+        return `asked ${[...new Set(asked)].join(", then ")}`;
+      }),
   },
   // ---------------------------------------------------------------- CI
   {

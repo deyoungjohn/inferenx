@@ -11,27 +11,35 @@ INFERENX_FUNDER_SECRET=S... pnpm run verify --mainnet
 
 Add `--local-gateway` to test a gateway built from this code instead of the hosted one. It starts by itself, needs no API key, and is stopped at the end.
 
-Recorded results with full output: [Testnet, on a gateway built from a fresh clone](results/testnet-local-gateway.md), [Testnet, on the hosted gateway](results/testnet.md), [Mainnet](results/mainnet.md) and [the two agents on Mainnet](results/mainnet-agents.md). Add `--report` to write your own.
+Recorded results with full output: [Testnet, own key, gateway and contracts](results/testnet-own-stack.md), [Testnet, on the hosted gateway](results/testnet.md), [Mainnet](results/mainnet.md) and [the two agents on Mainnet](results/mainnet-agents.md). Add `--report` to write your own.
+
+`pnpm run reproduce [--deploy-contracts]` does the same on Testnet with your own OpenRouter key, a new gateway key with its own trustlines and, with the option, your own copy of all four contracts. Every suite then uses those.
+
+## When a Stellar RPC node fails
+
+Public nodes are sometimes busy or a few seconds behind. The gateway and the clients then ask a second node. If both fail, the check runs again after 8 seconds, and a script that is one long flow starts over. If that fails too, the result is `RPC`, with the error of the node. Only errors that name the node are treated this way, and such a check never counts as a pass. The rule is in [`rpc-fault.ts`](../lib/rpc-fault.ts).
 
 ## Suites
 
+The product at work comes first, then its code, then the attempts to break it.
+
 | ID | What it covers | Runs offline |
 | :--- | :--- | :--- |
-| `unit` | Gateway, SDK, CLI, MCP server and shared code | Yes |
-| `python-unit` | Python client | Yes |
-| `contracts` | Agent wallet and its factory, tested with the channel contract that is deployed | Downloads the contract |
-| `adversarial` | [Adversarial suite](adversarial/README.md): every bug we fixed, repeated with injected faults | Yes |
-| `threats-code` | Attacks on the gateway code | Yes |
-| `threats` | Attacks on the deployed gateway and on our own client | |
 | `agents` | [Two agents do real work](../agents/README.md) and pay for it | |
+| `features` | Every CLI command as its own process, every accepted asset, the official Vercel AI SDK, OpenAI SDK and A2A client, the agent plugin, image and audio input | |
 | `e2e` | One small agent, in under a minute | |
-| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | |
 | `channel` | Parallel calls, cost limits, top-up and exact close | |
 | `wallet` | Agent wallet limits, inference, refund without the gateway, withdrawal by the owner | |
 | `images` | Image generation, vision, and taking a deposit back without the gateway | |
 | `payments` | Real payments to x402 and MPP servers | |
-| `features` | Every CLI command as its own process, every accepted asset, the official Vercel AI SDK, OpenAI SDK and A2A client, the agent plugin, image and audio input | |
 | `python` | Python client on a real channel | |
+| `unit` | Gateway, SDK, CLI, MCP server and shared code | Yes |
+| `python-unit` | Python client | Yes |
+| `contracts` | Agent wallet and its factory, tested with the channel contract that is deployed | Downloads the contract |
+| `adversarial` | [Adversarial suite](adversarial/README.md): every bug we fixed, repeated with injected faults | Yes |
+| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | |
+| `threats-code` | Attacks on the gateway code | Yes |
+| `threats` | Attacks on the deployed gateway and on our own client | |
 
 `--only threats,wallet` runs some, `--skip agents` leaves some out, `--quiet` shows only results, and `--list` lists them. A suite that needs a program you do not have (Rust or Python 3.10) is shown as `SKIP` and never counts as a pass.
 

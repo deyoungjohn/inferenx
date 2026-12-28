@@ -15,8 +15,8 @@ import { reportStop } from "../lib/rpc-fault.js";
 import { deployContracts } from "./deploy.js";
 
 const c = createPalette();
-/** What a full run asks for, with some room for busy models. */
-const REQUESTS = 250;
+/** A full run made 72 requests. The rest is room for busy models. */
+const REQUESTS = 100;
 const HELP = `Usage: pnpm run reproduce [options]
 
   --deploy-contracts   Deploy your own copy of all four contracts first. Needs Rust

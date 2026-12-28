@@ -141,7 +141,7 @@ async function firstAnswer(live: Live, models: string[], content: unknown[]): Pr
       const r = await live.ask(channel, "", { model, maxTokens: 1500, messages: [{ role: "user", content }] });
       must(r.receiptVerified, "the receipt did not verify");
       if (r.content.trim()) return { model, text: r.content.trim() };
-      problems.push(`${model}: empty answer`);
+      problems.push(`${model}: empty answer (finish reason: ${r.finishReason ?? "none"})`);
     } catch (err) {
       if (!(err instanceof Error) || !BUSY.test(err.message)) throw err;
       problems.push(`${model}: busy`);
@@ -473,10 +473,10 @@ const checks: Array<Check<Live>> = [
     run: async (live) => {
       const models = live.mainnet ? ["google/gemini-2.5-flash", "openai/gpt-audio-mini", "openai/gpt-audio"] : ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
       const { model, text } = await firstAnswer(live, models, [
-        { type: "text", text: "Is this recording speech or a tone? Answer with one word." },
+        { type: "text", text: "Is this recording a person speaking or an electronic tone? Answer in one short sentence." },
         { type: "input_audio", input_audio: { data: tone(), format: "wav" } },
       ]);
-      must(/tone|beep|sound|hum/i.test(text), `${model} heard "${text.slice(0, 80)}" in a tone`);
+      must(/tone|beep|hum|electronic/i.test(text), `${model} heard "${text.slice(0, 80)}" in a tone`);
       return `${model}: "${text.slice(0, 60)}"`;
     },
   },

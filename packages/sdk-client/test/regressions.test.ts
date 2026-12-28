@@ -98,7 +98,7 @@ describe("signer never trusts gateway-reported totals", () => {
 
 describe("closing", () => {
   /** A gateway whose status replies come from `statuses`, one per read; the last one repeats. */
-  function closing(...statuses: Array<Record<string, string> | Error>) {
+  function closing(agreed: bigint, ...statuses: Array<Record<string, string> | Error>) {
     const kp = Keypair.random();
     const closes: Array<Record<string, string>> = [];
     const client = new InferenxClient({ gatewayUrl: "http://gw", network: "testnet", commitmentSigner: sign, fetchImpl: async (u, i) => {
@@ -109,32 +109,39 @@ describe("closing", () => {
         return body.finalCommitmentUnits === due.billedUnits ? Response.json({ ok: true }) : Response.json({ error: "FINAL_COMMITMENT_BELOW_BILLED" }, { status: 400 });
       }
       const status = statuses.length > 1 ? statuses.shift()! : statuses[0]!;
-      return status instanceof Error ? new Response(status.message, { status: 503 }) : Response.json({ withdrawnUnits: "0", latestCommittedUnits: "0", ...status });
+      return status instanceof Error
+        ? new Response(status.message, { status: 503 })
+        : Response.json({ withdrawnUnits: "0", latestCommittedUnits: String(agreed), latestSignatureHex: await sign(CHANNEL_ID, agreed, kp), ...status });
     } });
     return { closes, close: (options = {}) => client.closeChannel(CHANNEL_ID, kp, options) };
   }
 
   it("reports an unreadable bill instead of paying the whole commitment", async () => {
-    const { close, closes } = closing(new Error("down"));
+    const { close, closes } = closing(100n, new Error("down"));
     await expect(close()).rejects.toThrow(/503/);
     expect(closes).toEqual([]);
   });
   it("signs a small shortfall, but not a large one", async () => {
-    const small = closing({ billedUnits: "72" });
+    const small = closing(1_000n, { billedUnits: "1072" });
     await small.close();
-    expect(small.closes[0]!.finalCommitmentUnits).toBe("72");
-    const large = closing({ billedUnits: "1000001" });
+    expect(small.closes[0]!.finalCommitmentUnits).toBe("1072");
+    const large = closing(1_000_000n, { billedUnits: "1250001" });
     await expect(large.close()).rejects.toThrow(/Refusing to sign/);
     await large.close({ maxShortfallUnits: 2_000_000n });
     expect(large.closes).toHaveLength(1);
   });
+  it("signs nothing for a channel that was never used", async () => {
+    const { close, closes } = closing(0n, { billedUnits: "1" });
+    await expect(close()).rejects.toThrow(/Refusing to sign/);
+    expect(closes).toEqual([]);
+  });
   it("signs the new total when the bill rose in the meantime", async () => {
-    const { close, closes } = closing({ billedUnits: "5" }, { billedUnits: "9" });
+    const { close, closes } = closing(4n, { billedUnits: "5" }, { billedUnits: "9" });
     await close();
     expect(closes.map((c) => c.finalCommitmentUnits)).toEqual(["5", "9"]);
   });
   it("treats closing twice as success", async () => {
-    const { close, closes } = closing({ status: "CLOSED", withdrawnUnits: "9" });
+    const { close, closes } = closing(9n, { status: "CLOSED", withdrawnUnits: "9" });
     expect(await close()).toMatchObject({ alreadyClosed: true, withdrawnUnits: "9" });
     expect(closes).toEqual([]);
   });

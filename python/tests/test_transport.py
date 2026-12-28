@@ -36,6 +36,26 @@ def make_test_stellar_seed() -> tuple[str, Ed25519PrivateKey]:
     return base64.b32encode(body + crc).decode("ascii"), priv
 
 
+def signed_receipt(gateway: tuple[str, Ed25519PrivateKey], cost_units: str) -> dict:
+    seed, priv = gateway
+    payload = {
+        "channelId": CHANNEL_ID,
+        "completionTokens": 1,
+        "costUnits": cost_units,
+        "cumulativeCommittedUnits": "0",
+        "model": "m",
+        "promptTokens": 1,
+        "requestId": "req-1",
+        "timestamp": "2026-12-26T00:00:00.000Z",
+    }
+    msg = ("inferenx:receipt:v1:" + json.dumps(payload, separators=(",", ":"))).encode("utf-8")
+    return {
+        **payload,
+        "gatewayPublicKey": stellar_public_key_from_seed(seed),
+        "gatewaySignature": priv.sign(msg).hex(),
+    }
+
+
 class InferenxPythonTransportTests(unittest.TestCase):
     def test_stellar_seed_and_pop_auth_signature(self) -> None:
         seed, priv = make_test_stellar_seed()
@@ -147,6 +167,7 @@ class InferenxPythonTransportTests(unittest.TestCase):
     def test_a_limit_is_not_used_up_by_what_an_earlier_answer_still_owes(self) -> None:
         """The gateway bills 900 for the first answer, of which 500 was signed while it streamed."""
         seed, _ = make_test_stellar_seed()
+        gateway = make_test_stellar_seed()
         signed: list[int] = []
         asked = 0
 
@@ -161,7 +182,7 @@ class InferenxPythonTransportTests(unittest.TestCase):
             required = 500 if asked <= 2 else 900 + 100
             if not signed or signed[-1] < required:
                 return httpx.Response(402, json={"requiredCumulativeUnits": str(required), "currentCommittedUnits": "0"})
-            receipt = json.dumps({"costUnits": "900" if required == 500 else "100"})
+            receipt = json.dumps(signed_receipt(gateway, "900" if required == 500 else "100"))
             return httpx.Response(200, headers={"x-inferenx-receipt": receipt}, json={"choices": []})
 
         transport = InferenxTransport(
@@ -184,6 +205,71 @@ class InferenxPythonTransportTests(unittest.TestCase):
                 transport._tracker.assert_within_cap(
                     2000, transport._tracker.begin(150, explicit=True)
                 )
+
+    def test_receipts_cannot_lift_the_spending_cap(self) -> None:
+        """A gateway that sends 500 receipts for one answer must not get more than two caps signed."""
+        gateway = make_test_stellar_seed()
+        valid = signed_receipt(gateway, "1000")
+        for name, receipt in (("valid", valid), ("forged", {**valid, "gatewaySignature": "ab" * 64})):
+            for is_async in (False, True):
+                with self.subTest(receipts=name, is_async=is_async):
+                    self._attack_with_receipts(receipt, is_async)
+
+    def _attack_with_receipts(self, receipt: dict, is_async: bool) -> None:
+        seed, _ = make_test_stellar_seed()
+        signed = [0]
+        answers = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal answers
+            if request.url.path.endswith("/commit"):
+                signed.append(int(json.loads(request.content)["cumulativeAmountUnits"]))
+                return httpx.Response(200, json={"ok": True})
+            if request.url.path != "/v1/chat/completions":
+                return httpx.Response(404)
+            required = 100 if answers == 0 else 500_000
+            if signed[-1] < required:
+                return httpx.Response(402, json={"requiredCumulativeUnits": str(required), "currentCommittedUnits": "0"})
+            answers += 1
+            events = f"event: mpp_receipt\ndata: {json.dumps(receipt)}\n\n" * 500
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"}, content=(events + "data: [DONE]\n\n").encode()
+            )
+
+        url = "https://api.inferenx.incepture.dev/v1/chat/completions"
+        body = {"model": "m", "messages": [], "stream": True}
+        options = {
+            "channel_id": CHANNEL_ID,
+            "commitment_secret": seed,
+            "max_cost_units_per_request": 1000,
+        }
+        if is_async:
+
+            async def sign(ch: str, amt: int, sec: str) -> str:
+                return "ab" * 64
+
+            async def async_handler(request: httpx.Request) -> httpx.Response:
+                return handler(request)
+
+            async def run() -> None:
+                transport = AsyncInferenxTransport(
+                    **options, commitment_signer=sign, inner=httpx.MockTransport(async_handler)
+                )
+                async with httpx.AsyncClient(transport=transport) as client:
+                    await client.post(url, json=body)
+                    with self.assertRaises(InferenxSpendCapError):
+                        await client.post(url, json=body)
+
+            asyncio.run(run())
+        else:
+            transport = InferenxTransport(
+                **options, commitment_signer=lambda ch, amt, sec: "ab" * 64, inner=httpx.MockTransport(handler)
+            )
+            with httpx.Client(transport=transport) as client:
+                client.post(url, json=body)
+                with self.assertRaises(InferenxSpendCapError):
+                    client.post(url, json=body)
+        self.assertLessEqual(max(signed), 2000)
 
     def test_async_402_and_sse_checkpoint(self) -> None:
         seed, _ = make_test_stellar_seed()

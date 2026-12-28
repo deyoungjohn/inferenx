@@ -68,7 +68,7 @@ export function renderLlmsTxt(
     "1. Call `Factory::open(salt, token, from, commitment_key, to, amount, refund_waiting_period)` on Stellar.",
     "2. Register the deployed channel via `POST /v1/channels/register`.",
     "3. Call `POST /v1/chat/completions` with `X-Inferenx-Channel-Id: <C...>` and `X-MPP-Mode: stream-checkpoint`.",
-    "4. On HTTP `402` or mid-stream `event: mpp_checkpoint`, sign `Channel::prepare_commitment(requiredCumulativeUnits)` off-chain and POST to `/v1/channels/:id/commit`.",
+    "4. On HTTP `402` or mid-stream `event: mpp_checkpoint`, sign `Channel::prepare_commitment(requiredCumulativeUnits)` off-chain and POST to `/v1/channels/:id/commit`. Sign no more than asked: in a dispute, the gateway takes the smallest signed total that covers the bill, so a large prepayment can be lost.",
     "5. Verify the final `event: mpp_receipt` ed25519 signature; unused micro-buffers roll forward automatically.",
     "",
     "## Limiting what a request may cost",

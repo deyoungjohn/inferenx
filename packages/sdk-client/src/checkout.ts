@@ -970,6 +970,11 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     );
   }
 
+  const expires = "signedTransaction" in challenge ? Date.parse(challenge.signedTransaction?.challenge?.expires ?? "") : NaN;
+  if (expires <= Date.now()) {
+    throw new Error(`This payment request expired at ${new Date(expires).toISOString()}. Nothing was paid. Ask the shop for a new one.`);
+  }
+
   if (options.dryRun) {
     return {
       paid: false,

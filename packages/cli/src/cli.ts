@@ -1,3 +1,4 @@
+import { assertKnownOptions } from "./options.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { InferenxClient } from "@inferenx/sdk-client";
@@ -159,7 +160,7 @@ function printHelp(io: CliIo): void {
     "  status   [--channel C...]                            Inspect on-chain + off-chain state",
     "  topup    --amount <decimal> [--channel C...]         Top up open channel on-chain",
     "  settle   [--channel C...]                            Pay out billed usage and keep the channel open",
-    "  close    [--channel C...]                            Cooperative close() + refund remainder",
+    "  close    [--channel C...] [--max-shortfall-units N]  Cooperative close() + refund remainder",
     "  register [--channel C...] [--asset USDC]             Register an open channel again if the gateway missed it",
     "  dispute  [--wait] [--channel C...]                   Unilateral close_start() [+ refund()]",
     "  checkout <url> [-X POST] [-d '...'] [--source <id>] [--wallet C...]",
@@ -243,6 +244,8 @@ export async function runCli(
     printHelp(io);
     return 1;
   }
+
+  assertKnownOptions(command, flags);
 
   if (command === "checkout") {
     return runCheckoutCommand(argv.slice(1), io);
@@ -396,7 +399,9 @@ export async function runCli(
         contextWindow: number;
       }>;
     };
-    const items = (res.data ?? []).slice(0, limit);
+    // Testnet accepts only free models, so they come first there.
+    const refused = (id: string) => network === "testnet" && !id.endsWith(":free");
+    const items = (res.data ?? []).sort((a, b) => Number(refused(a.id)) - Number(refused(b.id))).slice(0, limit);
     for (const m of items) {
       io.stdout(
         `${out.value(m.id.padEnd(42))} ${out.label("in=")}${out.ok(`$${m.inputPriceUsdPer1M}/1M`)}  ${out.label("out=")}${out.ok(`$${m.outputPriceUsdPer1M}/1M`)}  ${out.label(`ctx=${m.contextWindow}`)}\n`,
@@ -802,7 +807,8 @@ export async function runCli(
   if (command === "close") {
     const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
     const kp = commitmentSecret ? Keypair.fromSecret(commitmentSecret) : undefined;
-    const res = (await client.closeChannel(channelId, kp)) as Record<string, unknown>;
+    const maxShortfall = getStringFlag(flags, "max-shortfall-units");
+    const res = (await client.closeChannel(channelId, kp, maxShortfall ? { maxShortfallUnits: BigInt(maxShortfall) } : undefined)) as Record<string, unknown>;
     if (res.alreadyClosed) {
       done(`Channel ${channelId} is already closed.`);
       return 0;

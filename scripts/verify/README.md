@@ -57,11 +57,11 @@ The product at work comes first, then its code, then the attempts to break it.
 | Models without a fixed price | They are not offered | T08 |
 | Leaking secrets | Pages and errors are searched for them | T09, G12 |
 | Reading without paying | Billing covers what was written, even if the caller leaves | L13, G07 |
-| A gateway that lies about the bill | The SDK signs only what it can account for | S02 to S04 |
+| A gateway that lies about the bill | The SDK signs only what it can account for, and receipts cannot raise a limit | S02 to S04, S14, S15 |
 | A gateway that sends you to its own contract | The client deposits only into known contracts | T11 |
 | A gateway that disappears or refuses to close | The owner takes the deposit back alone | `images`, `wallet` |
 | A hijacked agent | The wallet contract enforces its limits | `wallet`, `agents`, `contracts` |
-| A model that controls the terminal | Control codes are removed | C03 |
+| A model that controls the terminal | Control codes are removed | C03, C10 |
 
 The payment channel contract by Stellar and our wallet contracts are experimental and unaudited.
 
@@ -81,6 +81,12 @@ With `--local-gateway`, a run needs 8 XLM and 1 USDC more. The gateway gets an a
 - An attack: `threats.ts`, or `packages/gateway/test` if it needs a fault that a healthy gateway does not have.
 - A new CLI command, client or asset: `features.ts`.
 - A new suite: one entry in `SUITES` in `index.ts`. Print `N of M checks passed.` and the harness counts it.
+
+## Known limits
+
+- **Prepaying.** Whoever signs a large total in advance can lose it in a dispute, because the contract pays only totals that were signed. For bills up to 0.0001 USDC the gateway claims nothing instead (G20). The SDK, CLI and proxy sign a little at a time, so this needs `submitCommitment` or a large commitment through the hosted MCP server.
+- **Killed clients.** The gateway stops 10 ms after a connection is cut (G19). A proxy in between can keep the connection open. We measured 11 seconds with curl from inside a cloud sandbox, for 124 to 215 units.
+- **`npm audit`** reports `axios` 1.20.0, which `@stellar/stellar-sdk` 17.5.0 asks for by exact version. This repository overrides it.
 
 ## Not covered
 

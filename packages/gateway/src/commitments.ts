@@ -38,7 +38,7 @@ export function withCommitment(
 }
 
 /** Differences up to this many units (0.0001 USDC) are not worth an over- or underpayment. */
-const NEGLIGIBLE_UNITS = 1_000n;
+export const NEGLIGIBLE_UNITS = 1_000n;
 
 /**
  * The commitment to claim with when the payer can no longer be asked for an exact one: the smallest

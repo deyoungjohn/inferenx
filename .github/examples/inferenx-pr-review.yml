@@ -28,7 +28,7 @@ jobs:
 
       - name: Run spend-capped PR review
         # Pin to a verified release tag or full 40-char commit SHA in production
-        uses: deyoungjohn/inferenx/.github/actions/inferenx-run@v0.1.15
+        uses: deyoungjohn/inferenx/.github/actions/inferenx-run@v0.1.16
         with:
           agent-token: ${{ secrets.INFERENX_AGENT_TOKEN }}
           mode: pr-review

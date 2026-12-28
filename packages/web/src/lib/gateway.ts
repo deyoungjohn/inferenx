@@ -88,6 +88,7 @@ export interface ChannelStatusResponse {
   withdrawnUnits: string;
   balanceUnits: string;
   latestCommittedUnits: string;
+  latestSignatureHex?: string;
   billedUnits?: string;
   refundWaitingPeriodLedgers: number;
   closeEffectiveAtLedger: number | null;
@@ -532,29 +533,60 @@ export async function fetchWalletChannels(
   return Array.isArray(json.data) ? json.data : [];
 }
 
+/** Most the bill may exceed what this browser signed before it refuses to sign for it (0.10 USDC). */
+const MAX_SHORTFALL_UNITS = 1_000_000n;
+
+/** Settles or closes a channel. The gateway pays out only against a signature for the exact bill. */
 export async function postChannelAction(
   channelId: string,
   action: "settle" | "close",
   baseUrl = getGatewayUrl(),
   commitmentSecret?: string,
 ): Promise<Record<string, unknown>> {
-  const headers: Record<string, string> = commitmentSecret
-    ? await buildBrowserAuthHeaders({
-        method: "POST",
-        path: `/v1/channels/${channelId}/${action}`,
+  if (!commitmentSecret) {
+    throw new Error(
+      `To ${action} this channel, attach its commitment secret key. Without it you can still take the deposit back under "Emergency exit".`,
+    );
+  }
+  const path = `/v1/channels/${channelId}/${action}`;
+  for (let attempt = 1; ; attempt += 1) {
+    const status = await fetchChannelStatus(channelId, baseUrl);
+    if (action === "close" && status.status === "CLOSED") return { ok: true, alreadyClosed: true };
+    const billed = BigInt(status.billedUnits ?? "0");
+    const withdrawn = BigInt(status.withdrawnUnits);
+    const dueUnits = billed > withdrawn ? billed : withdrawn;
+    const sign = (cumulativeAmountUnits: bigint) =>
+      signCommitmentBrowser({
         channelId,
-        commitmentSecret,
-      })
-    : {};
-  const res = await fetch(`${baseUrl}/v1/channels/${encodeURIComponent(channelId)}/${action}`, {
-    method: "POST",
-    headers,
-  });
-  const json = (await res.json()) as Record<string, unknown>;
-  if (!res.ok) {
+        cumulativeAmountUnits,
+        network: status.network,
+        commitmentKeypair: Keypair.fromSecret(commitmentSecret),
+        gatewayUrl: baseUrl,
+      });
+    // Signatures are deterministic, so making the latest one again proves that it is ours.
+    const committed = BigInt(status.latestCommittedUnits);
+    const isOurs = committed > 0n && (await sign(committed)) === status.latestSignatureHex;
+    if (dueUnits > (isOurs ? committed : 0n) + MAX_SHORTFALL_UNITS) {
+      throw new Error("The gateway bills more than you signed for, so nothing was paid.");
+    }
+    const body = JSON.stringify({
+      finalCommitmentUnits: dueUnits.toString(),
+      finalCommitmentSignatureHex: await sign(dueUnits),
+    });
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(await buildBrowserAuthHeaders({ method: "POST", path, channelId, commitmentSecret, body })),
+      },
+      body,
+    });
+    const json = (await res.json()) as Record<string, unknown>;
+    if (res.ok) return json;
+    // An answer that finished after the status was read raises the bill: sign the new total.
+    if (attempt < 3 && json.error === "FINAL_COMMITMENT_BELOW_BILLED") continue;
     throw new Error(String(json.error ?? json.message ?? `${action} failed (${res.status})`));
   }
-  return json;
 }
 
 /**
@@ -684,7 +716,7 @@ export async function openChannelInBrowser(
   if (!regRes.ok) {
     const errText = await regRes.text().catch(() => "");
     throw new Error(
-      `Channel ${shortenAddress(channelId, 6, 4)} opened on-chain, but gateway registration failed (${regRes.status}): ${errText}`,
+      `Channel ${channelId} opened on-chain, but gateway registration failed (${regRes.status}): ${errText}`,
     );
   }
 

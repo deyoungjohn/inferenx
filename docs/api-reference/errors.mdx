@@ -20,8 +20,11 @@ Errors are JSON with an `error` code, and usually a `message` for people.
 | `MODEL_NOT_FOUND` | 404 | Take an ID from `/v1/models` |
 | `DEPOSIT_EXCEEDS_CAP` | 400 | Deposit 5 units or less |
 | `UNTRUSTED_CHANNEL_CONTRACT`, `RECIPIENT_MISMATCH` | 4xx | Open the channel with the values from `/health` |
+| `COMMITMENT_TOO_FAR_AHEAD` | 400 | Sign for at most `maxCumulativeUnits`. A dispute could cost you a larger prepayment |
 | `RATE_LIMITED` | 429 | Slow down |
-| `UPSTREAM_ERROR` | 502 | The model's provider failed. Try again, or use another model |
+| `FREE_ANSWER_LIMIT` | 429 | This channel or address had its share of the free answers for today. `Retry-After` says when they return |
+| `FREE_ANSWERS_USED_UP`, `FREE_ANSWERS_BUSY` | 503 | OpenRouter's free answers for the day or minute are gone. Wait for `Retry-After` |
+| `UPSTREAM_ERROR` | 502, 503 | The model's provider failed. Try again, or use another model |
 | `FX_RATE_STALE` | 503 | No recent exchange rate. Use USDC, or wait |
 | `RPC_UNAVAILABLE`, `CHAIN_UNAVAILABLE` | 502, 503 | Two Stellar nodes failed. This is not your request's fault. Try again |
 | `GATEWAY_RESTARTING` | 503 | Try again in a few seconds |

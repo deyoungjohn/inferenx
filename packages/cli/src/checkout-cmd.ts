@@ -11,6 +11,7 @@ import {
   type MppCheckpointEvent,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
+import { assertNotAnOption } from "./options.js";
 import { colorPerStream, createPalette, isTerminal, sanitizeTerminalText } from "./colors.js";
 import {
   defaultSessionPath,
@@ -81,6 +82,7 @@ export function parseCheckoutArgv(argv: string[]): ParsedCheckoutArgs {
         }
       }
     } else {
+      assertNotAnOption(tok);
       positionals.push(tok);
     }
   }

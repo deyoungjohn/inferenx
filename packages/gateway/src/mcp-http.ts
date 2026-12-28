@@ -38,6 +38,8 @@ import { closeForAmountDue, settleBilledUsage } from "./settlement.js";
 import { REPLAY_WINDOW_MS } from "./request-auth.js";
 import { RequestCostLimit } from "./cost-limit.js";
 import type { GatewayDrain } from "./drain.js";
+import { type FreeAnswers, describeUpstreamFailure, isFreeModel, type UpstreamFailure } from "./free-answers.js";
+import { type PrepaymentLimits, prepaymentRefusal } from "./prepayment.js";
 import type { ChannelStore } from "./store.js";
 import { estimateMessagesPromptTokens, type UpstreamProvider } from "./upstream.js";
 
@@ -50,6 +52,8 @@ export interface McpHttpDeps {
   receiptSigner: Keypair;
   fxService?: FxRateService;
   drain?: GatewayDrain;
+  prepayments: PrepaymentLimits;
+  freeAnswers: FreeAnswers;
 }
 
 interface JsonRpcRequest {
@@ -419,7 +423,7 @@ function toolErr(message: string, structuredContent?: Record<string, unknown>) {
  * or transmitting private keys over the wire.
  */
 export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
-  const { config, store, chain, upstream, modelCatalog, receiptSigner } = deps;
+  const { config, store, chain, upstream, modelCatalog, receiptSigner, prepayments, freeAnswers } = deps;
   const fxService: FxRateService = deps.fxService ?? new StellarDexFxService();
   const faucetBuckets = new Map<string, { count: number; resetAt: number }>();
   const consumeAuthNonce = (channelId: string, nonce: string): Promise<boolean> =>
@@ -925,11 +929,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!model) {
             return c.json(jsonRpcOk(id, toolErr(`Model not found: ${modelId}`)), 200);
           }
-          const isFreeModel =
-            model.id === "openrouter/free" ||
-            model.id.endsWith(":free") ||
-            (model.inputPriceUnitsPer1M === 0n && model.outputPriceUnitsPer1M === 0n);
-          if (config.network === "testnet" && Boolean(config.openRouterApiKey) && !isFreeModel) {
+          if (config.network === "testnet" && Boolean(config.openRouterApiKey) && !isFreeModel(model)) {
             return c.json(
               jsonRpcOk(
                 id,
@@ -1005,6 +1005,20 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
                 200,
               );
             }
+            const current = (await store.getChannel(channelId)) ?? stored;
+            const mostUnits = prepayments.most(current);
+            if (amount > BigInt(current.latestCommittedUnits) && amount > mostUnits) {
+              return c.json(
+                jsonRpcOk(
+                  id,
+                  toolErr(prepaymentRefusal(mostUnits), {
+                    code: "COMMITMENT_TOO_FAR_AHEAD",
+                    maxCumulativeUnits: mostUnits.toString(),
+                  }),
+                ),
+                200,
+              );
+            }
             const cas = await store.compareAndSwapCommitment(
               channelId,
               amount,
@@ -1069,6 +1083,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             const cur = reservation.record ?? stored;
             const needed =
               BigInt(cur.billedUnits ?? "0") + BigInt(cur.reservedUnits ?? "0") + turnCostUnits;
+            prepayments.quote(channelId, needed, needed - BigInt(cur.latestCommittedUnits));
             const paymentRequiredDetails = {
               code: "PAYMENT_REQUIRED",
               channelId,
@@ -1093,6 +1108,15 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             );
           }
 
+          const failedAnswer = ({ error, message, retryable, retryAfterSeconds }: UpstreamFailure) =>
+            toolErr(message, { code: error, retryable, retryAfterSeconds, model: model.id, channelId });
+          // A hosted MCP client calls for many people from one address, so only channels are counted.
+          const noFreeAnswer = freeAnswers.take(model, channelId);
+          if (noFreeAnswer) {
+            await store.reconcileBudget(channelId, turnCostUnits, 0n, 0, 0, reservationId);
+            return c.json(jsonRpcOk(id, failedAnswer(noFreeAnswer)), 200);
+          }
+
           let result: Awaited<ReturnType<typeof runNonStreamingCompletion>>;
           try {
             result = await runNonStreamingCompletion({
@@ -1111,21 +1135,9 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
               costLimit,
             });
           } catch (upstreamErr) {
-            const rawMsg = upstreamErr instanceof Error ? upstreamErr.message : String(upstreamErr);
-            const retryable =
-              /429|500|502|503|504|timeout|timed out|fetch failed|econnreset|upstream/i.test(rawMsg);
-            return c.json(
-              jsonRpcOk(
-                id,
-                toolErr(
-                  retryable
-                    ? `Upstream inference provider error (retryable): ${rawMsg.slice(0, 220)}`
-                    : `Inference request failed: ${rawMsg.slice(0, 220)}`,
-                  { retryable, model: model.id, channelId },
-                ),
-              ),
-              200,
-            );
+            console.error("[inferenx-mcp] Upstream request failed:", upstreamErr);
+            freeAnswers.noteFailure(upstreamErr);
+            return c.json(jsonRpcOk(id, failedAnswer(describeUpstreamFailure(upstreamErr))), 200);
           }
 
           const choices = result.body.choices as Array<{

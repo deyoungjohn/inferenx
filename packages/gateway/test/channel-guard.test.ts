@@ -77,7 +77,7 @@ describe("Gateway HTTP lifecycle & security guards", () => {
       DEFAULT_ASSET_CONTRACT: TOKEN_ID,
       GATEWAY_RECIPIENT_PUBLIC_KEY: recipient,
       MAX_CHANNEL_DEPOSIT_UNITS: "50000000",
-      AUTO_SETTLE_THRESHOLD_UNITS: "100000",
+      AUTO_SETTLE_THRESHOLD_UNITS: "10000",
     });
 
     const chain = new MockChainChannelService({
@@ -117,7 +117,7 @@ describe("Gateway HTTP lifecycle & security guards", () => {
     const okCommit = await app.request(`/v1/channels/${CHANNEL_ID}/commit`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cumulativeAmountUnits: "250000", signatureHex: SIG_VALID }),
+      body: JSON.stringify({ cumulativeAmountUnits: "10000", signatureHex: SIG_VALID }),
     });
     expect(okCommit.status).toBe(200);
 
@@ -130,7 +130,7 @@ describe("Gateway HTTP lifecycle & security guards", () => {
     expect(((await unbilledSettle.json()) as { error: string }).error).toBe("NOTHING_BILLED_TO_SETTLE");
 
     // Record billed usage matching commitment, then incremental settle keeps channel OPEN
-    await store.recordBilledUsage(CHANNEL_ID, 250_000n, 100, 100);
+    await store.recordBilledUsage(CHANNEL_ID, 10_000n, 100, 100);
     const settle = await app.request(`/v1/channels/${CHANNEL_ID}/settle`, {
       method: "POST",
       headers: signChannelAuthHeaders({ method: "POST", path: `/v1/channels/${CHANNEL_ID}/settle`, channelId: CHANNEL_ID, commitmentKeypair: commitmentKp }),
@@ -138,7 +138,7 @@ describe("Gateway HTTP lifecycle & security guards", () => {
     expect(settle.status).toBe(200);
     const settleJson = (await settle.json()) as { settled: boolean; settledDeltaUnits: string };
     expect(settleJson.settled).toBe(true);
-    expect(settleJson.settledDeltaUnits).toBe("250000");
+    expect(settleJson.settledDeltaUnits).toBe("10000");
 
     // Cooperative close
     const close = await app.request(`/v1/channels/${CHANNEL_ID}/close`, {

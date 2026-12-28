@@ -4,12 +4,15 @@ import {
   MppCheckpointEventSchema,
   SignedMppReceiptSchema,
   calculateTokenCostUnits,
+  planPayout,
   signChannelAuthHeaders,
   verifyReceipt,
   type ChatContentPart,
   type CostLimitNotice,
   type L1Network,
   type MppCheckpointEvent,
+  type PayoutLog,
+  type PayoutRecord,
   type SignedMppReceipt,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -55,6 +58,11 @@ export interface InferenxClientOptions {
    * Optional custom commitment signer override (defaults to Contract prepare_commitment simulation).
    */
   commitmentSigner?: CommitmentSignerFn;
+  /**
+   * Remembers across restarts what closing a channel already signed on top of its requests, for
+   * example `createFilePayoutLog(dir)`. Unset: remembered only as long as this client exists.
+   */
+  payoutLog?: PayoutLog;
 }
 
 export interface OpenChannelParams {
@@ -179,15 +187,6 @@ export interface GenerateImageResult {
 
 const DEFAULT_MAX_COST_UNITS_PER_REQUEST = 10_000_000n;
 const DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT = 2_000_000n;
-const MAX_SHORTFALL_UNITS = 1_000_000n;
-const MIN_SHORTFALL_UNITS = 1_000n;
-/** What a bill may be above the units that requests agreed to: a quarter, and nothing on an unused channel. */
-function defaultShortfall(agreedUnits: bigint): bigint {
-  if (agreedUnits <= 0n) return 0n;
-  const quarter = agreedUnits / 4n;
-  if (quarter < MIN_SHORTFALL_UNITS) return MIN_SHORTFALL_UNITS;
-  return quarter > MAX_SHORTFALL_UNITS ? MAX_SHORTFALL_UNITS : quarter;
-}
 
 // Default per-request cap: a multiple of the request's quoted worst-case price, within these bounds.
 // The margin is wide because one signature covers the whole channel: when separate signers share it,
@@ -284,7 +283,8 @@ export class InferenxClient {
   /** Signed total when this client started on a channel, plus what its own requests cost since. */
   private readonly accountedUnits = new Map<string, bigint>();
   /** What requests agreed to, apart from what closing or settling signed on top of it. */
-  private readonly payouts = new Map<string, { agreedUnits: bigint; signedUnits: bigint }>();
+  private readonly payouts = new Map<string, PayoutRecord>();
+  private readonly payoutLog?: PayoutLog;
   private readonly channelAssets = new Map<string, string>();
   private readonly catalogs = new Map<string, { at: number; data: Promise<CatalogEntry[]> }>();
 
@@ -360,6 +360,7 @@ export class InferenxClient {
     };
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.defaultMaxCostUnits = options.maxCostUnitsPerRequest;
+    this.payoutLog = options.payoutLog;
     this.onRetry = options.onRetry;
     this.commitmentSigner =
       options.commitmentSigner ??
@@ -926,7 +927,7 @@ export class InferenxClient {
    *
    * Calling it yourself with more than you have used is a prepayment. A normal close pays only the
    * bill, but in a dispute the gateway can only present a total that you signed, and takes the
-   * smallest one that covers the bill. If that is a large prepayment, all of it is lost.
+   * smallest one that covers the bill. It therefore refuses totals far above the bill.
    */
   async submitCommitment(
     channelId: string,
@@ -1015,7 +1016,8 @@ export class InferenxClient {
       /**
        * Most to sign beyond what this channel's requests agreed to, when the bill came out higher.
        * By default a quarter of that, at least 1_000n and at most 1_000_000n (0.10 USDC), and nothing
-       * for a channel that was never used. It is granted once per channel, not once per call.
+       * for a channel that was never used. It is granted once per channel, not once per call. Set
+       * `payoutLog` on the client to keep that true after a restart of your program.
        */
       maxShortfallUnits?: bigint;
     },
@@ -1104,22 +1106,18 @@ export class InferenxClient {
     }
 
     const dueUnits = billedUnits > withdrawnUnits ? billedUnits : withdrawnUnits;
-    const last = this.payouts.get(channelId) ?? { agreedUnits: 0n, signedUnits: 0n };
-    const agreedUnits = signedUnits > last.signedUnits ? last.agreedUnits + signedUnits - last.signedUnits : last.agreedUnits;
-    // Verified receipts prove what this client's own requests cost.
-    const provenUnits = this.accountedUnits.get(channelId) ?? 0n;
-    const explained = provenUnits > signedUnits ? provenUnits : signedUnits;
-    if (action === "settle") return dueUnits < explained ? dueUnits : explained;
-
-    const allowance = maxShortfallUnits ?? defaultShortfall(agreedUnits);
-    const most = agreedUnits + allowance > explained ? agreedUnits + allowance : explained;
-    if (dueUnits > most) {
-      throw new Error(
-        `Refusing to sign for ${dueUnits} units: requests on this channel agreed to ${agreedUnits}, and closing may add ${allowance}. If the bill is right, pass maxShortfallUnits (CLI: --max-shortfall-units).`,
-      );
-    }
-    this.payouts.set(channelId, { agreedUnits, signedUnits: dueUnits > signedUnits ? dueUnits : signedUnits });
-    return dueUnits;
+    const { units, record } = planPayout({
+      action,
+      dueUnits,
+      signedUnits,
+      provenUnits: this.accountedUnits.get(channelId),
+      last: this.payouts.get(channelId) ?? this.payoutLog?.load(channelId),
+      maxShortfallUnits,
+    });
+    // Saved before anything is signed: a run that stops here must not get the extra again.
+    if (record.signedUnits > signedUnits) this.payoutLog?.save(channelId, record);
+    this.payouts.set(channelId, record);
+    return units;
   }
 
   /**

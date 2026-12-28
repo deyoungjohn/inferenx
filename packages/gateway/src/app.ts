@@ -42,7 +42,9 @@ import {
   resolveImageModel,
   type ImageGeneratorFn,
 } from "./images.js";
+import { FreeAnswers, describeUpstreamFailure, isFreeModel, type UpstreamFailure } from "./free-answers.js";
 import { registerMcpHttpRoutes } from "./mcp-http.js";
+import { PrepaymentLimits, prepaymentRefusal } from "./prepayment.js";
 import { authorizeOnce } from "./request-auth.js";
 import {
   claimDisputedUsage,
@@ -58,7 +60,6 @@ import {
   DEFAULT_METERING_OPTIONS,
   createMeteredSseStream,
   runNonStreamingCompletion,
-  sanitizeUpstreamError,
   type MeteringOptions,
 } from "./sse-meter.js";
 import { RequestCostLimit, costLimitErrorBody, imageCostLimitNotice } from "./cost-limit.js";
@@ -185,7 +186,17 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     ...deps.metering,
   };
   const commitNotifier = new CommitNotifier();
+  const prepayments = new PrepaymentLimits();
+  const freeAnswers = new FreeAnswers({
+    perChannel: config.freeAnswersPerChannel,
+    perAddress: config.freeAnswersPerAddress,
+  });
   const app = new Hono();
+  const refuseUpstream = (c: Context, failure: UpstreamFailure) => {
+    if (failure.retryAfterSeconds) c.header("Retry-After", String(failure.retryAfterSeconds));
+    const { status, ...body } = failure;
+    return c.json(body, status);
+  };
 
   // Security headers & request body limit (512 KB)
   app.use("*", secureHeaders());
@@ -274,6 +285,11 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       }
     }
     return "local";
+  };
+  /** The caller's address, or nothing when a proxy does not tell. */
+  const clientAddress = (req: Parameters<typeof resolveClientIp>[0]): string | undefined => {
+    const ip = resolveClientIp(req);
+    return ip === "local" ? undefined : ip;
   };
   app.use("*", async (c, next) => {
     const ip = resolveClientIp(c.req);
@@ -1155,6 +1171,30 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
+    if (amount > config.maxChannelDepositUnits) {
+      return c.json(
+        {
+          error: "DEPOSIT_EXCEEDS_CAP",
+          maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
+          message: "Commitment exceeds gateway maximum channel deposit cap.",
+        },
+        400,
+      );
+    }
+    const current = (await store.getChannel(channelId)) ?? stored;
+    const mostUnits = prepayments.most(current);
+    if (amount > BigInt(current.latestCommittedUnits) && amount > mostUnits) {
+      return c.json(
+        {
+          error: "COMMITMENT_TOO_FAR_AHEAD",
+          message: prepaymentRefusal(mostUnits),
+          maxCumulativeUnits: mostUnits.toString(),
+          currentCommittedUnits: current.latestCommittedUnits,
+        },
+        400,
+      );
+    }
+
     let cas = await store.compareAndSwapCommitment(
       channelId,
       amount,
@@ -1169,16 +1209,6 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         freshOnChain = await chain.getOnChainState(channelId);
       } catch (err) {
         return chainUnavailable(c, err);
-      }
-      if (amount > config.maxChannelDepositUnits) {
-        return c.json(
-          {
-            error: "DEPOSIT_EXCEEDS_CAP",
-            maxChannelDepositUnits: config.maxChannelDepositUnits.toString(),
-            message: "Commitment exceeds gateway maximum channel deposit cap.",
-          },
-          400,
-        );
       }
       const cappedDeposit =
         freshOnChain.depositedUnits > config.maxChannelDepositUnits
@@ -1452,11 +1482,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    const isFreeModel =
-      model.id === "openrouter/free" ||
-      model.id.endsWith(":free") ||
-      (model.inputPriceUnitsPer1M === 0n && model.outputPriceUnitsPer1M === 0n);
-    if (config.network === "testnet" && Boolean(config.openRouterApiKey) && !isFreeModel) {
+    if (config.network === "testnet" && Boolean(config.openRouterApiKey) && !isFreeModel(model)) {
       return c.json(
         {
           error: "TESTNET_FREE_MODELS_ONLY",
@@ -1664,6 +1690,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       const shortfall =
         requiredCumulativeUnits > committedUnits ? requiredCumulativeUnits - committedUnits : 0n;
 
+      prepayments.quote(channelId, requiredCumulativeUnits, shortfall);
       const challenge = buildMppChallengeHeader(config, {
         intent: "channel",
         amountUnits: shortfall,
@@ -1688,6 +1715,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         },
         402,
       );
+    }
+
+    const noFreeAnswer = freeAnswers.take(model, channelId, clientAddress(c.req));
+    if (noFreeAnswer) {
+      await store.reconcileBudget(channelId, effectiveInitialTurnCostUnits, 0n, 0, 0, reservationId);
+      return refuseUpstream(c, noFreeAnswer);
     }
 
     const upstreamReq = {
@@ -1724,6 +1757,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         metering,
         reservationId,
         drain: deps.drain,
+        onUpstreamFailure: (err) => freeAnswers.noteFailure(err),
+        onQuote: (required, shortfall) => prepayments.quote(channelId, required, shortfall),
         costLimit,
       });
 
@@ -1758,7 +1793,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       });
     } catch (err) {
       console.error("[inferenx-gateway] Upstream request failed:", err);
-      return c.json({ error: "UPSTREAM_ERROR", message: sanitizeUpstreamError(err) }, 502);
+      freeAnswers.noteFailure(err);
+      return refuseUpstream(c, describeUpstreamFailure(err));
     }
 
     c.header("X-Inferenx-Channel-Id", channelId);
@@ -1930,6 +1966,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       const shortfall =
         requiredCumulativeUnits > committedUnits ? requiredCumulativeUnits - committedUnits : 0n;
 
+      prepayments.quote(channelId, requiredCumulativeUnits, shortfall);
       const challenge = buildMppChallengeHeader(config, {
         intent: "channel",
         amountUnits: shortfall,
@@ -2125,6 +2162,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     receiptSigner,
     fxService,
     drain: deps.drain,
+    prepayments,
+    freeAnswers,
   });
 
   return app;

@@ -25,6 +25,8 @@ await client.closeChannel(channelId, commitmentKeypair); // pays the exact bill,
 - `@inferenx/sdk-client/ai-sdk` adapts the Vercel AI SDK.
 - `@inferenx/sdk-client/agent-plugin` provides ElizaOS actions, and tools for Mastra and LangChain.
 - When opening a channel, pass `onOpened` to save its keys before it is registered with the gateway.
+- If your program closes channels and may restart, pass `payoutLog: createFilePayoutLog("./closing")` to the client. It remembers what a failed close already signed.
+- Sign only what the gateway asks for. In a dispute it can claim the smallest signed total that covers its bill, so it refuses large prepayments.
 
 The payment channel contract is experimental and unaudited, so keep deposits small.
 

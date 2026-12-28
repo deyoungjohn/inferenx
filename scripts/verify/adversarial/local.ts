@@ -4,7 +4,7 @@
  * chain and the model are simulated, and the chain verifies every signature before it pays.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -35,6 +35,7 @@ interface LocalOptions {
   modelFails?: boolean;
   /** What OpenRouter streams, in place of the simulated model. */
   openRouter?: string;
+  openRouterStatus?: number;
   drain?: unknown;
   /** The model list of OpenRouter, in place of our built-in one. */
   openRouterModels?: unknown[];
@@ -95,7 +96,7 @@ async function local(code: Code, options: LocalOptions = {}) {
           promptTokens: options.promptTokens ?? 20,
           tokens: options.tokens ?? words(400),
         })
-      : new G.OpenRouterUpstreamProvider("key", "https://openrouter.example", async () => new Response(options.openRouter));
+      : new G.OpenRouterUpstreamProvider("key", "https://openrouter.example", async () => new Response(options.openRouter, { status: options.openRouterStatus ?? 200 }));
   const answer = upstream.streamChatCompletion.bind(upstream);
   upstream.streamChatCompletion = async function* (request, signal) {
     options.onModelRequest?.(request);
@@ -252,12 +253,11 @@ async function cliChat(code: Code, pieces: string[], env: Record<string, string 
 }
 
 /** Connects a real MCP client to the local MCP server. */
-async function mcpSession(code: Code, client?: unknown) {
+async function mcpSession(code: Code, client?: unknown, knowsChannel = true) {
   const { server } = code.mcp.createInferenxMcpServer({
     network: "testnet",
     client: client as never,
-    defaultChannelId: CHANNEL_ID,
-    defaultCommitmentSecret: Keypair.random().secret(),
+    ...(knowsChannel ? { defaultChannelId: CHANNEL_ID, defaultCommitmentSecret: Keypair.random().secret() } : {}),
   });
   const [here, there] = code.mcpMemory.InMemoryTransport.createLinkedPair();
   const mcp = new code.mcpClient.Client({ name: "adversarial-verification", version: "1.0.0" });
@@ -1003,6 +1003,7 @@ export const localChecks: Array<Check<Code>> = [
           return { costLimit: null, receipt: null, receiptVerified: true, finishReason: "stop", checkpoints: [], content: "ready" };
         },
         getChannelStatus: async () => ({ status: "OPEN" }),
+        closeChannel: async () => ({ ok: true }),
       };
       const restore = setEnv({ INFERENX_FUNDER_SECRET: Keypair.random().secret(), INFERENX_RECOVERY_DIR: recovery });
       try {
@@ -1018,8 +1019,69 @@ export const localChecks: Array<Check<Code>> = [
         gatewayUp = true;
         const chat = await call("inferenx_chat", { prompt: "hi", channelId: CHANNEL_ID });
         must(!chat.failed && registered === 1, `the next chat: ${chat.text.slice(0, 200)}`);
-        must(!existsSync(saved), "the key file stayed behind after the recovery");
+        const close = await call("inferenx_close_channel", { channelId: CHANNEL_ID });
+        must(!close.failed, `closing: ${close.text.slice(0, 200)}`);
+        must(!existsSync(saved), "the key file stayed behind after the channel was closed");
         return "keys saved, the error names the command, and the next chat registered the channel";
+      } finally {
+        restore();
+      }
+    },
+  },
+  {
+    id: "M07",
+    area: "MCP",
+    title: "The local server still has its channel after a restart",
+    seenIn: "0.1.15",
+    bug: "the key was only in memory, so chat and close failed after every restart of the desktop app",
+    run: async (code) => {
+      const recovery = mkdtempSync(join(tmpdir(), "ifx-mcp-"));
+      const saved = join(recovery, `${CHANNEL_ID}.json`);
+      const opened = { channelId: CHANNEL_ID, txHash: "a".repeat(64), explorerUrl: "https://example.org", contractUrl: "https://example.org" };
+      let rightKey = "";
+      const needsKey = (key?: { publicKey(): string }) => {
+        if (key?.publicKey() !== rightKey) throw new Error("wrong or missing channel key");
+      };
+      const client = {
+        getHealth: async () => ({ channelFactoryContract: CHANNEL_ID, defaultAssetContract: ASSET_ID, gatewayRecipientPublicKey: Keypair.random().publicKey() }),
+        openChannel: async (params: any) => {
+          rightKey = params.commitmentKeypair.publicKey();
+          await params.onOpened?.({ ...opened, commitmentKeypair: params.commitmentKeypair });
+          return opened;
+        },
+        registerChannel: async () => ({}),
+        chatCompletionsStream: async (params: any) => {
+          needsKey(params.commitmentKeypair);
+          return { costLimit: null, receipt: null, receiptVerified: true, finishReason: "stop", checkpoints: [], content: "ready" };
+        },
+        closeChannel: async (_id: string, key: any) => (needsKey(key), { ok: true }),
+      };
+      const restore = setEnv({
+        INFERENX_FUNDER_SECRET: Keypair.random().secret(), INFERENX_RECOVERY_DIR: recovery,
+        INFERENX_CHANNEL_ID: undefined, INFERENX_COMMITMENT_SECRET: undefined,
+      });
+      const start = async () => {
+        const mcp = await mcpSession(code, client, false);
+        return async (name: string, args: Record<string, unknown> = {}) => {
+          const r = (await mcp.callTool({ name, arguments: args }).catch((err: Error) => ({ isError: true, content: [{ text: err.message }] }))) as any;
+          return { failed: Boolean(r.isError), text: String(r.content?.[0]?.text ?? "").replace(/\s+/g, " ").slice(0, 200) };
+        };
+      };
+      try {
+        const open = await (await start())("inferenx_open_channel", { depositDecimal: "1" });
+        if (open.failed) throw new Error(open.text);
+        const second = await start();
+        const chat = await second("inferenx_chat", { prompt: "hi" });
+        must(!chat.failed && chat.text.includes(CHANNEL_ID), `chat after a restart: ${chat.text}`);
+        const file = readFileSync(saved, "utf8");
+        must(!file.includes(process.env.INFERENX_FUNDER_SECRET!), "the key that paid was saved");
+        must(process.platform === "win32" || (statSync(saved).mode & 0o077) === 0, "other users can read the key");
+        const third = await start();
+        const close = await third("inferenx_close_channel");
+        must(!close.failed, `close after a restart: ${close.text}`);
+        must(!existsSync(saved), "the key was kept after the channel was closed");
+        must((await (await start())("inferenx_chat", { prompt: "hi" })).failed, "a closed channel was still in use");
+        return "chat and close work after a restart without naming the channel, and closing removes the key";
       } finally {
         restore();
       }
@@ -1815,6 +1877,223 @@ export const localChecks: Array<Check<Code>> = [
       const mainnet = await cli(code, ["models", "--limit", "1", "--network", "mainnet"], client);
       must(mainnet.stdout.includes("gpt-4o-mini"), "Mainnet's order changed");
       return "a free model first on Testnet; Mainnet unchanged";
+    },
+  },
+  {
+    id: "G25",
+    area: "Gateway",
+    title: "A payment far above the bill is refused, so a dispute cannot take it",
+    seenIn: "0.1.15",
+    bug: "3,000,000 units were prepaid for a bill of 10,000, and a dispute took all of them",
+    run: async (code) => {
+      const h = await local(code);
+      const path = `/v1/channels/${CHANNEL_ID}/commit`;
+      const pay = async (units: number) => {
+        const body = JSON.stringify({ cumulativeAmountUnits: String(units), commitmentSignatureHex: sign(units, h.key), signatureHex: sign(units, h.key) });
+        const res = await h.app.request(path, h.signed(path, body));
+        return res.ok ? "accepted" : errorCode(res);
+      };
+      const large = await pay(3_000_000);
+      must(large === "COMMITMENT_TOO_FAR_AHEAD", `3,000,000 units on an unused channel: ${large}`);
+      must((await pay(5_000)) === "accepted", "a small prepayment of 5,000 units was refused");
+      await h.bill(10_000);
+      must((await pay(3_000_000)) !== "accepted", "3,000,000 units for a bill of 10,000 were accepted");
+      const hosted = await h.mcp(
+        "inferenx_chat",
+        { channelId: CHANNEL_ID, model: MODEL, prompt: "hi", systemPrompt: "", maxTokens: 64, authNonce: "nonce-g25-0001" },
+        { commitmentCumulativeUnits: "3000000", commitmentSignatureHex: sign(3_000_000, h.key) },
+      );
+      must(hosted.isError && /far above/.test(hosted.text), `hosted MCP: ${hosted.text.slice(0, 160)}`);
+      must((await h.status()).signed === 5_000n, "a refused payment was stored");
+
+      // What the gateway asks for itself always passes, also for expensive and parallel requests.
+      const fresh = await local(code, { tokens: words(300) });
+      const answers = await Promise.all(
+        Array.from({ length: 12 }, () => fresh.ask("hi", { model: EXPENSIVE, maxTokens: 2000, mode: "turn-based", maxDeltaUnitsPerCheckpoint: 50_000_000n, maxCostUnitsPerRequest: 50_000_000n }, fresh.newClient())),
+      );
+      must(answers.every((a) => a.finishReason === "stop"), `12 expensive requests at once: ${answers.map((a) => a.finishReason).join(", ")}`);
+      return "refused by the API and by hosted MCP; 12 expensive requests at once still work";
+    },
+  },
+  {
+    id: "G26",
+    area: "Gateway",
+    title: "When the free answers of the day are used up, callers hear when to come back",
+    seenIn: "0.1.15",
+    bug: "HTTP 502 without Retry-After, and hosted MCP showed OpenRouter's raw error as retryable",
+    run: async (code) => {
+      const openRouter = JSON.stringify({ error: { message: "Rate limit exceeded: free-models-per-day-high-balance. ", code: 429, metadata: { secret: "detail" } } });
+      const free = { id: "test/model:free", name: "Free", context_length: 8192, pricing: { prompt: "0", completion: "0" }, architecture: { input_modalities: ["text"], output_modalities: ["text"] } };
+      let asked = 0;
+      const h = await local(code, { openRouter, openRouterStatus: 429, openRouterModels: [free], onModelRequest: () => (asked += 1) });
+      await h.commit(5_000);
+      const chat = () => {
+        const body = JSON.stringify({ model: free.id, max_tokens: 16, messages: [{ role: "user", content: `hi ${Math.random()}` }] });
+        return h.app.request(CHAT, h.signed(CHAT, body));
+      };
+      for (const time of ["first", "second"]) {
+        const res = await chat();
+        const wait = Number(res.headers.get("retry-after"));
+        const text = await res.text();
+        must(res.status === 503 && wait > 0 && wait <= 86_400, `${time} answer: HTTP ${res.status}, Retry-After ${wait || "missing"}`);
+        must(text.includes("00:00 UTC") && !text.includes("detail"), `${time} answer: ${text.slice(0, 160)}`);
+      }
+      must(asked === 1, `the provider was asked ${asked} times`);
+      const hosted = await h.mcp("inferenx_chat", { channelId: CHANNEL_ID, model: free.id, prompt: "hi", systemPrompt: "", maxTokens: 16, authNonce: "nonce-g26-0001" });
+      must(hosted.isError && hosted.text.includes("00:00 UTC") && !/openrouter upstream/i.test(hosted.text), `hosted MCP: ${hosted.text.slice(0, 160)}`);
+      must(hosted.data?.retryable === false, "hosted MCP calls it retryable");
+      must((await h.status()).billed === 0n, "a refused request was billed");
+      return "HTTP 503 with Retry-After, the same clear message on hosted MCP, nothing billed";
+    },
+  },
+  {
+    id: "G27",
+    area: "Gateway",
+    title: "One user cannot use up the free answers of everyone",
+    seenIn: "0.1.15",
+    bug: "a single channel could take all 1,000 free answers of the day",
+    run: async (code) => {
+      const free = { id: "test/model:free", name: "Free", context_length: 8192, pricing: { prompt: "0", completion: "0" }, architecture: { input_modalities: ["text"], output_modalities: ["text"] } };
+      const h = await local(code, {
+        tokens: ["ok"], openRouterModels: [free],
+        env: { FREE_ANSWERS_PER_CHANNEL_PER_DAY: "3", FREE_ANSWERS_PER_ADDRESS_PER_DAY: "3" },
+      });
+      await h.commit(5_000);
+      const codes: number[] = [];
+      let last: Response | undefined;
+      for (let i = 0; i < 4; i += 1) {
+        const body = JSON.stringify({ model: free.id, max_tokens: 16, messages: [{ role: "user", content: `hi ${i}` }] });
+        last = await h.app.request(CHAT, h.signed(CHAT, body));
+        codes.push(last.status);
+      }
+      must(codes.join() === "200,200,200,429", `with a limit of 3: ${codes.join(", ")}`);
+      must(Number(last!.headers.get("retry-after")) > 0, "no Retry-After");
+      const hosted = await h.mcp("inferenx_chat", { channelId: CHANNEL_ID, model: free.id, prompt: "hi", systemPrompt: "", maxTokens: 16, authNonce: "nonce-g27-0001" });
+      must(hosted.isError && /free answers/.test(hosted.text), "hosted MCP gave the channel another free answer");
+      return "with a limit of 3, the fourth answer is HTTP 429 with Retry-After, also on hosted MCP";
+    },
+  },
+  {
+    id: "S18",
+    area: "CLI",
+    title: "Trying to close again and again never signs more than one extra quarter",
+    seenIn: "0.1.15",
+    bug: "each `inferenx close` forgot the last one and signed a quarter more: 1,525,877 units where 400,000 were agreed",
+    run: async (code) => {
+      const key = Keypair.random();
+      const agreed = 400_000n;
+      const signFor = (units: bigint) =>
+        hex(key.sign(Buffer.from(code.shared.buildCommitmentPayload({ channelId: CHANNEL_ID, cumulativeAmountUnits: units, networkPassphrase: "Test SDF Network ; September 2015" }))));
+      let committed = agreed;
+      const dir = mkdtempSync(join(tmpdir(), "ifx-close-"));
+      const session = join(dir, "session.json");
+      writeFileSync(session, JSON.stringify({ gatewayUrl: "http://gateway.fake", network: "testnet", assetCode: "XLM", channelId: CHANNEL_ID, commitmentSecret: key.secret() }));
+      const realFetch = globalThis.fetch;
+      // A gateway that keeps every signature, says the close failed, and raises the bill.
+      globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+        if (new URL(String(url)).pathname.endsWith("/close")) {
+          const units = BigInt(JSON.parse(String(init?.body)).finalCommitmentUnits);
+          if (units > committed) committed = units;
+          return Response.json({ error: "TEMPORARY", message: "try again" }, { status: 500 });
+        }
+        return Response.json({
+          status: "OPEN", assetCode: "XLM", withdrawnUnits: "0", billedUnits: String(committed + committed / 4n),
+          latestCommittedUnits: String(committed), latestSignatureHex: signFor(committed),
+        });
+      }) as typeof fetch;
+      let last = "";
+      try {
+        for (let i = 0; i < 6; i += 1) last = (await cli(code, ["close", "--session", session])).error ?? "";
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+      must(committed > agreed, `the first close did not get as far as signing: ${last}`);
+      must(committed <= 500_000n, `400,000 units agreed, ${committed} signed after 6 runs`);
+      must(/Refusing to sign/.test(last), `the last run said: ${last}`);
+      return `400,000 units agreed, at most ${committed} signed after 6 runs of \`inferenx close\``;
+    },
+  },
+  {
+    id: "S19",
+    area: "Payments",
+    title: "An expiry written as a number is understood, and one that is no time is refused",
+    seenIn: "0.1.15",
+    bug: "checkout paid an expired offer when the shop wrote the time in seconds, and any offer with an unreadable time",
+    run: async (code) => {
+      const request = Buffer.from(
+        JSON.stringify({ amount: "1000", currency: USDC_ID, recipient: Keypair.random().publicKey(), methodDetails: { network: "stellar:testnet" } }),
+      ).toString("base64url");
+      const buy = (expires: string) =>
+        code.sdk
+          .executeStellarCheckout({
+            url: "https://shop.example/item", network: "testnet", payerKeypair: Keypair.random(), dryRun: true,
+            fetchImpl: async () => new Response("", { status: 402, headers: { "www-authenticate": `Payment id="abc", realm="shop", method="stellar", intent="charge", expires="${expires}", request="${request}"` } }),
+          } as never)
+          .then(() => "accepted", (err: Error) => err.message);
+      const at = (minutes: number) => Date.now() + minutes * 60_000;
+      const refused = {
+        "seconds, an hour ago": String(Math.floor(at(-60) / 1000)),
+        "milliseconds, an hour ago": String(at(-60)),
+        "not a time": "soon",
+        "a text with a year": "offer 2099",
+        "a small number": "300",
+      };
+      for (const [name, value] of Object.entries(refused)) {
+        const answer = await buy(value);
+        must(/expired|not a time/.test(answer), `${name} (${value}): ${answer}`);
+      }
+      for (const value of [String(Math.floor(at(60) / 1000)), String(at(60)), new Date(at(60)).toISOString(), new Date(at(60)).toUTCString()]) {
+        const answer = await buy(value);
+        must(answer === "accepted", `valid for another hour (${value}): ${answer}`);
+      }
+      return `refused: ${Object.keys(refused).join("; ")}`;
+    },
+  },
+  {
+    id: "C12",
+    area: "CLI",
+    title: "`checkout --method` works like `-X`",
+    seenIn: "0.1.15",
+    bug: "the help lists --method, and the CLI answered 'Unknown option --method'",
+    run: async (code) => {
+      const seen: string[] = [];
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => (seen.push(init?.method ?? "GET"), new Response("free page"))) as typeof fetch;
+      try {
+        for (const form of ["-X", "--method"]) {
+          const { error } = await cli(code, ["checkout", "https://shop.example/free", form, "DELETE", "--raw"]);
+          must(!error, `${form}: ${error}`);
+        }
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+      must(seen.length === 2 && seen.every((m) => m === "DELETE"), `the shop was asked with ${seen.join(", ")}`);
+      return "both forms send the method";
+    },
+  },
+  {
+    id: "C13",
+    area: "CLI",
+    title: "A spending limit that cannot be read stops the command",
+    seenIn: "0.1.15",
+    bug: "`-max-cost-units 5` became part of the prompt and nothing was limited; `abc` gave 'Cannot convert abc to a BigInt'",
+    run: async (code) => {
+      let asked = 0;
+      const client = { getHealth: async () => ({}), chatCompletionsStream: async () => ((asked += 1), { costLimit: null, receipt: null, finishReason: "stop", checkpoints: [], content: "x" }) };
+      const chat = async (...args: string[]) =>
+        (await cli(code, ["chat", ...args, "--channel", CHANNEL_ID, "--commitment-secret", Keypair.random().secret()], client)).error ?? "accepted";
+      const wrong = [["-max-cost-units", "5", "hi"], ["\u2014max-cost-units", "5", "hi"], ["hi", "--max-cost-units", "abc"], ["hi", "--max-cost-units", "0.5"], ["hi", "--max-cost-units="], ["hi", "--max-cost-units"]];
+      const said: string[] = [];
+      for (const args of wrong) {
+        const answer = await chat(...args);
+        must(asked === 0, `\`${args.join(" ")}\` ran without a limit`);
+        must(/--max-cost-units/.test(answer) && !/BigInt/.test(answer), `\`${args.join(" ")}\`: ${answer}`);
+        said.push(answer);
+      }
+      for (const args of [["what", "is", "-5", "+", "3"], ["Explain the -max-cost option"], ["hi", "-", "there"], ["hi", "--max-cost-units", "5000"]]) {
+        must((await chat(...args)) === "accepted", `refused an ordinary prompt: ${args.join(" ")}`);
+      }
+      return `"${said[0]}"`;
     },
   },
   // ---------------------------------------------------------------- CI

@@ -402,6 +402,18 @@ function parseX402Requirement(
 }
 
 /** Reads a standard MPP charge, whose terms are base64url JSON in the `request` parameter. */
+/**
+ * When a payment request expires, in milliseconds. Shops write a date, or a number of seconds or
+ * milliseconds. NaN: there is a time, but it cannot be read.
+ */
+function expiryTime(raw: string): number {
+  const text = raw.trim();
+  if (/^\d{9,10}$/.test(text)) return Number(text) * 1000;
+  if (/^\d{12,13}$/.test(text)) return Number(text);
+  // Date.parse also makes a date of texts such as "offer 2099", so only real date formats reach it.
+  return /^\d{4}-\d{2}-\d{2}T|^[A-Z][a-z]{2}, \d/.test(text) ? Date.parse(text) : Number.NaN;
+}
+
 function parseStandardMppCharge(
   attrs: Record<string, string>,
   rawHeader: string,
@@ -432,8 +444,8 @@ function parseStandardMppCharge(
   const credentialTypes = request.methodDetails?.credentialTypes;
   if (Array.isArray(credentialTypes) && !credentialTypes.includes("transaction")) return null;
 
-  const secondsLeft = attrs.expires
-    ? Math.floor((Date.parse(attrs.expires) - Date.now()) / 1000)
+  const secondsLeft = attrs.expires !== undefined
+    ? Math.floor((expiryTime(attrs.expires) - Date.now()) / 1000)
     : MAX_X402_TIMEOUT_SECONDS;
   return {
     protocol: "mpp-charge",
@@ -970,9 +982,15 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     );
   }
 
-  const expires = "signedTransaction" in challenge ? Date.parse(challenge.signedTransaction?.challenge?.expires ?? "") : NaN;
-  if (expires <= Date.now()) {
-    throw new Error(`This payment request expired at ${new Date(expires).toISOString()}. Nothing was paid. Ask the shop for a new one.`);
+  const expiresText = "signedTransaction" in challenge ? challenge.signedTransaction?.challenge?.expires : undefined;
+  if (expiresText !== undefined) {
+    const expires = expiryTime(expiresText);
+    if (Number.isNaN(expires)) {
+      throw new Error(`This payment request says it expires at "${expiresText.slice(0, 60)}", which is not a time. Nothing was paid. Ask the shop for a new one.`);
+    }
+    if (expires <= Date.now()) {
+      throw new Error(`This payment request expired at ${new Date(expires).toISOString()}. Nothing was paid. Ask the shop for a new one.`);
+    }
   }
 
   if (options.dryRun) {

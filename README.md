@@ -195,7 +195,7 @@ A public Stellar RPC node is sometimes busy. When that stops a check, the check 
 
 ### Limitations
 
-- **Free answers on Testnet.** Testnet uses only free models, and OpenRouter allows our hosted gateway 1,000 free answers a day and 20 a minute, for all users together. One full pass of `verify --testnet` uses about 75, so running all the tests once is no problem. We reached the limit ourselves by running everything many times in one day. The gateway then says so, bills nothing, and works again at 00:00 UTC.
+- **Free answers on Testnet.** Testnet uses only free models, and OpenRouter allows our hosted gateway 1,000 free answers a day and 20 a minute, for all users together. One channel gets at most 100 free answers a day, and one network address 300. One full pass of `verify --testnet` uses about 75, so running all the tests once is no problem. We reached the limit ourselves by running everything many times in one day. The gateway then says so, bills nothing, and works again at 00:00 UTC.
 - **Mainnet has no such quota.** It uses paid models.
 - **Your own quota.** `pnpm run reproduce` with your own OpenRouter key does not touch ours.
 - **Unaudited contracts.** The payment channel and the agent wallet are experimental, so the hosted gateway accepts at most 5 units per channel.
@@ -221,7 +221,7 @@ It creates its own Stellar account and accepts every asset. If `OPENROUTER_API_K
 ```bash
 pnpm run e2e:live --testnet          # one small agent: open, work, settle, close (30 seconds)
 pnpm adversarial                     # adversarial suite: every bug we fixed, repeated
-pnpm adversarial --before            # the same checks on the old code: 55 bugs show up
+pnpm adversarial --before            # the same checks on the old code: 63 bugs show up
 pnpm run verify:threats --testnet    # attacks on the deployed gateway
 pnpm run verify --testnet --only features    # every CLI command, every asset, AI SDK, OpenAI, A2A
 pnpm run verify:dispute --testnet    # images, and a refund without the gateway

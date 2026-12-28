@@ -29,6 +29,8 @@ export interface GatewayConfig {
   trustProxy: "caddy" | "cloudflare" | "none";
   rateLimitMaxPerMinute: number;
   commitRateLimitMaxPerMinute: number;
+  freeAnswersPerChannel: number;
+  freeAnswersPerAddress: number;
   maxChannelDepositUnits: bigint;
   minRefundWaitingPeriodLedgers: number;
   priceMarkupBps: bigint;
@@ -232,6 +234,8 @@ export function loadGatewayConfig(
       10,
       Number(env.COMMIT_RATE_LIMIT_MAX_PER_MINUTE ?? "600"),
     ),
+    freeAnswersPerChannel: Math.max(1, Number(env.FREE_ANSWERS_PER_CHANNEL_PER_DAY ?? "100")),
+    freeAnswersPerAddress: Math.max(1, Number(env.FREE_ANSWERS_PER_ADDRESS_PER_DAY ?? "300")),
     maxChannelDepositUnits: BigInt(env.MAX_CHANNEL_DEPOSIT_UNITS ?? "50000000"),
     minRefundWaitingPeriodLedgers,
     priceMarkupBps,

@@ -56,7 +56,7 @@ const checks: Array<Check<Live>> = [
     run: async (live) => {
       const channel = await live.main();
       // Credit is there for the taking, so only the signature check stands in the way.
-      await live.newClient().submitCommitment(channel.id, 50_000n, channel.key);
+      await live.prepay(channel, 1000);
       const { billed } = await live.status(channel);
       const body = chatBody(live);
       const good = live.signed(channel, CHAT, body);

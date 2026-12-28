@@ -79,6 +79,8 @@ const { channelId, commitmentKeypair } = await client.openChannel({
 await client.closeChannel(channelId, commitmentKeypair);
 ```
 
+A close may add a little to what your requests agreed to, once per channel. If your program may restart in between, create the client with `payoutLog: createFilePayoutLog("./closing")`, so that it remembers.
+
 ## Vercel AI SDK
 
 ```js ai-sdk.mjs

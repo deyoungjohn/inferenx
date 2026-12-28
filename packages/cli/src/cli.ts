@@ -1,7 +1,8 @@
-import { assertKnownOptions } from "./options.js";
+import { assertKnownOptions, assertNotAnOption, unitsOption } from "./options.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { InferenxClient } from "@inferenx/sdk-client";
+import { dirname } from "node:path";
+import { createFilePayoutLog, InferenxClient } from "@inferenx/sdk-client";
 import {
   DEFAULT_CHAT_MODELS,
   formatCostLimitNotice,
@@ -90,6 +91,7 @@ export function parseArgv(argv: string[]): ParsedFlags {
         }
       }
     } else {
+      if (command !== "checkout") assertNotAnOption(token);
       positionals.push(token);
     }
   }
@@ -359,6 +361,7 @@ export async function runCli(
       network,
       rpcUrl,
       networkPassphrase,
+      payoutLog: createFilePayoutLog(dirname(sessionPath)),
     });
 
   if (command === "wallet") {
@@ -615,12 +618,8 @@ export async function runCli(
         ]
       : [{ role: "user" as const, content: prompt }];
 
-    const maxCostUnitsPerRequest = getStringFlag(flags, "max-cost-units")
-      ? BigInt(getStringFlag(flags, "max-cost-units")!)
-      : undefined;
-    const maxDeltaUnitsPerCheckpoint = getStringFlag(flags, "max-delta-units")
-      ? BigInt(getStringFlag(flags, "max-delta-units")!)
-      : undefined;
+    const maxCostUnitsPerRequest = unitsOption(flags, "max-cost-units");
+    const maxDeltaUnitsPerCheckpoint = unitsOption(flags, "max-delta-units");
 
     let expectedGatewayPublicKey =
       getStringFlag(flags, "gateway-public-key") ?? process.env.GATEWAY_RECIPIENT_PUBLIC_KEY?.trim() ?? undefined;
@@ -807,8 +806,7 @@ export async function runCli(
   if (command === "close") {
     const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
     const kp = commitmentSecret ? Keypair.fromSecret(commitmentSecret) : undefined;
-    const maxShortfall = getStringFlag(flags, "max-shortfall-units");
-    const res = (await client.closeChannel(channelId, kp, maxShortfall ? { maxShortfallUnits: BigInt(maxShortfall) } : undefined)) as Record<string, unknown>;
+    const res = (await client.closeChannel(channelId, kp, { maxShortfallUnits: unitsOption(flags, "max-shortfall-units") })) as Record<string, unknown>;
     if (res.alreadyClosed) {
       done(`Channel ${channelId} is already closed.`);
       return 0;
@@ -891,12 +889,8 @@ export async function runCli(
       getStringFlag(flags, "api-key") ?? process.env.INFERENX_PROXY_API_KEY?.trim() ?? undefined;
     const allowRemote = Boolean(flags["allow-remote"]);
     const passthroughMpp = Boolean(flags["passthrough-mpp"]);
-    const maxCostUnitsPerRequest = getStringFlag(flags, "max-cost-units")
-      ? BigInt(getStringFlag(flags, "max-cost-units")!)
-      : undefined;
-    const maxDeltaUnitsPerCheckpoint = getStringFlag(flags, "max-delta-units")
-      ? BigInt(getStringFlag(flags, "max-delta-units")!)
-      : undefined;
+    const maxCostUnitsPerRequest = unitsOption(flags, "max-cost-units");
+    const maxDeltaUnitsPerCheckpoint = unitsOption(flags, "max-delta-units");
 
     const corsOrigins = getStringFlag(flags, "cors-origin")
       ?.split(",")

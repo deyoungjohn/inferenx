@@ -132,7 +132,6 @@ pnpm install
 pnpm run build
 pnpm run typecheck
 pnpm test
-./contracts/scripts/build-agent-wallet.sh
 ```
 
 ### Start Here: Two Agents at Work
@@ -144,11 +143,12 @@ pnpm run agents --mainnet     # prints an address, waits for 5 XLM, returns what
 
 ### Run Every Test
 ```bash
-pnpm run verify               # no account and no money needed
-pnpm run verify --testnet     # everything; funds itself
+pnpm run verify                              # no account and no money needed
+pnpm run verify --testnet                    # everything, on our hosted gateway; funds itself
+pnpm run verify --testnet --local-gateway    # everything, on a gateway built from this code
 ```
 
-Recorded on Testnet on 28 December 2026, 340 checks in 15 minutes on a 2-CPU machine. [Full output with transaction links](scripts/verify/results/testnet.md). On Mainnet, 13 suites were recorded the same day with 326 checks in 11 minutes, without `agents`. [Full output](scripts/verify/results/mainnet.md).
+Recorded on Testnet on 28 December 2026, 340 checks in 15 minutes on a 2-CPU machine. [Full output with transaction links](scripts/verify/results/testnet.md). MAINNETLINE
 
 | Suite | What it covers | Testnet | Time | Mainnet | Time |
 | :--- | :--- | ---: | ---: | ---: | ---: |
@@ -171,12 +171,19 @@ The first run of `contracts` takes about 2 minutes longer, to compile.
 
 Each suite, the list of threats and how to run a single one are described in [`scripts/verify`](scripts/verify/README.md).
 
+### Run Your Own Gateway
+```bash
+pnpm run gateway              # Testnet, on http://127.0.0.1:8787. Funds itself and needs no API key
+```
+It creates its own Stellar account and accepts every asset. If `OPENROUTER_API_KEY` is set, it uses that. Otherwise it buys its models from our hosted gateway, over a payment channel like any other agent. Ctrl-C stops it, closes the channel and returns what is left. [`.env.example`](.env.example) lists the settings for a permanent deployment.
+
 ### Single Checks
 ```bash
 pnpm run e2e:live --testnet          # one small agent: open, work, settle, close (30 seconds)
 pnpm adversarial                     # adversarial suite: every bug we fixed, repeated
-pnpm adversarial --before            # the same checks on the old code: 38 bugs show up
+pnpm adversarial --before            # the same checks on the old code: 39 bugs show up
 pnpm run verify:threats --testnet    # attacks on the deployed gateway
+pnpm run verify --testnet --only features    # every CLI command, every asset, AI SDK, OpenAI, A2A
 pnpm run verify:dispute --testnet    # images, and a refund without the gateway
 
 # Mainnet with your own key. Gas is sponsored, so USDC is enough

@@ -117,6 +117,7 @@ function parseArgs(argv: string[]) {
   let prompt: string | undefined;
   let keepOpen = false;
   let sponsored = false;
+  let gateway: string | undefined;
   let help = false;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -155,6 +156,8 @@ function parseArgs(argv: string[]) {
       prompt = argv[++i]!;
     } else if (arg.startsWith("--prompt=")) {
       prompt = arg.slice("--prompt=".length);
+    } else if (arg === "--gateway" && argv[i + 1]) {
+      gateway = argv[++i]!.replace(/\/+$/, "");
     } else if (arg === "--keep-open") {
       keepOpen = true;
     } else if (arg === "--sponsored") {
@@ -162,7 +165,7 @@ function parseArgs(argv: string[]) {
     }
   }
 
-  return { network, asset, deposit, model, prompt, keepOpen, sponsored, help };
+  return { network, asset, deposit, model, prompt, keepOpen, sponsored, gateway, help };
 }
 
 function printUsage(): void {
@@ -171,7 +174,7 @@ function printUsage(): void {
       c.banner("Inferenx Live End-to-End Verification Script"),
       "",
       c.step("Usage:"),
-      "  pnpm run e2e:live -- --mainnet [--asset USDC|PYUSD|USDT0|EURC|USDe] [--deposit 0.50] [--model openai/gpt-4o-mini] [--sponsored] [--keep-open] [--prompt <one question instead of the agent>]",
+      "  pnpm run e2e:live -- --mainnet [--asset USDC|PYUSD|USDT0|EURC|USDe] [--deposit 0.50] [--model openai/gpt-4o-mini] [--sponsored] [--keep-open] [--gateway <url>] [--prompt <one question instead of the agent>]",
       "  pnpm run e2e:live -- --testnet [--asset XLM|USDC|EURC] [--deposit 1.00] [--model nvidia/nemotron-3.5-super-vl:free] [--sponsored]",
       "",
       c.step("Environment:"),
@@ -247,7 +250,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const preset = NETWORK_PRESETS[args.network];
+  const preset = { ...NETWORK_PRESETS[args.network], ...(args.gateway ? { gatewayUrl: args.gateway } : {}) };
   const requestedAssetCode = args.asset ?? preset.assetCode;
   const depositStr = args.deposit ?? preset.defaultDeposit;
   const depositUnits = parseDecimalToUnits(depositStr);

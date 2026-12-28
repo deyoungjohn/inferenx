@@ -31,7 +31,7 @@ import {
 } from "@inferenx/shared";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
 import { colorPerStream, createPalette, paintHelp, sanitizeTerminalText, streamSupportsColor } from "./colors.js";
-import { defaultSessionPath, loadSession, saveUnregisteredChannel } from "./session.js";
+import { defaultSessionPath, isSavedChannelOpen, loadSession, saveUnregisteredChannel } from "./session.js";
 import {
   defaultWalletSessionPath,
   fundViaFriendbot,
@@ -754,7 +754,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       io.stderr(`   ${c.label("Channel ID:")} ${c.ok(channelId)}\n`);
       io.stderr(`   ${c.label("Contract:  ")} ${c.url(opened.contractUrl)}\n`);
       io.stderr(`   ${c.label("Open Tx:   ")} ${c.url(openTxUrl)}\n`);
-    } else if (savedSession?.channelId && savedSession?.commitmentSecret && savedSession.network === network) {
+    } else if (savedSession?.channelId && savedSession?.commitmentSecret && savedSession.network === network && (await isSavedChannelOpen(client, savedSession, gatewayUrl))) {
       channelId = savedSession.channelId;
       commitmentSecret = savedSession.commitmentSecret;
       io.stderr(`\n${c.step("1. Reusing active payment channel...")}\n`);

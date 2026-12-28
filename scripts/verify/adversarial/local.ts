@@ -1121,6 +1121,24 @@ export const localChecks: Array<Check<Code>> = [
       return `asked the second node too; when both fail: "${shown}"`;
     },
   },
+  {
+    id: "S13",
+    area: "SDK",
+    title: "A request's cost limit is not used up by what an earlier answer still owes",
+    seenIn: "0.1.10",
+    bug: "after an answer that cost a little more than was signed, the next request with a small limit was refused",
+    run: async (code) => {
+      // The model counts far more prompt tokens than were estimated, so the first bill passes what was signed.
+      const h = await local(code, { promptTokens: 3_000, tokens: words(30) });
+      const client = h.newClient();
+      const first = (await h.ask("hi", { maxTokens: 50 }, client)) as any;
+      const limit = 3_000n;
+      const second = (await h.ask("hi", { maxTokens: 50, maxCostUnitsPerRequest: limit }, client).catch((err: Error) => err)) as any;
+      must(!(second instanceof Error), second.message);
+      must(BigInt(second.receipt.costUnits) <= limit, `limit ${limit}, cost ${second.receipt.costUnits}`);
+      return `the first answer cost ${first.receipt.costUnits} units; the second started and cost ${second.receipt.costUnits} of ${limit}`;
+    },
+  },
   // ---------------------------------------------------------------- CLI
   {
     id: "C01",

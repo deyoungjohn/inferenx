@@ -10,6 +10,7 @@ import { arch, cpus, platform } from "node:os";
 import { join, relative } from "node:path";
 import { writeFileSync } from "node:fs";
 import { Horizon, Keypair } from "@stellar/stellar-sdk";
+import { GATEWAY_XLM, LocalGateway, RELAY_USDC } from "../gateway/local.js";
 import { spendableXlm } from "../lib/horizon.js";
 import { terminalColumns, wrap } from "../lib/wrap.js";
 import { c, CANNOT_RUN, REPO_ROOT } from "./adversarial/core.js";
@@ -76,6 +77,7 @@ const SUITES: Suite[] = [
     commands: (network) => (network ? [script("verify/dispute-and-images.ts", `--${network}`, ...(network === "mainnet" ? ["--sponsored"] : []))] : null),
   },
   { id: "payments", group: "Live", title: "Real payments to x402 and MPP servers", commands: live("verify/payments.ts") },
+  { id: "features", group: "Live", title: "Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio", commands: live("verify/features.ts") },
   { id: "python", group: "Live", title: "Python client on a real channel", commands: live("verify/python-client.ts") },
 ];
 
@@ -85,6 +87,8 @@ const HELP = `Usage: pnpm run verify [options]
   --testnet          Everything, on Testnet. Funds itself
   --mainnet          Everything, on Mainnet. Needs INFERENX_FUNDER_SECRET with 6 XLM and 0.50 USDC
                      to spare. Returns what is not spent
+  --local-gateway    Starts the gateway of this code on this computer and tests that one instead
+                     of the hosted one. On Mainnet it needs 8 XLM and 1 USDC more
   --only <ids>       Some suites, such as --only threats,wallet
   --skip <ids>       Leave some out
   --quiet            Show only the result of each suite
@@ -96,7 +100,7 @@ const lists = new Map<string, Set<string>>();
 const flags = new Set<string>();
 for (let i = 0; i < argv.length; i += 1) {
   const arg = argv[i]!;
-  if (["--testnet", "--mainnet", "--quiet", "--report", "--list", "--help"].includes(arg)) flags.add(arg);
+  if (["--testnet", "--mainnet", "--local-gateway", "--quiet", "--report", "--list", "--help"].includes(arg)) flags.add(arg);
   else if ((arg === "--only" || arg === "--skip") && argv[i + 1]) {
     const ids = argv[(i += 1)]!.split(",").map((s) => s.trim());
     const unknown = ids.filter((id) => !SUITES.some((s) => s.id === id));
@@ -144,11 +148,12 @@ function count(output: string): { passed: number; total: number } {
   return sum;
 }
 
-async function run(suite: Suite, commands: string[][]): Promise<Result> {
+async function run(suite: Suite, commands: string[][], gatewayUrl?: string): Promise<Result> {
   const started = Date.now();
   let output = "";
   let code = 0;
-  for (const [command, ...args] of commands) {
+  for (const [command, ...given] of commands) {
+    const args = gatewayUrl && !suite.commands(undefined) ? [...given, "--gateway", gatewayUrl] : given;
     const exit = await new Promise<number>((resolve) => {
       const child = spawn(command!, args, {
         cwd: REPO_ROOT,
@@ -181,7 +186,7 @@ const time = (seconds: number) => (seconds < 60 ? `${Math.round(seconds)}s` : `$
 /** "19 of 20", or nothing for a script that is one single check. */
 const checks = (r: Result) => (r.total ? `${r.passed} of ${r.total}` : r.outcome === "pass" ? "1 of 1" : r.outcome === "skip" ? "-" : "0 of 1");
 
-function report(results: Result[], mode: string, seconds: number): string {
+function report(results: Result[], mode: string, seconds: number, localGateway: boolean): string {
   const label = { pass: "Pass", fail: "**Fail**", skip: "Not run" };
   const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
   const tidy = (s: string) => s.replaceAll(REPO_ROOT, ".").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
@@ -198,17 +203,18 @@ ${results.map((r) => `## ${r.id}\n\n<details><summary>${r.title}</summary>\n\n\`
 }
 
 /** Better to say so now than to fail in the middle. The amounts include what is only lent. */
-async function checkFunds(ids: string[]): Promise<void> {
+async function checkFunds(ids: string[], localGateway: boolean): Promise<void> {
   const funder = Keypair.fromSecret(process.env.INFERENX_FUNDER_SECRET!.trim()).publicKey();
   const account = await new Horizon.Server("https://horizon.stellar.org").loadAccount(funder);
   const usdc = Number(
     account.balances.find((b) => "asset_issuer" in b && b.asset_code === "USDC" && b.asset_issuer.startsWith("GA5ZSEJY"))?.balance ?? 0,
   );
   const xlm = spendableXlm(account);
-  const xlmNeeded = ids.includes("agents") ? 6 : ids.includes("payments") ? 4 : 2;
-  if (xlm < xlmNeeded || usdc < 0.5) {
+  const xlmNeeded = (ids.includes("agents") ? 6 : ids.includes("payments") ? 4 : 2) + (localGateway ? GATEWAY_XLM : 0);
+  const usdcNeeded = 0.5 + (localGateway ? RELAY_USDC : 0);
+  if (xlm < xlmNeeded || usdc < usdcNeeded) {
     fail(
-      `${funder} can spend ${xlm.toFixed(2)} XLM and ${usdc.toFixed(2)} USDC. This run needs ${xlmNeeded} XLM and 0.50 USDC, and returns what it does not spend. Stellar locks 0.5 XLM for each asset an account holds, on top of 1 XLM.`,
+      `${funder} can spend ${xlm.toFixed(2)} XLM and ${usdc.toFixed(2)} USDC. This run needs ${xlmNeeded} XLM and ${usdcNeeded.toFixed(2)} USDC, and returns what it does not spend. Stellar locks 0.5 XLM for each asset an account holds, on top of 1 XLM.`,
     );
   }
 }
@@ -233,20 +239,36 @@ async function main(): Promise<number> {
     return commands ? [{ suite, commands }] : [];
   });
 
-  if (network === "mainnet") await checkFunds(chosen.map(({ suite }) => suite.id));
+  if (network === "mainnet") await checkFunds(chosen.map(({ suite }) => suite.id), flags.has("--local-gateway"));
 
   console.log(c.banner(`=== Inferenx verification (${mode}): ${chosen.length} suites ===`));
+  let gateway: LocalGateway | undefined;
+  if (flags.has("--local-gateway")) {
+    if (!network) fail("--local-gateway needs --testnet or --mainnet.");
+    console.log(`\n${c.step("Starting the gateway of this code")}`);
+    gateway = new LocalGateway({
+      network,
+      funder: network === "mainnet" ? Keypair.fromSecret(process.env.INFERENX_FUNDER_SECRET!.trim()) : undefined,
+      log: (text) => console.log(`  ${c.value(text)}`),
+    });
+    await gateway.start();
+  }
   const started = Date.now();
   const results: Result[] = [];
   for (const [i, { suite, commands }] of chosen.entries()) {
     console.log(`\n${c.step(`[${i + 1}/${chosen.length}] ${suite.id}: ${suite.title}`)}`);
-    const result = await run(suite, commands);
+    const result = await run(suite, commands, gateway?.url);
     results.push(result);
     const line = `${suite.id}: ${checks(result)} passed in ${time(result.seconds)}`;
     console.log({ pass: c.okBold(`PASS ${line}`), fail: c.err(`FAIL ${line}`), skip: c.warn(`SKIP ${suite.id}: ${result.output.trim().split("\n").at(-1)}`) }[result.outcome]);
     if (result.outcome === "fail" && flags.has("--quiet")) console.log(result.output.split("\n").slice(-25).join("\n"));
   }
   const seconds = (Date.now() - started) / 1000;
+  let leftBehind = "";
+  if (gateway) {
+    console.log(`\n${c.step("Stopping the local gateway")}`);
+    await gateway.stop().catch((err: Error) => console.log(c.err((leftBehind = err.message))));
+  }
 
   console.log(`\n${c.banner("=== Summary ===")}`);
   let group = "";
@@ -259,11 +281,12 @@ async function main(): Promise<number> {
   const line = `${count("pass")} of ${results.length} suites passed${count("skip") ? `, ${count("skip")} not run` : ""}, ${results.reduce((n, r) => n + (r.total ? r.passed : Number(r.outcome === "pass")), 0)} checks in ${time(seconds)}.`;
   console.log(`\n${count("fail") ? c.err(line) : count("skip") ? c.warn(line) : c.okBold(line)}`);
   if (flags.has("--report")) {
-    const file = join(REPO_ROOT, "scripts/verify/results", `${mode}.md`);
-    writeFileSync(file, report(results, mode, seconds));
+    const name = gateway ? `${mode}-local-gateway` : mode;
+    const file = join(REPO_ROOT, "scripts/verify/results", `${name}.md`);
+    writeFileSync(file, report(results, mode, seconds, Boolean(gateway)));
     console.log(`${c.label("Report:")} ${c.value(relative(process.cwd(), file))}`);
   }
-  return count("fail") ? 1 : 0;
+  return count("fail") || leftBehind ? 1 : 0;
 }
 
 main().then(

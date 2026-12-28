@@ -256,6 +256,8 @@ class _SpendTracker:
         self.max_cost_units_per_request = max_cost_units_per_request
         self.max_delta_units_per_checkpoint = max_delta_units_per_checkpoint
         self.last_signed_units = 0
+        # Signed total when this client started, plus what its own requests cost since.
+        self._accounted_units: Optional[int] = None
         self.hydrated = False
         self.asset_code = ""
         self._in_flight = 0
@@ -268,7 +270,11 @@ class _SpendTracker:
     def begin(self, max_cost: int, *, explicit: bool) -> _SpendGuard:
         with self._lock:
             self._in_flight += 1
-            baseline = self.last_signed_units
+            if self._accounted_units is None:
+                self._accounted_units = self.last_signed_units
+            # The end of an answer can cost a little more than was signed while it streamed. The
+            # gateway asks for that with the next request, but it is not a cost of the next request.
+            baseline = max(self.last_signed_units, self._accounted_units)
             pooled = baseline if self._pooled_ceiling is None else self._pooled_ceiling
             self._pooled_ceiling = pooled + max_cost
             return _SpendGuard(baseline=baseline, max_cost=max_cost, explicit=explicit)
@@ -281,6 +287,13 @@ class _SpendTracker:
             self._in_flight -= 1
             if self._in_flight == 0:
                 self._pooled_ceiling = None
+
+    def record_cost(self, guard: _SpendGuard, receipt: object) -> None:
+        """Remembers what a request cost, but never more than that request was allowed to."""
+        cost = _parse_units(receipt.get("costUnits")) if isinstance(receipt, dict) else None
+        if cost is not None:
+            with self._lock:
+                self._accounted_units = (self._accounted_units or 0) + min(cost, guard.max_cost)
 
     def _ceiling(self, guard: _SpendGuard) -> int:
         own = guard.baseline + guard.max_cost
@@ -322,6 +335,8 @@ class _SpendTracker:
             if raised_by <= 0:
                 return False
             self.last_signed_units = cumulative_units
+            if self._accounted_units is not None:
+                self._accounted_units += raised_by
             if guard is not None:
                 guard.baseline += raised_by
                 if self._pooled_ceiling is not None:
@@ -780,7 +795,7 @@ class InferenxTransport(httpx.BaseTransport):
                     channel_id=self.channel_id,
                     passthrough_mpp=self.passthrough_mpp,
                     on_checkpoint=lambda units: self._pay_checkpoint(origin, units, guard),
-                    on_receipt=self._verify_receipt_payload,
+                    on_receipt=lambda receipt: self._verify_receipt_payload(receipt, guard),
                     on_close=lambda: self._tracker.end(guard),
                     on_cost_limit=self._on_cost_limit,
                 )
@@ -792,7 +807,7 @@ class InferenxTransport(httpx.BaseTransport):
                     extensions=res.extensions,
                 )
 
-            self._verify_response_receipt_header(res)
+            self._verify_response_receipt_header(res, guard)
             if limit is not None and res.status_code in (200, 400):
                 res.read()
                 self._report_cost_limit(res)
@@ -809,7 +824,8 @@ class InferenxTransport(httpx.BaseTransport):
         if notice:
             self._on_cost_limit(notice)
 
-    def _verify_receipt_payload(self, receipt_obj: object) -> None:
+    def _verify_receipt_payload(self, receipt_obj: object, guard: _SpendGuard) -> None:
+        self._tracker.record_cost(guard, receipt_obj)
         verified = isinstance(receipt_obj, dict) and verify_receipt(
             receipt_obj, self.expected_gateway_public_key
         )
@@ -819,7 +835,7 @@ class InferenxTransport(httpx.BaseTransport):
                 "Gateway receipt Ed25519 signature verification failed against pinned expected_gateway_public_key"
             )
 
-    def _verify_response_receipt_header(self, res: httpx.Response) -> None:
+    def _verify_response_receipt_header(self, res: httpx.Response, guard: _SpendGuard) -> None:
         raw_header = res.headers.get("x-inferenx-receipt")
         if not raw_header:
             return
@@ -827,7 +843,7 @@ class InferenxTransport(httpx.BaseTransport):
             parsed: object = json.loads(raw_header)
         except json.JSONDecodeError:
             parsed = None
-        self._verify_receipt_payload(parsed)
+        self._verify_receipt_payload(parsed, guard)
 
     def close(self) -> None:
         if self._owns_inner:
@@ -1070,7 +1086,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
                     channel_id=self.channel_id,
                     passthrough_mpp=self.passthrough_mpp,
                     on_checkpoint=lambda units: self._pay_checkpoint(origin, units, guard),
-                    on_receipt=self._verify_receipt_payload,
+                    on_receipt=lambda receipt: self._verify_receipt_payload(receipt, guard),
                     on_close=lambda: self._tracker.end(guard),
                     on_cost_limit=self._on_cost_limit,
                 )
@@ -1082,7 +1098,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
                     extensions=res.extensions,
                 )
 
-            self._verify_response_receipt_header(res)
+            self._verify_response_receipt_header(res, guard)
             if limit is not None and res.status_code in (200, 400):
                 await res.aread()
                 self._report_cost_limit(res)
@@ -1099,7 +1115,8 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
         if notice:
             self._on_cost_limit(notice)
 
-    def _verify_receipt_payload(self, receipt_obj: object) -> None:
+    def _verify_receipt_payload(self, receipt_obj: object, guard: _SpendGuard) -> None:
+        self._tracker.record_cost(guard, receipt_obj)
         verified = isinstance(receipt_obj, dict) and verify_receipt(
             receipt_obj, self.expected_gateway_public_key
         )
@@ -1109,7 +1126,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
                 "Gateway receipt Ed25519 signature verification failed against pinned expected_gateway_public_key"
             )
 
-    def _verify_response_receipt_header(self, res: httpx.Response) -> None:
+    def _verify_response_receipt_header(self, res: httpx.Response, guard: _SpendGuard) -> None:
         raw_header = res.headers.get("x-inferenx-receipt")
         if not raw_header:
             return
@@ -1117,7 +1134,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
             parsed: object = json.loads(raw_header)
         except json.JSONDecodeError:
             parsed = None
-        self._verify_receipt_payload(parsed)
+        self._verify_receipt_payload(parsed, guard)
 
     async def aclose(self) -> None:
         if self._owns_inner:

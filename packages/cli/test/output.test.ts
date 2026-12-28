@@ -10,7 +10,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseArgv, runCli } from "../src/cli.js";
 import { createPalette, paintJson, streamSupportsColor } from "../src/colors.js";
-import { loadSession } from "../src/session.js";
+import { isSavedChannelOpen, loadSession } from "../src/session.js";
 
 const CHANNEL_ID = "CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL";
 afterEach(() => vi.unstubAllEnvs());
@@ -161,5 +161,26 @@ describe("colour support", () => {
     expect(painted).toContain("\x1b[");
     expect(JSON.parse(painted.replace(/\x1b\[[0-9;]*m/g, ""))).toEqual(value);
     expect(paintJson(value, createPalette(false))).toBe(JSON.stringify(value, null, 2));
+  });
+});
+
+describe("reusing a saved channel", () => {
+  const session = { gatewayUrl: "https://gateway.example/", channelId: CHANNEL_ID };
+  const answering = (answer: () => unknown) => ({ getChannelStatus: async () => answer() }) as never;
+  const failing = (message: string) =>
+    answering(() => {
+      throw new Error(message);
+    });
+
+  it("uses it only while it is open at the same gateway", async () => {
+    const open = answering(() => ({ status: "OPEN" }));
+    expect(await isSavedChannelOpen(open, session, "https://gateway.example")).toBe(true);
+    expect(await isSavedChannelOpen(open, session, "http://127.0.0.1:8787")).toBe(false);
+    expect(await isSavedChannelOpen(answering(() => ({ status: "CLOSED" })), session, session.gatewayUrl)).toBe(false);
+    expect(await isSavedChannelOpen(failing("getChannelStatus failed (404)"), session, session.gatewayUrl)).toBe(false);
+  });
+
+  it("does not open a second channel only because the gateway did not answer", async () => {
+    expect(await isSavedChannelOpen(failing("fetch failed"), session, session.gatewayUrl)).toBe(true);
   });
 });

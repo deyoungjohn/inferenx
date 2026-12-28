@@ -76,4 +76,4 @@ GitHub does not pass secrets to pull requests from forks, so those are not revie
 
 ## Check it yourself
 
-`pnpm run verify --testnet --only action` runs the action's own script on a real Testnet channel: one question, one review of a pull request with a planted bug, and one run that must stop at its cost limit. The workflow **Test the Inferenx action** does the same on a GitHub runner.
+`pnpm run verify --testnet --only action` runs the action's own script on a real Testnet channel: one question, one review of a pull request with a planted bug, and one run that must stop at its cost limit. The workflow **Test the Inferenx action** does the same on a GitHub runner. It opens a free Testnet channel by itself. If the repository has a secret `INFERENX_AGENT_TOKEN` with a Mainnet channel, it uses a paid model instead.

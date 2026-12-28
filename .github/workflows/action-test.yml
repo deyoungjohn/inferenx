@@ -1,5 +1,9 @@
-# Runs our GitHub Action on a real runner, against the hosted Testnet gateway. It needs no secret: the
-# job opens its own free channel and closes it at the end. Anyone with a fork can run it.
+# Runs our GitHub Action on a real runner, against a hosted gateway. Anyone with a fork can run it.
+#
+# - Without a secret, the job opens a free Testnet channel and closes it at the end. Free models are
+#   shared, so they can be busy.
+# - With the secret INFERENX_AGENT_TOKEN, it pays from that channel. If it is a Mainnet channel, the
+#   job uses a paid model. A run costs less than a cent, and the channel stays open for the next one.
 #
 # The same checks run on your own computer with: pnpm run verify --testnet --only action
 name: Test the Inferenx action
@@ -8,8 +12,8 @@ on:
   workflow_dispatch:
     inputs:
       model:
-        description: "A free model. Try another if this one is busy"
-        default: "nvidia/nemotron-3.5-super-vl:free"
+        description: "Another model than the default. Testnet accepts only free ones"
+        default: ""
   pull_request:
     paths:
       - ".github/actions/**"
@@ -19,12 +23,11 @@ permissions:
   contents: read
 
 env:
-  MODEL: ${{ inputs.model || 'nvidia/nemotron-3.5-super-vl:free' }}
   INFERENX_SESSION_FILE: ${{ github.workspace }}/../inferenx-session.json
 
 jobs:
   test:
-    name: Question and review on Testnet
+    name: Question and review
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -36,16 +39,34 @@ jobs:
         with:
           node-version: "22.14.0"
 
-      - name: Open a free Testnet channel
+      - name: Get a channel
         id: channel
         working-directory: ${{ runner.temp }}
+        env:
+          SAVED_TOKEN: ${{ secrets.INFERENX_AGENT_TOKEN }}
+          CHOSEN_MODEL: ${{ inputs.model }}
         run: |
           VERSION=$(grep -A3 'cli-version:' "$GITHUB_WORKSPACE/.github/actions/inferenx-run/action.yml" | sed -n 's/.*default: "\(.*\)"/\1/p')
-          echo "cli=@inferenx/cli@$VERSION" >> "$GITHUB_OUTPUT"
-          npx -y "@inferenx/cli@$VERSION" open --faucet --network testnet
-          TOKEN=$(npx -y "@inferenx/cli@$VERSION" export-token)
-          echo "::add-mask::$TOKEN"
-          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+          CLI="@inferenx/cli@$VERSION"
+          if [ -n "$SAVED_TOKEN" ]; then
+            TOKEN="$SAVED_TOKEN"
+          else
+            npx -y "$CLI" open --faucet --network testnet
+            TOKEN=$(npx -y "$CLI" export-token)
+            echo "::add-mask::$TOKEN"
+            echo "opened=true" >> "$GITHUB_OUTPUT"
+          fi
+          STATUS=$(INFERENX_AGENT_TOKEN="$TOKEN" npx -y "$CLI" status)
+          NETWORK=$(jq -r .network <<< "$STATUS")
+          if [ "$NETWORK" = mainnet ]; then MODEL=openai/gpt-4o-mini; else MODEL=nvidia/nemotron-3.5-super-vl:free; fi
+          {
+            echo "cli=$CLI"
+            echo "token=$TOKEN"
+            echo "network=$NETWORK"
+            echo "model=${CHOSEN_MODEL:-$MODEL}"
+            echo "tokens-before=$(jq -r .tokensMetered <<< "$STATUS")"
+          } >> "$GITHUB_OUTPUT"
+          echo "Channel on $NETWORK, model ${CHOSEN_MODEL:-$MODEL}"
 
       - name: Ask a question
         id: ask
@@ -53,7 +74,7 @@ jobs:
         with:
           agent-token: ${{ steps.channel.outputs.token }}
           prompt: Name one use of a payment channel, in a short sentence.
-          model: ${{ env.MODEL }}
+          model: ${{ steps.channel.outputs.model }}
           max-cost-usd: "0.05"
 
       - name: Make a change with a bug
@@ -70,7 +91,7 @@ jobs:
           agent-token: ${{ steps.channel.outputs.token }}
           mode: pr-review
           prompt: Review only action-test-price.js. Say in two sentences what is wrong.
-          model: ${{ env.MODEL }}
+          model: ${{ steps.channel.outputs.model }}
           max-diff-chars: "60000"
           max-cost-usd: "0.05"
 
@@ -79,20 +100,26 @@ jobs:
           ANSWER: ${{ steps.ask.outputs.response }}
           REVIEW: ${{ steps.review.outputs.response }}
           CLI: ${{ steps.channel.outputs.cli }}
+          INFERENX_AGENT_TOKEN: ${{ steps.channel.outputs.token }}
+          BEFORE: ${{ steps.channel.outputs.tokens-before }}
+          EXPLORER: ${{ steps.channel.outputs.network == 'mainnet' && 'public' || 'testnet' }}
+          MODEL: ${{ steps.channel.outputs.model }}
         working-directory: ${{ runner.temp }}
         run: |
           test -n "$ANSWER" && test -n "$REVIEW"
           STATUS=$(npx -y "$CLI" status)
-          test "$(jq -r .tokensMetered <<< "$STATUS")" -gt 0
+          USED=$(( $(jq -r .tokensMetered <<< "$STATUS") - BEFORE ))
+          test "$USED" -gt 0
           {
             echo "### Question"; echo; echo "$ANSWER"; echo
             echo "### Review"; echo; echo "$REVIEW"; echo
             echo "### Channel"; echo
-            jq -r '"[\(.channelId)](https://stellar.expert/explorer/testnet/contract/\(.channelId)): \(.tokensMetered) tokens, \(.billedUnits) units"' <<< "$STATUS"
+            CHANNEL=$(jq -r .channelId <<< "$STATUS")
+            echo "$MODEL used $USED tokens from [$CHANNEL](https://stellar.expert/explorer/$EXPLORER/contract/$CHANNEL)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Close the channel
-        if: always() && steps.channel.outputs.token != ''
+        if: always() && steps.channel.outputs.opened == 'true'
         working-directory: ${{ runner.temp }}
         env:
           CLI: ${{ steps.channel.outputs.cli }}

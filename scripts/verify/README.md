@@ -11,27 +11,35 @@ INFERENX_FUNDER_SECRET=S... pnpm run verify --mainnet
 
 Add `--local-gateway` to test a gateway built from this code instead of the hosted one. It starts by itself, needs no API key, and is stopped at the end.
 
-Recorded results with full output: [Testnet, on a gateway built from a fresh clone](results/testnet-local-gateway.md), [Testnet, on the hosted gateway](results/testnet.md), [Mainnet](results/mainnet.md) and [the two agents on Mainnet](results/mainnet-agents.md). Add `--report` to write your own.
+Recorded results with full output: [Testnet, own key, gateway and contracts](results/testnet-own-stack.md), [Testnet, on the hosted gateway](results/testnet.md), [Mainnet](results/mainnet.md) and [the two agents on Mainnet](results/mainnet-agents.md). Add `--report` to write your own.
+
+`pnpm run reproduce [--deploy-contracts]` does the same on Testnet with your own OpenRouter key, a new gateway key with its own trustlines and, with the option, your own copy of all four contracts. Every suite then uses those.
+
+## When a Stellar RPC node fails
+
+Public nodes are sometimes busy or a few seconds behind. The gateway and the clients then ask a second node. If both fail, the check runs again after 8 seconds, and a script that is one long flow starts over. If that fails too, the result is `RPC`, with the error of the node. Only errors that name the node are treated this way, and such a check never counts as a pass. The rule is in [`rpc-fault.ts`](../lib/rpc-fault.ts).
 
 ## Suites
 
+The product at work comes first, then its code, then the attempts to break it.
+
 | ID | What it covers | Runs offline |
 | :--- | :--- | :--- |
-| `unit` | Gateway, SDK, CLI, MCP server and shared code | Yes |
-| `python-unit` | Python client | Yes |
-| `contracts` | Agent wallet and its factory, tested with the channel contract that is deployed | Downloads the contract |
-| `adversarial` | [Adversarial suite](adversarial/README.md): every bug we fixed, repeated with injected faults | Yes |
-| `threats-code` | Attacks on the gateway code | Yes |
-| `threats` | Attacks on the deployed gateway and on our own client | |
 | `agents` | [Two agents do real work](../agents/README.md) and pay for it | |
+| `features` | Every CLI command as its own process, every accepted asset, the official Vercel AI SDK, OpenAI SDK and A2A client, the agent plugin, image and audio input | |
 | `e2e` | One small agent, in under a minute | |
-| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | |
 | `channel` | Parallel calls, cost limits, top-up and exact close | |
 | `wallet` | Agent wallet limits, inference, refund without the gateway, withdrawal by the owner | |
 | `images` | Image generation, vision, and taking a deposit back without the gateway | |
 | `payments` | Real payments to x402 and MPP servers | |
-| `features` | Every CLI command as its own process, every accepted asset, the official Vercel AI SDK, OpenAI SDK and A2A client, the agent plugin, image and audio input | |
 | `python` | Python client on a real channel | |
+| `unit` | Gateway, SDK, CLI, MCP server and shared code | Yes |
+| `python-unit` | Python client | Yes |
+| `contracts` | Agent wallet and its factory, tested with the channel contract that is deployed | Downloads the contract |
+| `adversarial` | [Adversarial suite](adversarial/README.md): every bug we fixed, repeated with injected faults | Yes |
+| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | |
+| `threats-code` | Attacks on the gateway code | Yes |
+| `threats` | Attacks on the deployed gateway and on our own client | |
 
 `--only threats,wallet` runs some, `--skip agents` leaves some out, `--quiet` shows only results, and `--list` lists them. A suite that needs a program you do not have (Rust or Python 3.10) is shown as `SKIP` and never counts as a pass.
 
@@ -49,11 +57,11 @@ Recorded results with full output: [Testnet, on a gateway built from a fresh clo
 | Models without a fixed price | They are not offered | T08 |
 | Leaking secrets | Pages and errors are searched for them | T09, G12 |
 | Reading without paying | Billing covers what was written, even if the caller leaves | L13, G07 |
-| A gateway that lies about the bill | The SDK signs only what it can account for | S02 to S04 |
+| A gateway that lies about the bill | The SDK signs only what it can account for, and receipts cannot raise a limit | S02 to S04, S14, S15 |
 | A gateway that sends you to its own contract | The client deposits only into known contracts | T11 |
 | A gateway that disappears or refuses to close | The owner takes the deposit back alone | `images`, `wallet` |
 | A hijacked agent | The wallet contract enforces its limits | `wallet`, `agents`, `contracts` |
-| A model that controls the terminal | Control codes are removed | C03 |
+| A model that controls the terminal | Control codes are removed | C03, C10 |
 
 The payment channel contract by Stellar and our wallet contracts are experimental and unaudited.
 
@@ -73,6 +81,12 @@ With `--local-gateway`, a run needs 8 XLM and 1 USDC more. The gateway gets an a
 - An attack: `threats.ts`, or `packages/gateway/test` if it needs a fault that a healthy gateway does not have.
 - A new CLI command, client or asset: `features.ts`.
 - A new suite: one entry in `SUITES` in `index.ts`. Print `N of M checks passed.` and the harness counts it.
+
+## Known limits
+
+- **Prepaying.** Whoever signs a large total in advance can lose it in a dispute, because the contract pays only totals that were signed. For bills up to 0.0001 USDC the gateway claims nothing instead (G20). The SDK, CLI and proxy sign a little at a time, so this needs `submitCommitment` or a large commitment through the hosted MCP server.
+- **Killed clients.** The gateway stops 10 ms after a connection is cut (G19). A proxy in between can keep the connection open. We measured 11 seconds with curl from inside a cloud sandbox, for 124 to 215 units.
+- **`npm audit`** reports `axios` 1.20.0, which `@stellar/stellar-sdk` 17.5.0 asks for by exact version. This repository overrides it.
 
 ## Not covered
 

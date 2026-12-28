@@ -59,8 +59,9 @@ export function sanitizeTerminalText(input: string): string {
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
     // Other 2-byte ESC sequences
     .replace(/\x1b[@-Z\\-_]/g, "")
-    // Strip remaining C0/C1 control chars except \t (0x09), \n (0x0a), \r (0x0d)
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");
+    // All other control characters but tab and line feed. A carriage return would let a model
+    // overwrite the start of its own line; without it, Windows line breaks still work.
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 }
 
 /**

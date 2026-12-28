@@ -190,6 +190,14 @@ async function* parseOpenAiSseStream(
           continue;
         }
 
+        // Once an answer has started, a provider can report a failure only inside the stream.
+        if (parsed.error) {
+          await reader.cancel().catch(() => {});
+          const { code, message } =
+            typeof parsed.error === "object" ? (parsed.error as { code?: unknown; message?: unknown }) : { code: parsed.error, message: parsed.message };
+          throw new Error(`Upstream stream error (${String(code ?? "unknown")}): ${String(message ?? "")}`);
+        }
+
         const usage = parsed.usage as
           | { prompt_tokens?: number; completion_tokens?: number }
           | undefined;

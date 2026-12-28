@@ -179,7 +179,15 @@ export interface GenerateImageResult {
 
 const DEFAULT_MAX_COST_UNITS_PER_REQUEST = 10_000_000n;
 const DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT = 2_000_000n;
-const DEFAULT_MAX_SHORTFALL_UNITS = 1_000_000n;
+const MAX_SHORTFALL_UNITS = 1_000_000n;
+const MIN_SHORTFALL_UNITS = 1_000n;
+/** What a bill may be above the units that requests agreed to: a quarter, and nothing on an unused channel. */
+function defaultShortfall(agreedUnits: bigint): bigint {
+  if (agreedUnits <= 0n) return 0n;
+  const quarter = agreedUnits / 4n;
+  if (quarter < MIN_SHORTFALL_UNITS) return MIN_SHORTFALL_UNITS;
+  return quarter > MAX_SHORTFALL_UNITS ? MAX_SHORTFALL_UNITS : quarter;
+}
 
 // Default per-request cap: a multiple of the request's quoted worst-case price, within these bounds.
 // The margin is wide because one signature covers the whole channel: when separate signers share it,
@@ -190,7 +198,7 @@ const GATEWAY_DEFAULT_OUTPUT_TOKENS = 2048;
 const MODEL_PRICE_CACHE_MS = 10 * 60 * 1000;
 /** Assets worth at least about $1, where USD prices are a safe upper bound in asset units. */
 const USD_PRICED_ASSETS = new Set(["USDC", "PYUSD", "USDT0", "USDE", "EURC"]);
-const MAX_402_ATTEMPTS = 12;
+const MAX_402_ATTEMPTS = 20;
 const MAX_COMMIT_ATTEMPTS = 5;
 const RETRYABLE_COMMIT_STATUSES = new Set([429, 500, 502, 503, 504]);
 
@@ -211,7 +219,18 @@ interface SpendGuard {
   maxDeltaUnits: bigint;
   /** True when the caller set `maxCostUnitsPerRequest`. */
   explicitCap: boolean;
+  /** One request has one cost, however many receipts the gateway sends for it. */
+  costRecorded?: boolean;
   release: () => void;
+}
+
+function readReceiptHeader(res: Response): SignedMppReceipt | null {
+  try {
+    const parsed = SignedMppReceiptSchema.safeParse(JSON.parse(res.headers.get("x-inferenx-receipt") ?? "null"));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Reads the notice the gateway attaches when a cost limit shaped an answer. */
@@ -264,6 +283,8 @@ export class InferenxClient {
   private readonly spendCeilings = new Map<string, bigint>();
   /** Signed total when this client started on a channel, plus what its own requests cost since. */
   private readonly accountedUnits = new Map<string, bigint>();
+  /** What requests agreed to, apart from what closing or settling signed on top of it. */
+  private readonly payouts = new Map<string, { agreedUnits: bigint; signedUnits: bigint }>();
   private readonly channelAssets = new Map<string, string>();
   private readonly catalogs = new Map<string, { at: number; data: Promise<CatalogEntry[]> }>();
 
@@ -386,11 +407,13 @@ export class InferenxClient {
   /**
    * Remembers what a request cost. The end of an answer can cost a little more than was signed while
    * it streamed, and the gateway asks for the rest with the next request. That is not a cost of the
-   * next request. No request counts for more than its own limit, so receipts cannot widen it.
+   * next request. Only one verified receipt counts, and never for more than the request's own limit,
+   * so whatever a gateway sends, it cannot get more signed than the limits of all requests together.
    */
-  private recordCost(guard: SpendGuard, costUnits: string | undefined): void {
-    if (!costUnits || !/^\d+$/.test(costUnits)) return;
-    const cost = BigInt(costUnits);
+  private recordCost(guard: SpendGuard, receipt: SignedMppReceipt | null, verified: boolean): void {
+    if (!receipt || !verified || guard.costRecorded || receipt.channelId !== guard.channelId) return;
+    guard.costRecorded = true;
+    const cost = BigInt(receipt.costUnits);
     const counted = cost < guard.maxCostUnits ? cost : guard.maxCostUnits;
     this.accountedUnits.set(guard.channelId, (this.accountedUnits.get(guard.channelId) ?? 0n) + counted);
   }
@@ -898,6 +921,13 @@ export class InferenxClient {
     }
   }
 
+  /**
+   * Signs a total and sends it to the gateway. The SDK does this by itself, a little at a time.
+   *
+   * Calling it yourself with more than you have used is a prepayment. A normal close pays only the
+   * bill, but in a dispute the gateway can only present a total that you signed, and takes the
+   * smallest one that covers the bill. If that is a large prepayment, all of it is lost.
+   */
   async submitCommitment(
     channelId: string,
     cumulativeAmountUnits: bigint,
@@ -983,8 +1013,9 @@ export class InferenxClient {
       /** @deprecated Ignored: a close never pays more than was billed. */
       exactBilled?: boolean;
       /**
-       * Most to sign beyond what this channel already signed for, when the bill came out higher
-       * (default 1_000_000n = 0.10 USDC).
+       * Most to sign beyond what this channel's requests agreed to, when the bill came out higher.
+       * By default a quarter of that, at least 1_000n and at most 1_000_000n (0.10 USDC), and nothing
+       * for a channel that was never used. It is granted once per channel, not once per call.
        */
       maxShortfallUnits?: bigint;
     },
@@ -996,7 +1027,7 @@ export class InferenxClient {
     action: "settle" | "close",
     channelId: string,
     commitmentKeypair: Keypair | undefined,
-    maxShortfallUnits: bigint = DEFAULT_MAX_SHORTFALL_UNITS,
+    maxShortfallUnits?: bigint,
   ): Promise<Record<string, unknown>> {
     const kp = commitmentKeypair ?? this.knownCommitmentKeys.get(channelId);
     const path = `/v1/channels/${channelId}/${action}`;
@@ -1013,7 +1044,7 @@ export class InferenxClient {
             withdrawnUnits: String(status.withdrawnUnits ?? "0"),
           };
         }
-        const dueUnits = await this.verifyAmountDue(channelId, status, kp, maxShortfallUnits);
+        const dueUnits = await this.verifyAmountDue(action, channelId, status, kp, maxShortfallUnits);
         body = JSON.stringify({
           finalCommitmentUnits: dueUnits.toString(),
           finalCommitmentSignatureHex: await this.commitmentSigner(channelId, dueUnits, kp),
@@ -1046,13 +1077,15 @@ export class InferenxClient {
   /**
    * Returns what the channel owes, after checking it against what this signer has signed so far.
    * A bill can be slightly above that, because prompts are priced before they are counted, but a
-   * gateway asking for much more is refused.
+   * gateway asking for much more is refused. Settling can wait for the next payment, so it never
+   * signs for more than requests agreed to.
    */
   private async verifyAmountDue(
+    action: "settle" | "close",
     channelId: string,
     status: Record<string, unknown>,
     kp: Keypair,
-    maxShortfallUnits: bigint,
+    maxShortfallUnits: bigint | undefined,
   ): Promise<bigint> {
     const billedUnits = BigInt(String(status.billedUnits ?? "0"));
     const withdrawnUnits = BigInt(String(status.withdrawnUnits ?? "0"));
@@ -1071,11 +1104,21 @@ export class InferenxClient {
     }
 
     const dueUnits = billedUnits > withdrawnUnits ? billedUnits : withdrawnUnits;
-    if (dueUnits > signedUnits + maxShortfallUnits) {
+    const last = this.payouts.get(channelId) ?? { agreedUnits: 0n, signedUnits: 0n };
+    const agreedUnits = signedUnits > last.signedUnits ? last.agreedUnits + signedUnits - last.signedUnits : last.agreedUnits;
+    // Verified receipts prove what this client's own requests cost.
+    const provenUnits = this.accountedUnits.get(channelId) ?? 0n;
+    const explained = provenUnits > signedUnits ? provenUnits : signedUnits;
+    if (action === "settle") return dueUnits < explained ? dueUnits : explained;
+
+    const allowance = maxShortfallUnits ?? defaultShortfall(agreedUnits);
+    const most = agreedUnits + allowance > explained ? agreedUnits + allowance : explained;
+    if (dueUnits > most) {
       throw new Error(
-        `Refusing to sign for ${dueUnits} units: the gateway claims ${dueUnits - signedUnits} more than was signed on this channel, above the ${maxShortfallUnits} allowed. Pass maxShortfallUnits if the bill is right.`,
+        `Refusing to sign for ${dueUnits} units: requests on this channel agreed to ${agreedUnits}, and closing may add ${allowance}. If the bill is right, pass maxShortfallUnits (CLI: --max-shortfall-units).`,
       );
     }
+    this.payouts.set(channelId, { agreedUnits, signedUnits: dueUnits > signedUnits ? dueUnits : signedUnits });
     return dueUnits;
   }
 
@@ -1178,7 +1221,7 @@ export class InferenxClient {
               } else if (currentEvent === "mpp_receipt") {
                 receipt = parsed as unknown as SignedMppReceipt;
                 receiptVerified = verifyReceipt(receipt, params.expectedGatewayPublicKey);
-                this.recordCost(guard, receipt.costUnits);
+                this.recordCost(guard, receipt, receiptVerified);
                 params.onReceipt?.(receipt, receiptVerified);
               } else if (currentEvent === "error") {
                 const errMsg =
@@ -1297,10 +1340,10 @@ export class InferenxClient {
     };
 
     const receipt = json.inferenx_receipt ?? null;
-    this.recordCost(guard, receipt?.costUnits);
     const receiptVerified = receipt
       ? verifyReceipt(receipt, params.expectedGatewayPublicKey)
       : false;
+    this.recordCost(guard, receipt, receiptVerified);
 
     return {
       id: json.id,
@@ -1408,7 +1451,8 @@ export class InferenxClient {
           await this.sendPaying402(guard, () => this.fetchImpl(input, buildInit())),
         );
         const isSse = (res.headers.get("content-type") ?? "").includes("text/event-stream");
-        if (!isSse) this.recordCost(guard, res.headers.get("x-inferenx-receipt")?.match(/"costUnits":"(\d+)"/)?.[1]);
+        const headerReceipt = isSse ? null : readReceiptHeader(res);
+        this.recordCost(guard, headerReceipt, headerReceipt !== null && verifyReceipt(headerReceipt, params.expectedGatewayPublicKey));
         if (!res.ok || !res.body || !isSse) {
           if (limit !== undefined) {
             const payload: unknown = await res.clone().json().catch(() => null);
@@ -1459,10 +1503,11 @@ export class InferenxClient {
         await this.payCheckpoint(guard, MppCheckpointEventSchema.parse(JSON.parse(data)));
       } else if (event === "mpp_receipt") {
         const receipt = SignedMppReceiptSchema.safeParse(JSON.parse(data));
-        if (receipt.success) this.recordCost(guard, receipt.data.costUnits);
+        const verified = receipt.success && verifyReceipt(receipt.data, options.expectedGatewayPublicKey);
+        if (receipt.success) this.recordCost(guard, receipt.data, verified);
         if (!options.expectedGatewayPublicKey) {
           // Nobody asked for verification.
-        } else if (!receipt.success || !verifyReceipt(receipt.data, options.expectedGatewayPublicKey)) {
+        } else if (!verified) {
           throw new Error(
             `Gateway mpp_receipt signature failed verification against pinned key ${options.expectedGatewayPublicKey}.`,
           );

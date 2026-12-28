@@ -1,3 +1,4 @@
+import { createRecovery } from "./recovery.js";
 import { createRequire } from "node:module";
 import { InferenxClient } from "@inferenx/sdk-client";
 import {
@@ -124,6 +125,8 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
     });
   }
 
+  const recovery = createRecovery({ client, gatewayUrl, network, secrets: channelSecrets });
+
   const handlers: InferenxMcpToolHandlers = {
     async listModels({ limit }) {
       const res = (await client.listModels()) as {
@@ -131,6 +134,9 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         data?: Array<Record<string, unknown>>;
       };
       const items = Array.isArray(res.data) ? res.data : [];
+      // Testnet accepts only free models, so they come first there.
+      const refused = (m: Record<string, unknown>) => network === "testnet" && !String(m.id).endsWith(":free");
+      items.sort((a, b) => Number(refused(a)) - Number(refused(b)));
       const capped = limit && limit > 0 ? items.slice(0, limit) : items.slice(0, 30);
       return {
         network: res.network ?? network,
@@ -203,6 +209,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         throw new Error("depositDecimal must be greater than zero.");
       }
 
+      let funded = "";
       const opened = await client.openChannel({
         factoryContractId,
         assetContractId,
@@ -216,8 +223,14 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         onOpened: ({ channelId }) => {
           activeChannelId = channelId;
           channelSecrets.set(channelId, { funderKeypair, commitmentKeypair });
+          funded = channelId;
+          recovery.remember(channelId, commitmentKeypair, resolvedAssetCode);
         },
+      }).catch((err: unknown) => {
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new Error(funded ? `${reason}\n${recovery.advice(funded)}` : reason);
       });
+      recovery.forget(opened.channelId);
 
       return {
         channelId: opened.channelId,
@@ -235,6 +248,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         throw new Error("No active channelId. Call inferenx_open_channel first or pass channelId.");
       }
 
+      await recovery.register(channelId);
       const storedSecrets = channelSecrets.get(channelId);
       const commitmentKeypair = args.commitmentSecret
         ? Keypair.fromSecret(args.commitmentSecret)
@@ -286,6 +300,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       if (!channelId) {
         throw new Error("No active channelId. Pass channelId or open a channel first.");
       }
+      await recovery.register(channelId);
       return client.getChannelStatus(channelId);
     },
 
@@ -322,6 +337,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       if (!channelId) {
         throw new Error("No active channelId. Pass channelId or open a channel first.");
       }
+      await recovery.register(channelId);
       const storedSecrets = channelSecrets.get(channelId);
       const kp =
         storedSecrets?.commitmentKeypair ??

@@ -595,7 +595,7 @@ export const liveChecks: Array<Check<Live>> = [
           }),
         });
         const body = await res.text();
-        if (!res.ok || /"finish_reason":"error"/.test(body)) throw new Error(`the model stopped: ${res.status}`);
+        if (!res.ok || /"finish_reason":"error"|"UPSTREAM_ERROR"/.test(body)) throw new Error(`the model stopped: ${res.status}`);
         return body;
       });
       const reason = /"finish_reason":"(\w+)"/.exec(text)?.[1];
@@ -660,6 +660,7 @@ export const liveChecks: Array<Check<Live>> = [
       const { billed } = await live.status(channel);
       const cost = billed - afterTight.billed;
       must(cost <= limit, `limit ${limit}, billed ${cost}`);
+      if (answer.finishReason === "stop" && cost < limit) throw new Inconclusive(`the model stopped by itself after ${cost} of ${limit} units`);
       must(answer.finishReason === "cost_limit" && answer.costLimit?.options.length, `the answer ended with ${answer.finishReason}`);
       return `long emoji prompt with a limit of ${tight}: ${refusal ? "refused, nothing billed" : "within the limit"}; essay stopped at ${cost} of ${limit} units, with an explanation`;
     },
@@ -735,6 +736,7 @@ export const liveChecks: Array<Check<Live>> = [
         if (done) throw new Inconclusive("the model finished before the stream could be dropped");
         received += Buffer.from(value).toString();
       }
+      if (/\[DONE\]|event: error/.test(received)) throw new Inconclusive("the model failed or finished before the stream could be dropped");
       const early = await live
         .newClient()
         .closeChannel(channel.id, channel.key)

@@ -10,10 +10,11 @@
  * The funder owns the wallet. It needs the amount in the chosen asset, plus XLM for network fees.
  */
 import "../lib/wrap.js";
+import { walletFactory } from "../lib/own-stack.js";
+import { isRpcFault, reportStop, RPC_NOTE } from "../lib/rpc-fault.js";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
 import { createPalette, sanitizeTerminalText } from "../../packages/cli/src/colors.js";
 import {
-  AGENT_WALLET_FACTORIES,
   InferenxClient,
   closeStartFromSmartWallet,
   createSmartWalletViaFactory,
@@ -56,12 +57,15 @@ const results: boolean[] = [];
 async function check(name: string, run: () => Promise<string>): Promise<boolean> {
   const started = Date.now();
   let ok = true;
+  let rpcFault = false;
   let detail: string;
   try {
     detail = await run();
   } catch (err) {
     ok = false;
     detail = err instanceof Error ? err.message : String(err);
+    rpcFault = await isRpcFault(detail);
+    if (rpcFault) detail = `${RPC_NOTE} ${detail}`;
   }
   results.push(ok);
   const seconds = `(${((Date.now() - started) / 1000).toFixed(1)}s)`;
@@ -70,7 +74,7 @@ async function check(name: string, run: () => Promise<string>): Promise<boolean>
     .split(/(https?:\/\/\S+)/)
     .map((part, i) => (i % 2 === 1 ? c.url(part) : ok ? part : c.warn(part)))
     .join("");
-  console.log(`${ok ? c.okBold("PASS") : c.err("FAIL")}  ${c.value(name)} ${c.label(seconds)}: ${shown}`);
+  console.log(`${ok ? c.okBold("PASS") : rpcFault ? c.warn("RPC ") : c.err("FAIL")}  ${c.value(name)} ${c.label(seconds)}: ${shown}`);
   return ok;
 }
 function expect(condition: boolean, message: string): asserts condition {
@@ -124,7 +128,7 @@ async function main(): Promise<void> {
   console.log(`${c.label("Amount: ")} ${c.value(show(amount))}`);
   const { walletContractId: wallet, explorerUrl } = await createSmartWalletViaFactory({
     net,
-    walletFactoryContractId: AGENT_WALLET_FACTORIES[network],
+    walletFactoryContractId: walletFactory(network),
     submitterKeypair: owner,
     ownerPublicKey: owner.publicKey(),
     agentPublicKey: agent.publicKey(),
@@ -311,7 +315,7 @@ async function main(): Promise<void> {
   if (passed < results.length) process.exitCode = 1;
 }
 
-main().catch((err) => {
-  console.error(c.err(sanitizeTerminalText(err instanceof Error ? err.message : String(err))));
+main().catch(async (err) => {
+  await reportStop(sanitizeTerminalText(err instanceof Error ? err.message : String(err)));
   process.exitCode = 1;
 });

@@ -1,5 +1,5 @@
 import type { ChainChannelService } from "./chain-channel.js";
-import { commitmentCovering, dueUnits, heldCommitments } from "./commitments.js";
+import { NEGLIGIBLE_UNITS, commitmentCovering, dueUnits, heldCommitments } from "./commitments.js";
 import { STREAM_IN_FLIGHT_MESSAGE, type ChannelStore, type StoredChannelRecord } from "./store.js";
 
 export interface FinalCommitment {
@@ -291,7 +291,8 @@ const claimsInProgress = new Set<string>();
 
 /**
  * Claims what a disputed channel owes. The payer has stopped cooperating, so this uses the smallest
- * commitment held that covers the bill. `record` must carry the on-chain withdrawn amount.
+ * commitment held that covers the bill. If only a large prepayment does, and the bill is negligible,
+ * it claims nothing. `record` must carry the on-chain withdrawn amount.
  */
 export async function claimDisputedUsage(
   deps: SettlementDeps,
@@ -301,6 +302,7 @@ export async function claimDisputedUsage(
   const billed = BigInt(record.billedUnits ?? "0");
   const payout = billed > withdrawn ? commitmentCovering(record, billed) : null;
   if (!payout || BigInt(payout.units) <= withdrawn) return null;
+  if (BigInt(payout.units) - billed > NEGLIGIBLE_UNITS && billed - withdrawn <= NEGLIGIBLE_UNITS) return null;
   if (claimsInProgress.has(record.channelId)) return null;
   claimsInProgress.add(record.channelId);
   try {

@@ -183,6 +183,8 @@ class _SpendGuard:
     max_cost: int
     explicit: bool
     released: bool = False
+    # One request has one cost, however many receipts the gateway sends for it.
+    cost_recorded: bool = False
 
 
 def _parse_units(value: object) -> Optional[int]:
@@ -289,10 +291,15 @@ class _SpendTracker:
                 self._pooled_ceiling = None
 
     def record_cost(self, guard: _SpendGuard, receipt: object) -> None:
-        """Remembers what a request cost, but never more than that request was allowed to."""
-        cost = _parse_units(receipt.get("costUnits")) if isinstance(receipt, dict) else None
+        """Remembers what a request cost, from one verified receipt and never above its own limit."""
+        if not isinstance(receipt, dict) or receipt.get("channelId") != self.channel_id:
+            return
+        cost = _parse_units(receipt.get("costUnits"))
         if cost is not None:
             with self._lock:
+                if guard.cost_recorded:
+                    return
+                guard.cost_recorded = True
                 self._accounted_units = (self._accounted_units or 0) + min(cost, guard.max_cost)
 
     def _ceiling(self, guard: _SpendGuard) -> int:
@@ -825,10 +832,11 @@ class InferenxTransport(httpx.BaseTransport):
             self._on_cost_limit(notice)
 
     def _verify_receipt_payload(self, receipt_obj: object, guard: _SpendGuard) -> None:
-        self._tracker.record_cost(guard, receipt_obj)
         verified = isinstance(receipt_obj, dict) and verify_receipt(
             receipt_obj, self.expected_gateway_public_key
         )
+        if verified:
+            self._tracker.record_cost(guard, receipt_obj)
         self.last_receipt_verified = verified
         if self.expected_gateway_public_key and not verified:
             raise InferenxReceiptVerificationError(
@@ -1116,10 +1124,11 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
             self._on_cost_limit(notice)
 
     def _verify_receipt_payload(self, receipt_obj: object, guard: _SpendGuard) -> None:
-        self._tracker.record_cost(guard, receipt_obj)
         verified = isinstance(receipt_obj, dict) and verify_receipt(
             receipt_obj, self.expected_gateway_public_key
         )
+        if verified:
+            self._tracker.record_cost(guard, receipt_obj)
         self.last_receipt_verified = verified
         if self.expected_gateway_public_key and not verified:
             raise InferenxReceiptVerificationError(

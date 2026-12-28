@@ -33,6 +33,8 @@ interface LocalOptions {
   env?: Record<string, string>;
   onModelRequest?: (request: any) => void;
   modelFails?: boolean;
+  /** What OpenRouter streams, in place of the simulated model. */
+  openRouter?: string;
   drain?: unknown;
 }
 
@@ -84,11 +86,14 @@ async function local(code: Code, options: LocalOptions = {}) {
       return tx;
     },
   };
-  const upstream = new G.MockUpstreamProvider({
-    chunkDelayMs: options.delayMs ?? 0,
-    promptTokens: options.promptTokens ?? 20,
-    tokens: options.tokens ?? words(400),
-  });
+  const upstream =
+    options.openRouter === undefined
+      ? new G.MockUpstreamProvider({
+          chunkDelayMs: options.delayMs ?? 0,
+          promptTokens: options.promptTokens ?? 20,
+          tokens: options.tokens ?? words(400),
+        })
+      : new G.OpenRouterUpstreamProvider("key", "https://openrouter.example", async () => new Response(options.openRouter));
   const answer = upstream.streamChatCompletion.bind(upstream);
   upstream.streamChatCompletion = async function* (request, signal) {
     options.onModelRequest?.(request);
@@ -284,6 +289,25 @@ async function parallel(code: Code, shared: boolean, metered: boolean, model: st
   return all.filter((r) => r !== "stop" && r !== "length");
 }
 
+/** Answers JSON-RPC like a set of Stellar nodes. A node that is not listed has an internal fault. */
+async function withNodes<T>(healthy: Record<string, (method: string) => unknown>, run: (asked: string[]) => Promise<T>): Promise<T> {
+  const asked: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(String(input), init);
+    const { id, method } = (await request.json()) as { id: unknown; method: string };
+    const { host } = new URL(request.url);
+    asked.push(host);
+    const answer = healthy[host];
+    return Response.json({ jsonrpc: "2.0", id, ...(answer ? { result: answer(method) } : { error: { code: -32603, message: "could not load the ledger" } }) });
+  }) as typeof fetch;
+  try {
+    return await run(asked);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
 export const localChecks: Array<Check<Code>> = [
   // ---------------------------------------------------------------- Gateway: money
   {
@@ -324,6 +348,29 @@ export const localChecks: Array<Check<Code>> = [
       must(h.paid.length > 0, "nothing was claimed");
       must(h.paid[0]! <= 20n, `billed 15 units, claimed ${h.paid[0]}`);
       return `signed up to 3,000,000 units, billed 15, claimed ${h.paid[0]}`;
+    },
+  },
+  {
+    id: "G20",
+    area: "Gateway",
+    title: "A dispute over a tiny bill does not take a large prepayment",
+    seenIn: "0.1.13",
+    bug: "3,000,000 units prepaid and 55 billed: the gateway claimed all 3,000,000",
+    run: async (code) => {
+      const dispute = async (billed: number) => {
+        const h = await local(code);
+        await h.commit(3_000_000);
+        await h.bill(billed);
+        h.onChain.closeLedger = 100;
+        await h.status();
+        await sleep(300);
+        return h.paid[0] ?? 0n;
+      };
+      const tiny = await dispute(55);
+      must(tiny === 0n, `billed 55 units, claimed ${tiny}`);
+      const real = await dispute(1_400_000);
+      must(real === 3_000_000n, `a prepayment must not hide a real bill of 1,400,000: claimed ${real}`);
+      return "55 billed: nothing claimed, the gateway bears it; 1,400,000 billed: claimed with the only signature there is";
     },
   },
   {
@@ -679,6 +726,81 @@ export const localChecks: Array<Check<Code>> = [
       return `401 for: ${seen.join(", ")}`;
     },
   },
+  {
+    id: "G18",
+    area: "Gateway",
+    title: "When the gateway's own RPC node fails, it asks the public one",
+    seenIn: "0.1.10",
+    bug: "a short fault of one node stopped payments and sponsored channel opens",
+    run: async (code) => {
+      const config = code.gateway.loadGatewayConfig({
+        NODE_ENV: "development",
+        CHAIN_NETWORK: "testnet",
+        PAID_RPC_URL: "https://faulty.example",
+        CHAIN_RPC_URL: "https://public.example",
+        GATEWAY_RECIPIENT_PUBLIC_KEY: Keypair.random().publicKey(),
+        UPSTREAM_PROVIDER: "mock",
+      });
+      return withNodes({ "public.example": () => ({ entries: [], latestLedger: 1 }) }, async (asked) => {
+        await new code.gateway.RpcChainChannelService(config).getOnChainState(CHANNEL_ID).catch(() => undefined);
+        must(asked[0] === "faulty.example", `asked ${asked.join(", ") || "nobody"}`);
+        must(asked.includes("public.example"), `asked faulty.example ${asked.length} times and gave up`);
+        return "the first node failed, the second answered";
+      });
+    },
+  },
+  {
+    id: "G19",
+    area: "Gateway",
+    title: "On a real connection, a client that is killed stops the model at once",
+    run: async (code) => {
+      const h = await local(code, { tokens: words(400), delayMs: 25 });
+      await h.commit(100_000);
+      const { serve } = await import("@hono/node-server");
+      const server = serve({ fetch: h.app.fetch as never, port: 0, hostname: "127.0.0.1" });
+      await new Promise((r) => server.once("listening", r));
+      try {
+        const body = JSON.stringify({ model: MODEL, stream: true, max_tokens: 500, messages: [{ role: "user", content: "hi" }] });
+        await new Promise<void>((done, reject) => {
+          const req = httpRequest({ host: "127.0.0.1", port: (server.address() as { port: number }).port, path: CHAT, ...h.signed(CHAT, body) }, (res) =>
+            // No goodbye, as when the process is killed.
+            res.once("data", () => setTimeout(() => (res.socket.resetAndDestroy(), done()), 300)),
+          );
+          req.on("error", reject).end(body);
+        });
+        const dropped = Date.now();
+        while (BigInt((await h.store.getChannel(CHANNEL_ID))?.reservedUnits ?? "0") > 0n && Date.now() - dropped < 12_000) await sleep(10);
+        const ms = Date.now() - dropped;
+        must(ms < 1_000, `billing went on for ${ms} ms`);
+        return `billing ended ${ms} ms after the connection was cut, at ${(await h.status()).billed} units`;
+      } finally {
+        server.close();
+      }
+    },
+  },
+  {
+    id: "G21",
+    area: "Gateway",
+    title: "A provider that fails during an answer is reported, and only what it wrote is billed",
+    seenIn: "0.1.13",
+    bug: "the failure was hidden: the answer was empty, looked successful, and the prompt was billed",
+    run: async (code) => {
+      const failure = `data: ${JSON.stringify({ error: { code: 429, message: "internal detail" }, choices: [{ index: 0, delta: { content: "" }, finish_reason: "error" }] })}\n\n`;
+      const word = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "tea " } }] })}\n\n`;
+      const run = async (openRouter: string) => {
+        const h = await local(code, { openRouter });
+        const error = await h.ask("hi").then(() => "", (err: Error) => err.message);
+        return { error, billed: (await h.status()).billed };
+      };
+      const empty = await run(failure);
+      must(empty.error, `no error was reported, and ${empty.billed} units were billed`);
+      must(/rate-limited/.test(empty.error) && !empty.error.includes("internal detail"), `the error reads: ${empty.error}`);
+      must(empty.billed === 0n, `nothing was written, but ${empty.billed} units were billed`);
+      const partial = await run(word.repeat(20) + failure);
+      must(partial.error && partial.billed > 0n && partial.billed < 500n, `after 20 words: "${partial.error}", ${partial.billed} units billed`);
+      return `before the first word: "${empty.error}", nothing billed; after 20 words: reported too, ${partial.billed} units billed`;
+    },
+  },
   // ---------------------------------------------------------------- Hosted MCP
   {
     id: "M01",
@@ -798,6 +920,55 @@ export const localChecks: Array<Check<Code>> = [
       return `requested ${urls[0]}`;
     },
   },
+  {
+    id: "M06",
+    area: "MCP",
+    title: "The local server recovers a channel whose registration failed",
+    seenIn: "0.1.13",
+    bug: "after a failed registration, chat, status and close all failed, and the only key was in memory",
+    run: async (code) => {
+      let gatewayUp = false;
+      let registered = 0;
+      const recovery = mkdtempSync(join(tmpdir(), "ifx-mcp-"));
+      const opened = { channelId: CHANNEL_ID, txHash: "a".repeat(64), explorerUrl: "https://example.org", contractUrl: "https://example.org" };
+      const client = {
+        getHealth: async () => ({ channelFactoryContract: CHANNEL_ID, defaultAssetContract: ASSET_ID, gatewayRecipientPublicKey: Keypair.random().publicKey() }),
+        openChannel: async (params: any) => {
+          await params.onOpened?.({ ...opened, commitmentKeypair: params.commitmentKeypair });
+          throw new Error(`Channel ${CHANNEL_ID} was funded on-chain, but registering it failed: 503`);
+        },
+        registerChannel: async () => {
+          if (!gatewayUp) throw new Error("Gateway channel registration failed (503)");
+          registered += 1;
+          return {};
+        },
+        chatCompletionsStream: async () => {
+          if (!registered) throw new Error("chatCompletionsStream failed (404): CHANNEL_NOT_FOUND");
+          return { costLimit: null, receipt: null, receiptVerified: true, finishReason: "stop", checkpoints: [], content: "ready" };
+        },
+        getChannelStatus: async () => ({ status: "OPEN" }),
+      };
+      const restore = setEnv({ INFERENX_FUNDER_SECRET: Keypair.random().secret(), INFERENX_RECOVERY_DIR: recovery });
+      try {
+        const mcp = await mcpSession(code, client);
+        const call = async (name: string, args: Record<string, unknown>) => {
+          const r = (await mcp.callTool({ name, arguments: args }).catch((err: Error) => ({ isError: true, content: [{ text: err.message }] }))) as any;
+          return { failed: Boolean(r.isError), text: String(r.content?.[0]?.text ?? "") };
+        };
+        const open = await call("inferenx_open_channel", { depositDecimal: "1" });
+        must(open.text.includes(CHANNEL_ID) && /dispute/.test(open.text), `the error does not say how to get the deposit back: ${open.text.slice(0, 250)}`);
+        const saved = join(recovery, `${CHANNEL_ID}.json`);
+        must(existsSync(saved), "the channel's key is only in memory");
+        gatewayUp = true;
+        const chat = await call("inferenx_chat", { prompt: "hi", channelId: CHANNEL_ID });
+        must(!chat.failed && registered === 1, `the next chat: ${chat.text.slice(0, 200)}`);
+        must(!existsSync(saved), "the key file stayed behind after the recovery");
+        return "keys saved, the error names the command, and the next chat registered the channel";
+      } finally {
+        restore();
+      }
+    },
+  },
   // ---------------------------------------------------------------- SDK
   {
     id: "S01",
@@ -909,13 +1080,13 @@ export const localChecks: Array<Check<Code>> = [
               ? Response.json({ ok: true })
               : Response.json({ error: "UNPAID_BALANCE_REQUIRES_COMMITMENT" }, { status: 402 });
           }
-          return Response.json({ billedUnits: billed, withdrawnUnits: "0", latestCommittedUnits: "0", status: "OPEN" });
+          return Response.json({ billedUnits: billed, withdrawnUnits: "0", latestCommittedUnits: "500", latestSignatureHex: sign(500, key), status: "OPEN" });
         });
         const error = await client.closeChannel(CHANNEL_ID, key).then(() => "", (err: Error) => err.message);
         return { paid, error };
       };
-      const small = await close("72");
-      must(small.paid === "72" && !small.error, `72 units short: ${small.error || `sent ${small.paid}`}`);
+      const small = await close("572");
+      must(small.paid === "572" && !small.error, `72 units short: ${small.error || `sent ${small.paid}`}`);
       const large = await close("40000000");
       must(large.paid === undefined, `an invented bill of 40,000,000 was signed`);
       return "signed for 72 missing units; refused an invented bill of 40,000,000";
@@ -1139,6 +1310,135 @@ export const localChecks: Array<Check<Code>> = [
       return `the first answer cost ${first.receipt.costUnits} units; the second started and cost ${second.receipt.costUnits} of ${limit}`;
     },
   },
+  {
+    id: "S14",
+    area: "SDK",
+    title: "Receipts cannot lift a request's spending cap",
+    seenIn: "0.1.13",
+    bug: "a gateway that sent 500 receipts for one answer got 500,000 units signed under a cap of 1,000",
+    run: async (code) => {
+      const cap = 1_000n;
+      const gateway = Keypair.random();
+      const receipt = (signer: Keypair) => ({
+        ...code.shared.signReceipt(
+          {
+            requestId: "req_1", channelId: CHANNEL_ID, model: "m", promptTokens: 1, completionTokens: 1,
+            costUnits: "1000", cumulativeCommittedUnits: "0", timestamp: new Date().toISOString(),
+          },
+          signer as never,
+        ),
+      });
+      const wrongKey = { ...receipt(Keypair.random()), gatewayPublicKey: gateway.publicKey() };
+      const seen: string[] = [];
+      for (const [name, sent] of [["valid receipts", receipt(gateway)], ["receipts with a wrong signature", wrongKey]] as const) {
+        for (const metered of [false, true]) {
+          let most = 0n;
+          let answers = 0;
+          const { client, key } = scripted(code, (path, body) => {
+            if (path.endsWith("/commit")) {
+              const units = BigInt(body.cumulativeAmountUnits);
+              if (units > most) most = units;
+              return Response.json({ ok: true });
+            }
+            if (path !== CHAT) return Response.json({ latestCommittedUnits: "0" });
+            const required = answers === 0 ? 100n : 500_000n;
+            if (most < required) return Response.json({ requiredCumulativeUnits: String(required), currentCommittedUnits: "0" }, { status: 402 });
+            answers += 1;
+            const events = `event: mpp_receipt\ndata: ${JSON.stringify(sent)}\n\n`.repeat(500);
+            return new Response(`data: {"choices":[{"delta":{"content":"x"},"finish_reason":"stop"}]}\n\n${events}data: [DONE]\n\n`, {
+              headers: { "content-type": "text/event-stream" },
+            });
+          });
+          const messages = [{ role: "user" as const, content: "x" }];
+          const fetchIt = client.createMeteredFetch({ channelId: CHANNEL_ID, commitmentKeypair: key, maxCostUnitsPerRequest: cap });
+          const chat = async () =>
+            metered
+              ? (await fetchIt(`http://gateway.fake${CHAT}`, { method: "POST", body: JSON.stringify({ model: "m", stream: true, messages }) })).text()
+              : client.chatCompletionsStream({ channelId: CHANNEL_ID, commitmentKeypair: key, model: "m", messages, maxCostUnitsPerRequest: cap });
+          await chat();
+          await Promise.resolve(chat()).catch(() => {});
+          must(most <= cap * 2n, `500 ${name}, ${metered ? "metered fetch" : "stream API"}: signed ${most} units in 2 requests of at most ${cap}`);
+          seen.push(String(most));
+        }
+      }
+      return `4 attacks with 500 receipts each: at most ${seen.map(Number).reduce((a, b) => Math.max(a, b))} units signed`;
+    },
+  },
+  {
+    id: "S15",
+    area: "SDK",
+    title: "Closing or settling never signs for a bill that the user's own use does not explain",
+    seenIn: "0.1.13",
+    bug: "a channel that was never used signed away 1,000,000 units at close, and again at every settle",
+    run: async (code) => {
+      let billed = 0n;
+      let agreed = 0n;
+      const signed: bigint[] = [];
+      const make = (): ReturnType<typeof scripted> =>
+        scripted(code, (path, body) => {
+          if (path.endsWith("/close") || path.endsWith("/settle")) {
+            if (body.finalCommitmentUnits) signed.push(BigInt(body.finalCommitmentUnits));
+            return Response.json({ ok: true });
+          }
+          return Response.json({
+            billedUnits: String(billed), withdrawnUnits: "0", status: "OPEN", latestCommittedUnits: String(agreed),
+            ...(agreed > 0n ? { latestSignatureHex: sign(agreed, current.key) } : {}),
+          });
+        });
+      let current: ReturnType<typeof scripted> = make();
+      const most = () => signed.reduce((a, b) => (a > b ? a : b), 0n);
+
+      billed = 1_000_000n;
+      await current.client.closeChannel(CHANNEL_ID, current.key).catch(() => {});
+      must(most() === 0n, `an unused channel signed ${most()} units at close`);
+      for (let i = 1n; i <= 5n; i += 1n) {
+        billed = i * 1_000_000n;
+        await current.client.settleChannel(CHANNEL_ID, current.key).catch(() => {});
+      }
+      must(most() === 0n, `an unused channel signed ${most()} units in 5 settles`);
+
+      // The allowance for a used channel is small, and there is only one.
+      current = make();
+      agreed = 100_000n;
+      for (let i = 0; i < 20; i += 1) {
+        billed = (most() || agreed) + 20_000n;
+        await current.client.closeChannel(CHANNEL_ID, current.key).catch(() => {});
+      }
+      must(most() <= 125_000n, `after signing 100,000 units, 20 closes got ${most()}`);
+      return `unused channel: nothing signed; 100,000 units agreed: at most ${most()} after 20 inflated closes`;
+    },
+  },
+  {
+    id: "S16",
+    area: "Payments",
+    title: "An expired payment request is refused",
+    seenIn: "0.1.13",
+    bug: "checkout signed a payment for an offer that had expired an hour earlier",
+    run: async (code) => {
+      const offer = (expires: string) =>
+        new Response("", {
+          status: 402,
+          headers: {
+            "www-authenticate": `Payment id="abc", realm="shop", method="stellar", intent="charge", expires="${expires}", request="${Buffer.from(
+              JSON.stringify({ amount: "1000", currency: USDC_ID, recipient: Keypair.random().publicKey(), methodDetails: { network: "stellar:testnet" } }),
+            ).toString("base64url")}"`,
+          },
+        });
+      const buy = (expires: string, dryRun: boolean) =>
+        code.sdk
+          .executeStellarCheckout({
+            url: "https://shop.example/item", network: "testnet", payerKeypair: Keypair.random(), dryRun,
+            fetchImpl: async () => offer(expires),
+          } as never)
+          .then(() => "", (err: Error) => err.message);
+      const hour = 3_600_000;
+      const late = await buy(new Date(Date.now() - hour).toISOString(), true);
+      must(/expired/i.test(late), `an offer that expired an hour ago: ${late || "accepted"}`);
+      const fine = await buy(new Date(Date.now() + hour).toISOString(), true);
+      must(!fine, `a valid offer was refused: ${fine}`);
+      return `refused: "${late}"`;
+    },
+  },
   // ---------------------------------------------------------------- CLI
   {
     id: "C01",
@@ -1307,6 +1607,72 @@ export const localChecks: Array<Check<Code>> = [
       } finally {
         await proxy.close();
       }
+    },
+  },
+  {
+    id: "C08",
+    area: "CLI",
+    title: "`wallet` commands ask the gateway's RPC when the public node fails",
+    seenIn: "0.1.10",
+    bug: "on Mainnet, `wallet pause` ended with 'Account not found' for an account that exists",
+    run: async (code) =>
+      withNodes({}, async (asked) => {
+        const wallet = CHANNEL_ID;
+        await cli(code, ["wallet", "pause", wallet, "--network", "testnet", "--gateway", "http://127.0.0.1:8787", "--owner-secret", Keypair.random().secret()], {});
+        const gateway = "127.0.0.1:8787";
+        must(asked.length > 0, "no node was asked");
+        must(asked.includes(gateway), `asked only ${[...new Set(asked)].join(", ")}`);
+        return `asked ${[...new Set(asked)].join(", then ")}`;
+      }),
+  },
+  {
+    id: "C09",
+    area: "CLI",
+    title: "A misspelled option is refused instead of ignored",
+    seenIn: "0.1.13",
+    bug: "`chat --max-cost 5` ran without any limit, because the option is `--max-cost-units`",
+    run: async (code) => {
+      let asked = 0;
+      const client = { getHealth: async () => ({}), chatCompletionsStream: async () => ((asked += 1), { costLimit: null, receipt: null, finishReason: "stop", checkpoints: [], content: "x" }) };
+      const { error, stderr } = await cli(code, ["chat", "hi", "--channel", CHANNEL_ID, "--commitment-secret", Keypair.random().secret(), "--max-cost", "5"], client);
+      must(asked === 0, "the chat ran without a limit");
+      const shown = error ?? stderr;
+      must(shown.includes("--max-cost-units"), `the message does not name the right option: ${shown}`);
+      return `"${shown}"`;
+    },
+  },
+  {
+    id: "C10",
+    area: "CLI",
+    title: "A model cannot overwrite text that is already on the line",
+    seenIn: "0.1.13",
+    bug: "a carriage return in an answer reached the terminal",
+    run: async (code) => {
+      const restore = setTerminal(true, true);
+      try {
+        const { stdout } = await cliChat(code, ["Pay 100\rPay 1  ", "\nline\r", "\nend"], { NO_COLOR: "1" });
+        must(!stdout.includes("\r"), "a carriage return reached the terminal");
+        must(stdout.includes("\nline\nend"), "line breaks were lost");
+      } finally {
+        restore();
+      }
+      return "removed, and Windows line breaks still work";
+    },
+  },
+  {
+    id: "C11",
+    area: "CLI",
+    title: "On Testnet, the models that Testnet accepts come first",
+    seenIn: "0.1.13",
+    bug: "`models --limit 1` showed openai/gpt-4o-mini, which Testnet refuses",
+    run: async (code) => {
+      const price = { inputPriceUsdPer1M: "0", outputPriceUsdPer1M: "0", contextWindow: 1 };
+      const client = { listModels: async () => ({ data: [{ id: "openai/gpt-4o-mini", ...price }, { id: "some/model:free", ...price }] }) };
+      const { stdout } = await cli(code, ["models", "--limit", "1", "--network", "testnet"], client);
+      must(stdout.includes(":free"), `showed ${stdout.trim().split(" ")[0]}`);
+      const mainnet = await cli(code, ["models", "--limit", "1", "--network", "mainnet"], client);
+      must(mainnet.stdout.includes("gpt-4o-mini"), "Mainnet's order changed");
+      return "a free model first on Testnet; Mainnet unchanged";
     },
   },
   // ---------------------------------------------------------------- CI

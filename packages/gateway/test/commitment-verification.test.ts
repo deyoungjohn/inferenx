@@ -55,7 +55,7 @@ function chainWithFakeRpc() {
       throw new Error("commitment verification must not simulate");
     },
   };
-  Object.assign(chain, { server });
+  Object.assign(chain, { servers: [server] });
   const verify = (amount: bigint, signature = sign(amount)) =>
     chain.verifyCommitment(CHANNEL_ID, signer.publicKey(), amount, signature);
   return { chain, rpcState, verify };
@@ -69,6 +69,21 @@ describe("commitment verification", () => {
     const results = await Promise.all(Array.from({ length: 50 }, (_, i) => verify(BigInt(i + 1))));
     expect(results.every((r) => r.valid)).toBe(true);
     expect(rpcState.reads).toBe(1);
+  });
+
+  it("asks the second node when the first one fails", async () => {
+    const { chain, verify } = chainWithFakeRpc();
+    const [healthy] = (chain as unknown as { servers: unknown[] }).servers;
+    const asked: string[] = [];
+    const faulty = {
+      getLedgerEntries: async () => {
+        asked.push("faulty");
+        throw { code: -32603, message: "could not load the ledger" };
+      },
+    };
+    Object.assign(chain, { servers: [faulty, healthy] });
+    expect((await verify(1n)).valid).toBe(true);
+    expect(asked).toEqual(["faulty"]);
   });
 
   it("rejects a signature over a different amount", async () => {

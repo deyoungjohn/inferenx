@@ -133,7 +133,7 @@ function isValidOperatorKey(provided: string | undefined, expected: string): boo
 /** Answers a retryable 503 when the chain could not be read; rethrows anything else. */
 function chainUnavailable(c: Context, err: unknown): Response {
   if (!(err instanceof ChainUnavailableError)) throw err;
-  console.error("[inferenx-gateway] Commitment not verified, RPC unavailable:", err.cause);
+  console.error("[inferenx-gateway] Stellar RPC unavailable:", err.cause);
   c.header("Retry-After", "1");
   return c.json({ error: "CHAIN_UNAVAILABLE", message: err.message, retryable: true }, 503);
 }
@@ -190,6 +190,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   // Security headers & request body limit (512 KB)
   app.use("*", secureHeaders());
   app.onError((err, c) => {
+    if (err instanceof ChainUnavailableError) return chainUnavailable(c, err);
     console.error("[inferenx-gateway] Request failed:", err);
     return c.json(
       { error: "INTERNAL_ERROR", message: "The gateway could not complete this request." },
@@ -800,6 +801,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       if (err instanceof SponsoredOpenValidationError) {
         return c.json({ error: err.code, message: err.message }, err.statusCode);
       }
+      if (err instanceof ChainUnavailableError) return chainUnavailable(c, err);
       const msg = err instanceof Error ? err.message : String(err);
       console.error("[inferenx-gateway] Fee-bumped Factory::open failed:", msg);
       return c.json(
@@ -864,7 +866,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       return c.json(
         {
           error: "RPC_UNAVAILABLE",
-          message: "Could not verify channel on-chain via RPC. Please retry.",
+          message: "Stellar RPC is temporarily unavailable, so the channel could not be verified. Please retry.",
         },
         502,
       );

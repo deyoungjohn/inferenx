@@ -201,6 +201,15 @@ describe.each(stores)("payouts (%s store)", (_name, makeStore) => {
     expect(h.paid).toEqual([["settle", 13n]]);
   });
 
+  it("claims nothing for a negligible bill when only a large prepayment covers it", async () => {
+    const h = await harness(makeStore());
+    await h.commit(3_000_000n);
+    await h.bill(55n);
+    h.onChain.closeLedger = 100;
+    await runDisputeWatchOnce(h);
+    expect(h.paid).toEqual([]);
+  });
+
   it("does not let an early small commitment hide a large bill", async () => {
     const h = await harness(makeStore());
     await h.commit(1n, 3_000_000n);

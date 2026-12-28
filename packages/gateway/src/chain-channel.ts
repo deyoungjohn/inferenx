@@ -480,7 +480,8 @@ function contractIdOf(entry: unknown): string | null {
  * the authoritative on-chain CommitmentKey and CloseEffectiveAtLedger directly from ledger state.
  */
 export class RpcChainChannelService implements ChainChannelService {
-  private readonly server: rpc.Server;
+  /** The gateway's own node first. If it has one, the public node is the second. */
+  private readonly servers: rpc.Server[];
   private cachedFactoryWasmHash: string | null = null;
   private readonly commitmentStates = new Map<
     string,
@@ -488,29 +489,61 @@ export class RpcChainChannelService implements ChainChannelService {
   >();
 
   constructor(private readonly config: GatewayConfig) {
-    this.server = new rpc.Server(config.paidRpcUrl || config.rpcUrl);
+    this.servers = [...new Set([config.paidRpcUrl, config.rpcUrl].filter(Boolean))].map((url) => new rpc.Server(url));
+  }
+
+  /**
+   * Asks each node in turn, for up to 3 rounds. Only for requests that are safe to repeat: reads,
+   * and sending a transaction that is already signed. A contract that says no is not asked again.
+   */
+  private async ask<T>(request: (server: rpc.Server) => Promise<T>): Promise<T> {
+    let problem: unknown;
+    for (let round = 0; round < 3; round += 1) {
+      if (round > 0) await new Promise((r) => setTimeout(r, 300 * round));
+      for (const server of this.servers) {
+        try {
+          return await request(server);
+        } catch (err) {
+          // The Stellar SDK throws JSON-RPC errors as plain objects.
+          problem = err instanceof Error ? err : new Error(`Stellar RPC error: ${JSON.stringify(err)}`);
+          if ((problem as Error).message.includes("HostError")) throw problem;
+        }
+      }
+    }
+    throw new ChainUnavailableError(problem);
+  }
+
+  /** Sends a signed transaction. A node that is too busy to take it counts as a failed request. */
+  private send(tx: Parameters<rpc.Server["sendTransaction"]>[0]): Promise<rpc.Api.SendTransactionResponse> {
+    let sends = 0;
+    return this.ask(async (server) => {
+      sends += 1;
+      const sent = await server.sendTransaction(tx);
+      if (sent.status === "ERROR" && sends > 1) {
+        // The first node may have taken it before it failed. Then it is refused here as already used.
+        const { status } = await server.getTransaction(sent.hash);
+        if (status !== rpc.Api.GetTransactionStatus.NOT_FOUND) return { ...sent, status: "DUPLICATE" };
+      }
+      if (sent.status === "TRY_AGAIN_LATER") throw new Error("The node is busy (TRY_AGAIN_LATER)");
+      return sent;
+    });
   }
 
   private async fetchContractInstance(contractId: string): Promise<ParsedContractInstance> {
     const contract = new Contract(contractId);
-    let lastErr: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const res = await this.server.getLedgerEntries(contract.getFootprint());
-        if (!res.entries || res.entries.length === 0) {
-          throw new Error(`Contract ledger instance not found for ${contractId}`);
-        }
-        return extractContractInstance(res.entries[0]);
-      } catch (err) {
-        lastErr = err;
-        if (attempt < 2) {
-          await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
-        }
+    // A node that is behind does not know a new contract yet, so ask again.
+    const entry = await this.ask(async (server) => {
+      const res = await server.getLedgerEntries(contract.getFootprint());
+      if (!res.entries || res.entries.length === 0) {
+        throw new Error(`Contract ledger instance not found for ${contractId}`);
       }
+      return res.entries[0];
+    });
+    try {
+      return extractContractInstance(entry);
+    } catch (err) {
+      throw new Error(`INVALID_CHANNEL_CONTRACT: ${err instanceof Error ? err.message : String(err)}`);
     }
-    throw lastErr instanceof Error
-      ? lastErr
-      : new Error(`Failed to fetch ledger instance for ${contractId}`);
   }
 
   private async resolveExpectedChannelWasmHash(): Promise<string> {
@@ -550,24 +583,7 @@ export class RpcChainChannelService implements ChainChannelService {
       .setTimeout(30)
       .build();
 
-    let sim: Awaited<ReturnType<typeof this.server.simulateTransaction>> | undefined;
-    let lastErr: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        sim = await this.server.simulateTransaction(tx);
-        break;
-      } catch (err) {
-        lastErr = err;
-        if (attempt < 2) {
-          await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
-        }
-      }
-    }
-    if (!sim) {
-      throw lastErr instanceof Error
-        ? lastErr
-        : new Error(`RPC request failed for ${method} on ${channelId}`);
-    }
+    const sim = await this.ask((server) => server.simulateTransaction(tx));
     if (rpc.Api.isSimulationError(sim)) {
       throw new Error(`Contract simulation failed for ${method} on ${channelId}: ${sim.error}`);
     }
@@ -590,6 +606,7 @@ export class RpcChainChannelService implements ChainChannelService {
         this.fetchContractInstance(channelId),
       ]);
     } catch (err) {
+      if (err instanceof ChainUnavailableError || (err as Error).message.startsWith("INVALID_CHANNEL_CONTRACT")) throw err;
       throw new ChainUnavailableError(err);
     }
 
@@ -641,7 +658,7 @@ export class RpcChainChannelService implements ChainChannelService {
       const footprints = channelIds
         .slice(i, i + LEDGER_ENTRIES_PER_READ)
         .map((id) => new Contract(id).getFootprint());
-      const { entries } = await this.server.getLedgerEntries(...footprints);
+      const { entries } = await this.ask((server) => server.getLedgerEntries(...footprints));
       for (const entry of entries) {
         const { storageBySymbol } = extractContractInstance(entry);
         if (typeof storageBySymbol.get("CloseEffectiveAtLedger")?.u32 !== "number") continue;
@@ -748,7 +765,7 @@ export class RpcChainChannelService implements ChainChannelService {
       ]);
       return Buffer.from(payload);
     } catch (err) {
-      throw new ChainUnavailableError(err);
+      throw err instanceof ChainUnavailableError ? err : new ChainUnavailableError(err);
     }
   }
 
@@ -773,7 +790,7 @@ export class RpcChainChannelService implements ChainChannelService {
 
       let sendRes: rpc.Api.SendTransactionResponse | undefined;
       for (let attempt = 1; attempt <= 4; attempt += 1) {
-        const account = await this.server.getAccount(signer.publicKey());
+        const account = await this.ask((server) => server.getAccount(signer.publicKey()));
         const rawTx = new TransactionBuilder(account, {
           fee: this.config.network === "mainnet" ? "100000" : "10000",
           networkPassphrase: this.config.networkPassphrase,
@@ -788,7 +805,7 @@ export class RpcChainChannelService implements ChainChannelService {
           .setTimeout(60)
           .build();
 
-        const prepared = await this.server.prepareTransaction(rawTx);
+        const prepared = await this.ask((server) => server.prepareTransaction(rawTx));
         if (BigInt(prepared.fee) > this.config.maxFeeBumpUnits) {
           throw new Error(
             `Prepared ${method} transaction fee (${prepared.fee}) exceeds MAX_FEE_BUMP_UNITS (${this.config.maxFeeBumpUnits})`,
@@ -796,13 +813,12 @@ export class RpcChainChannelService implements ChainChannelService {
         }
         prepared.sign(signer);
 
-        sendRes = await this.server.sendTransaction(prepared);
-        if (sendRes.status !== "ERROR" && sendRes.status !== "TRY_AGAIN_LATER") {
+        sendRes = await this.send(prepared);
+        if (sendRes.status !== "ERROR") {
           break;
         }
         const serialized = JSON.stringify(sendRes.errorResult ?? sendRes);
         const isRetryableSeq =
-          sendRes.status === "TRY_AGAIN_LATER" ||
           serialized.includes("txBadSeq") ||
           serialized.includes("tx_bad_seq");
         if (!isRetryableSeq || attempt === 4) {
@@ -817,7 +833,7 @@ export class RpcChainChannelService implements ChainChannelService {
       const txHash = sendRes.hash;
       // Poll until confirmed before releasing the signer sequence lock
       for (let i = 0; i < 30; i++) {
-        const txStatus = await this.server.getTransaction(txHash);
+        const txStatus = await this.ask((server) => server.getTransaction(txHash));
         if (txStatus.status === rpc.Api.GetTransactionStatus.SUCCESS) {
           return {
             txHash,
@@ -866,7 +882,7 @@ export class RpcChainChannelService implements ChainChannelService {
     const validated = validateSponsoredOpenTransaction(txXdr, this.config);
 
     // R6-1: Pre-simulate innerTx before fee-bumping so failing/unfunded/expired txs never drain gateway XLM.
-    const sim = await this.server.simulateTransaction(validated.innerTx);
+    const sim = await this.ask((server) => server.simulateTransaction(validated.innerTx));
     if (rpc.Api.isSimulationError(sim)) {
       throw new SponsoredOpenValidationError(
         "SIMULATION_FAILED",
@@ -894,8 +910,8 @@ export class RpcChainChannelService implements ChainChannelService {
     );
     feeBumpTx.sign(signer);
 
-    const sendRes = await this.server.sendTransaction(feeBumpTx);
-    if (sendRes.status === "ERROR" || sendRes.status === "TRY_AGAIN_LATER") {
+    const sendRes = await this.send(feeBumpTx);
+    if (sendRes.status === "ERROR") {
       throw new Error(
         `Fee-bumped Factory::open rejected (${sendRes.status}): ${JSON.stringify(sendRes.errorResult ?? sendRes)}`,
       );
@@ -903,7 +919,7 @@ export class RpcChainChannelService implements ChainChannelService {
 
     const txHash = sendRes.hash;
     for (let i = 0; i < 40; i += 1) {
-      const txStatus = await this.server.getTransaction(txHash);
+      const txStatus = await this.ask((server) => server.getTransaction(txHash));
       if (txStatus.status === rpc.Api.GetTransactionStatus.SUCCESS) {
         if (!txStatus.returnValue) {
           throw new Error(`Fee-bumped Factory::open succeeded (${txHash}) but returned no channel ID`);
@@ -934,7 +950,7 @@ export class RpcChainChannelService implements ChainChannelService {
 
   async verifyOpenTxHash(txHash: string, expectedChannelId: string): Promise<boolean> {
     try {
-      const txStatus = await this.server.getTransaction(txHash);
+      const txStatus = await this.ask((server) => server.getTransaction(txHash));
       if (txStatus.status !== rpc.Api.GetTransactionStatus.SUCCESS || !txStatus.returnValue) {
         return false;
       }

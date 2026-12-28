@@ -19,6 +19,7 @@ import { Hono } from "hono";
 import { submitOperation } from "../lib/horizon.js";
 import { must, type Check } from "./adversarial/core.js";
 import type { Live } from "./adversarial/live.js";
+import { extraFactories } from "../lib/own-stack.js";
 import { runSuite } from "./suite.js";
 
 /** 0.01 XLM */
@@ -202,6 +203,7 @@ const checks: Array<Check<Live>> = [
           channelDepositUnits: live.depositUnits,
           assetCode: live.asset.code,
           autoClose: true,
+          allowedFactories: extraFactories,
         });
         if (r.status !== 200) throw new Error(`upstream: ${r.status} ${r.body.slice(0, 200)}`);
         must(r.receiptVerified, "the receipt did not verify");

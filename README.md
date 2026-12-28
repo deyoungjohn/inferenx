@@ -148,33 +148,44 @@ pnpm run verify --testnet                    # everything, on our hosted gateway
 pnpm run verify --testnet --local-gateway    # everything, on a gateway built from this code
 ```
 
-Recorded on 28 December 2026 on a 2-CPU machine, from a fresh clone. Every suite passed on both gateways, with 359 checks each:
+Recorded on 28 December 2026 on a 2-CPU machine, from a fresh clone. Every suite passed:
 
-- Testnet, on a gateway built from the clone: 28 minutes. [Full output with transaction links](scripts/verify/results/testnet-local-gateway.md)
-- Testnet, on our hosted gateway: 25 minutes. [Full output](scripts/verify/results/testnet.md)
-- Mainnet, on our hosted gateway: 13 suites and 326 checks in 11 minutes, on version 0.1.12. [Full output](scripts/verify/results/mainnet.md). The two agents were [recorded separately](scripts/verify/results/mainnet-agents.md), and `features` has not been recorded on Mainnet yet.
+- Testnet, own stack: a new gateway key and freshly deployed contracts, on a gateway built from the clone. 362 checks in 22 minutes. [Full output with transaction links](scripts/verify/results/testnet-own-stack.md)
+- Testnet, on our hosted gateway: 359 checks in 25 minutes. [Full output](scripts/verify/results/testnet.md)
+- Mainnet, on our hosted gateway: 13 suites and 326 checks in 11 minutes, on version 0.1.12. [Full output](scripts/verify/results/mainnet.md). The two agents were [recorded separately](scripts/verify/results/mainnet-agents.md), and so was [a dispute with its refund a day later](scripts/verify/results/mainnet-dispute.md), and `features` has not passed on Mainnet yet.
 
-| Suite | What it covers | Testnet | Time, own gateway | Time, hosted gateway | Mainnet | Time |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| `unit` | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 158 of 158 | 1m 23s | 1m 30s | 156 of 156 | 1m 20s |
-| `python-unit` | Python client tests | 21 of 21 | 3s | 3s | 20 of 20 | 3s |
-| `contracts` | Agent wallet and wallet factory contracts, tested with the deployed channel contract | 11 of 11 | 3m 23s | 2s | 11 of 11 | 3s |
-| `adversarial` | Adversarial suite: every bug we fixed, repeated with injected faults | 43 of 43 | 48s | 49s | 42 of 42 | 44s |
-| `threats-code` | Attacks on the gateway code: forgery, replay, races, theft of fees, leaks | 38 of 38 | 7s | 7s | 38 of 38 | 5s |
-| `threats` | Attacks on the deployed gateway and on our client | 12 of 12 | 25s | 31s | 12 of 12 | 42s |
-| `agents` | Two agents do real work and pay for it | 12 of 12 | 3m 42s | 3m 18s | 12 of 12 | 2m 51s |
-| `e2e` | One small agent: open, work, settle, close | 1 of 1 | 27s | 32s | 1 of 1 | 33s |
-| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | 17 of 17 | 3m 06s | 2m 55s | 16 of 16 | 1m 46s |
-| `channel` | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 2m 29s | 1m 50s | 10 of 10 | 56s |
-| `wallet` | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 30s | 1m 25s | 7 of 7 | 1m 55s |
-| `images` | Image generation, vision, and taking a deposit back without the gateway | 3 of 3 | 1m 15s | 2m 14s | 2 of 2 | 1m 14s |
-| `payments` | Real payments to x402 and MPP servers | 5 of 5 | 25s | 26s | 5 of 5 | 1m 14s |
-| `features` | Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio | 15 of 15 | 8m 45s | 8m 55s | - | - |
-| `python` | Python client on a real channel | 6 of 6 | 39s | 40s | 6 of 6 | 32s |
+| Suite | What it covers | Testnet, own stack | Time | Testnet, hosted | Time | Mainnet | Time |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `agents` | Two agents do real work and pay for it | 12 of 12 | 1m 58s | 12 of 12 | 3m 18s | 12 of 12 | 2m 51s |
+| `features` | Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio | 15 of 15 | 5m 03s | 15 of 15 | 8m 55s | - | - |
+| `e2e` | One small agent: open, work, settle, close | 1 of 1 | 42s | 1 of 1 | 32s | 1 of 1 | 33s |
+| `channel` | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 2m 01s | 10 of 10 | 1m 50s | 10 of 10 | 56s |
+| `wallet` | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 31s | 7 of 7 | 1m 25s | 7 of 7 | 1m 55s |
+| `images` | Image generation, vision, and taking a deposit back without the gateway | 3 of 3 | 1m 20s | 3 of 3 | 2m 14s | 2 of 2 | 1m 14s |
+| `payments` | Real payments to x402 and MPP servers | 5 of 5 | 25s | 5 of 5 | 26s | 5 of 5 | 1m 14s |
+| `python` | Python client on a real channel | 6 of 6 | 42s | 6 of 6 | 40s | 6 of 6 | 32s |
+| `unit` | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 158 of 158 | 1m 23s | 158 of 158 | 1m 30s | 156 of 156 | 1m 20s |
+| `python-unit` | Python client tests | 21 of 21 | 3s | 21 of 21 | 3s | 20 of 20 | 3s |
+| `contracts` | Agent wallet and wallet factory contracts, tested with the deployed channel contract | 11 of 11 | 2m 37s | 11 of 11 | 2s | 11 of 11 | 3s |
+| `adversarial` | Adversarial suite: every bug we fixed, repeated with injected faults | 45 of 45 | 52s | 43 of 43 | 49s | 42 of 42 | 44s |
+| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | 17 of 17 | 3m 20s | 17 of 17 | 2m 55s | 16 of 16 | 1m 46s |
+| `threats-code` | Attacks on the gateway code: forgery, replay, races, theft of fees, leaks | 39 of 39 | 7s | 38 of 38 | 7s | 38 of 38 | 5s |
+| `threats` | Attacks on the deployed gateway and on our client | 12 of 12 | 27s | 12 of 12 | 31s | 12 of 12 | 42s |
 
 The first run of `contracts` takes about 3 minutes longer, to compile.
 
 Each suite, the list of threats and how to run a single one are described in [`scripts/verify`](scripts/verify/README.md).
+
+A public Stellar RPC node is sometimes busy. When that stops a check, the check runs again. If it happens twice, the result says `RPC` and not `FAIL`, because the fault is not in Inferenx. It does not count as a pass either.
+
+### Reproduce Everything Yourself
+```bash
+pnpm run reproduce                       # your OpenRouter key and a new gateway key
+pnpm run reproduce --deploy-contracts    # also deploys your own copy of all four contracts (needs Rust)
+```
+On Testnet, with nothing of ours but the code. It asks for your OpenRouter key without showing it, creates a new Stellar key for the gateway with a trustline for every asset, starts the gateway on your computer and runs all 15 suites on it. The report lists every deployment and is written to `scripts/verify/results/testnet-own-stack.md`. Add `--no-tests` to keep the gateway running and try things yourself.
+
+OpenRouter allows 50 free requests a day, or 1,000 once an account has bought 10 credits. The script checks this first, and a full run needs 75 to 100. With fewer, run a part: `--only agents,e2e`.
 
 ### Run Your Own Gateway
 ```bash
@@ -186,13 +197,16 @@ It creates its own Stellar account and accepts every asset. If `OPENROUTER_API_K
 ```bash
 pnpm run e2e:live --testnet          # one small agent: open, work, settle, close (30 seconds)
 pnpm adversarial                     # adversarial suite: every bug we fixed, repeated
-pnpm adversarial --before            # the same checks on the old code: 39 bugs show up
+pnpm adversarial --before            # the same checks on the old code: 50 bugs show up
 pnpm run verify:threats --testnet    # attacks on the deployed gateway
 pnpm run verify --testnet --only features    # every CLI command, every asset, AI SDK, OpenAI, A2A
 pnpm run verify:dispute --testnet    # images, and a refund without the gateway
 
 # Mainnet with your own key. Gas is sponsored, so USDC is enough
 INFERENX_FUNDER_SECRET=S... pnpm run e2e:live --mainnet --asset USDC --deposit 0.05 --sponsored
+
+# How long the storage of our contracts is paid for, and renewing it (anyone can)
+pnpm run contracts:renew --check
 
 # Deploy your own agent wallet
 stellar inferenx wallet deploy --network testnet --faucet --daily-budget 5.0 --max-tx 3.0 --fund 5.0

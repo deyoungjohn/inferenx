@@ -20,6 +20,7 @@ const OLD_CODE: Record<string, { commit: string; label: string }> = {
   "0.1.4": { commit: "afc8497", label: "release 0.1.4" },
   "0.1.8": { commit: "f083beb", label: "release 0.1.8" },
   "0.1.10": { commit: "39480f7", label: "release 0.1.10" },
+  "0.1.13": { commit: "3df51b0", label: "release 0.1.13" },
 };
 
 const HELP = `Usage: pnpm adversarial [options]
@@ -94,18 +95,19 @@ function summarize(results: Result[], before: boolean, leftovers: string[]): num
     return shown === bugs.length ? 0 : 1;
   }
   const failed = count("fail") + count("error");
-  const line = `${count("pass")} of ${results.length} checks passed${failed ? `, ${failed} failed` : ""}${count("skip") ? `, ${count("skip")} inconclusive` : ""}.`;
-  console.log(failed ? c.err(line) : count("skip") ? c.warn(line) : c.okBold(line));
+  const rpc = count("rpc");
+  const line = `${count("pass")} of ${results.length} checks passed${failed ? `, ${failed} failed` : ""}${count("skip") ? `, ${count("skip")} inconclusive` : ""}${rpc ? `, ${rpc} stopped by a failing Stellar RPC node` : ""}.`;
+  console.log(failed ? c.err(line) : count("skip") || rpc ? c.warn(line) : c.okBold(line));
   for (const r of results.filter((x) => x.outcome !== "pass")) {
     console.log(`  ${c.warn(`${r.id} ${r.title}: ${r.detail}`)}`);
   }
   for (const text of leftovers) console.log(c.err(text));
-  return failed || leftovers.length ? 1 : 0;
+  return failed || rpc || leftovers.length ? 1 : 0;
 }
 
 function markdown(results: Result[], title: string): string {
   const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/</g, "&lt;");
-  const label = { pass: "Pass", fail: "**Fail**", error: "**Error**", skip: "Inconclusive" };
+  const label = { pass: "Pass", fail: "**Fail**", error: "**Error**", skip: "Inconclusive", rpc: "Stellar RPC fault" };
   const rows = results.map(
     (r) =>
       `| ${r.id} | ${r.area} | ${cell(r.title)} | ${cell(r.bug ?? "Guard that always held")} | ${label[r.outcome]} | ${cell(r.detail)} |`,
@@ -168,9 +170,9 @@ async function main(): Promise<number> {
       console.log(`${c.label("Gateway:")} ${c.url(live.gatewayUrl)}`);
       console.log(`${c.label("Funder: ")} ${c.id(live.funder.publicKey())}`);
       console.log(`${c.label("Model:  ")} ${c.value(live.model)}`);
-      results.push(...(await runChecks("live", liveChecks, live, { only })));
+      results.push(...(await runChecks("live", liveChecks, live, { only, live: true })));
       if (network === "testnet" || flags.has("--dispute")) {
-        results.push(...(await runChecks("live", [disputeCheck], live, { only })));
+        results.push(...(await runChecks("live", [disputeCheck], live, { only, live: true })));
       }
     } finally {
       leftovers.push(...(await live.finish()));

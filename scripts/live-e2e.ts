@@ -1,4 +1,5 @@
 import "./lib/wrap.js";
+import { reportStop } from "./lib/rpc-fault.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { sanitizeTerminalText } from "../packages/cli/src/colors.js";
 import { InferenxClient } from "../packages/sdk-client/src/index.js";
@@ -526,7 +527,8 @@ async function main(): Promise<void> {
   console.log(`\n${c.okBold(`=== Live ${preset.network.toUpperCase()} E2E Complete ===`)}`);
 }
 
-main().catch((err) => {
-  console.error(`\n${c.err("Live E2E failed:")} ${c.err(err instanceof Error ? err.message : String(err))}`);
+main().catch(async (err) => {
+  console.error("");
+  await reportStop(err, "Live E2E failed:");
   process.exit(1);
 });

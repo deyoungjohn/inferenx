@@ -137,7 +137,7 @@ pnpm test
 ### Start Here: Two Agents at Work
 Two agents get a wallet, do a real job with inference they pay for per token, stop when it is done, and get the rest of their money back. One repairs a broken code library until its tests pass. The other writes a briefing from live Stellar data, from a wallet contract that limits what it may spend. [More about them](scripts/agents/README.md).
 ```bash
-pnpm run agents               # Testnet: funds itself, about 2 minutes
+pnpm run agents               # Testnet: funds itself, 2 to 4 minutes
 pnpm run agents --mainnet     # prints an address, waits for 5 XLM, returns what is not spent
 ```
 
@@ -148,26 +148,31 @@ pnpm run verify --testnet                    # everything, on our hosted gateway
 pnpm run verify --testnet --local-gateway    # everything, on a gateway built from this code
 ```
 
-Recorded on Testnet on 28 December 2026, 340 checks in 15 minutes on a 2-CPU machine. [Full output with transaction links](scripts/verify/results/testnet.md). MAINNETLINE
+Recorded on 28 December 2026 on a 2-CPU machine, from a fresh clone. Every suite passed on both gateways, with 359 checks each:
 
-| Suite | What it covers | Testnet | Time | Mainnet | Time |
-| :--- | :--- | ---: | ---: | ---: | ---: |
-| `unit` | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 156 of 156 | 1m 25s | 156 of 156 | 1m 20s |
-| `python-unit` | Python client tests | 20 of 20 | 3s | 20 of 20 | 3s |
-| `contracts` | Agent wallet and wallet factory contracts, tested with the deployed channel contract | 11 of 11 | 2s | 11 of 11 | 3s |
-| `adversarial` | Adversarial suite: every bug we fixed, repeated with injected faults | 42 of 42 | 43s | 42 of 42 | 44s |
-| `threats-code` | Attacks on the gateway code: forgery, replay, races, theft of fees, leaks | 38 of 38 | 7s | 38 of 38 | 5s |
-| `threats` | Attacks on the deployed gateway and on our client | 12 of 12 | 31s | 12 of 12 | 42s |
-| `agents` | Two agents do real work and pay for it | 12 of 12 | 2m 20s | - | - |
-| `e2e` | One small agent: open, work, settle, close | 1 of 1 | 30s | 1 of 1 | 33s |
-| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | 17 of 17 | 3m 17s | 16 of 16 | 1m 46s |
-| `channel` | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 1m 59s | 10 of 10 | 56s |
-| `wallet` | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 34s | 7 of 7 | 1m 55s |
-| `images` | Image generation, vision, and taking a deposit back without the gateway | 3 of 3 | 1m 20s | 2 of 2 | 1m 14s |
-| `payments` | Real payments to x402 and MPP servers | 5 of 5 | 39s | 5 of 5 | 1m 14s |
-| `python` | Python client on a real channel | 6 of 6 | 40s | 6 of 6 | 32s |
+- Testnet, on a gateway built from the clone: 28 minutes. [Full output with transaction links](scripts/verify/results/testnet-local-gateway.md)
+- Testnet, on our hosted gateway: 25 minutes. [Full output](scripts/verify/results/testnet.md)
+- Mainnet, on our hosted gateway: 13 suites and 326 checks in 11 minutes, on version 0.1.12. [Full output](scripts/verify/results/mainnet.md). The two agents were [recorded separately](scripts/verify/results/mainnet-agents.md), and `features` has not been recorded on Mainnet yet.
 
-The first run of `contracts` takes about 2 minutes longer, to compile.
+| Suite | What it covers | Testnet | Time, own gateway | Time, hosted gateway | Mainnet | Time |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| `unit` | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 158 of 158 | 1m 23s | 1m 30s | 156 of 156 | 1m 20s |
+| `python-unit` | Python client tests | 21 of 21 | 3s | 3s | 20 of 20 | 3s |
+| `contracts` | Agent wallet and wallet factory contracts, tested with the deployed channel contract | 11 of 11 | 3m 23s | 2s | 11 of 11 | 3s |
+| `adversarial` | Adversarial suite: every bug we fixed, repeated with injected faults | 43 of 43 | 48s | 49s | 42 of 42 | 44s |
+| `threats-code` | Attacks on the gateway code: forgery, replay, races, theft of fees, leaks | 38 of 38 | 7s | 7s | 38 of 38 | 5s |
+| `threats` | Attacks on the deployed gateway and on our client | 12 of 12 | 25s | 31s | 12 of 12 | 42s |
+| `agents` | Two agents do real work and pay for it | 12 of 12 | 3m 42s | 3m 18s | 12 of 12 | 2m 51s |
+| `e2e` | One small agent: open, work, settle, close | 1 of 1 | 27s | 32s | 1 of 1 | 33s |
+| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | 17 of 17 | 3m 06s | 2m 55s | 16 of 16 | 1m 46s |
+| `channel` | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 2m 29s | 1m 50s | 10 of 10 | 56s |
+| `wallet` | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 30s | 1m 25s | 7 of 7 | 1m 55s |
+| `images` | Image generation, vision, and taking a deposit back without the gateway | 3 of 3 | 1m 15s | 2m 14s | 2 of 2 | 1m 14s |
+| `payments` | Real payments to x402 and MPP servers | 5 of 5 | 25s | 26s | 5 of 5 | 1m 14s |
+| `features` | Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio | 15 of 15 | 8m 45s | 8m 55s | - | - |
+| `python` | Python client on a real channel | 6 of 6 | 39s | 40s | 6 of 6 | 32s |
+
+The first run of `contracts` takes about 3 minutes longer, to compile.
 
 Each suite, the list of threats and how to run a single one are described in [`scripts/verify`](scripts/verify/README.md).
 

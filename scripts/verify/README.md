@@ -11,7 +11,7 @@ INFERENX_FUNDER_SECRET=S... pnpm run verify --mainnet
 
 Add `--local-gateway` to test a gateway built from this code instead of the hosted one. It starts by itself, needs no API key, and is stopped at the end.
 
-Recorded results with full output: [Testnet](results/testnet.md) and [Mainnet](results/mainnet.md). Add `--report` to write your own.
+Recorded results with full output: [Testnet, on a gateway built from a fresh clone](results/testnet-local-gateway.md), [Testnet, on the hosted gateway](results/testnet.md), [Mainnet](results/mainnet.md) and [the two agents on Mainnet](results/mainnet-agents.md). Add `--report` to write your own.
 
 ## Suites
 

@@ -231,3 +231,34 @@
 .animate-arc-orbit {
   animation: arcOrbit 28s linear infinite;
 }
+
+/* Documentation pages (/docs) */
+@layer components {
+  .docs-prose { font-size: 16px; line-height: 28px; color: var(--slate-11); }
+  .docs-prose :is(p, ul) { margin: 20px 0; }
+  .docs-prose > :first-child, .docs-callout > div > :first-child, .docs-accordion > :first-child { margin-top: 0; }
+  .docs-callout > div > :last-child { margin-bottom: 0; }
+  .docs-prose :is(h2, h3) { scroll-margin-top: 136px; color: var(--slate-12); }
+  .docs-prose h2 { margin: 48px 0 16px; font-size: 24px; line-height: 32px; letter-spacing: -0.02em; }
+  .docs-prose h3 { margin: 32px 0 12px; font-size: 20px; line-height: 28px; }
+  .docs-prose strong { font-weight: 600; color: var(--slate-12); }
+  .docs-callout strong { color: inherit; }
+  .docs-prose ul { list-style: disc; padding-left: 26px; }
+  .docs-prose ul > li { margin: 8px 0; padding-left: 6px; }
+  .docs-prose ul > li::marker { color: var(--slate-8); }
+  .docs-prose :is(p, li, td) > a, .docs-prose :is(strong, td) > a { font-weight: 500; color: var(--slate-12); text-decoration: underline; text-decoration-color: var(--slate-8); text-underline-offset: 4px; }
+  .docs-prose .docs-callout a { color: inherit; }
+  .docs-prose :is(p, li, td) > a:hover { text-decoration-color: currentColor; }
+  .docs-prose :not(pre) > code { border-radius: 6px; background: var(--bg-element); padding: 2px 7px; font-size: 0.875em; font-weight: 500; color: var(--slate-12); overflow-wrap: anywhere; }
+  .docs-prose table { width: 100%; font-size: 14px; line-height: 24px; text-align: left; }
+  .docs-prose th { padding: 8px 16px 8px 0; font-weight: 600; color: var(--slate-12); border-bottom: 1px solid var(--border-default); }
+  .docs-prose td { min-width: 96px; padding: 10px 16px 10px 0; vertical-align: top; border-bottom: 1px solid var(--border-secondary); }
+  .docs-code pre { overflow-x: auto; padding: 14px 16px; }
+  .docs-card-text p { margin: 4px 0 0; font-size: 15px; line-height: 24px; }
+  .docs-steps { margin: 32px 0; counter-reset: step; }
+  .docs-step { position: relative; padding: 0 0 12px 46px; }
+  .docs-step::before { counter-increment: step; content: counter(step); position: absolute; left: 0; top: 0; display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: 999px; background: var(--bg-hover); font-size: 13px; font-weight: 600; color: var(--slate-12); }
+  .docs-step:not(:last-child)::after { content: ""; position: absolute; left: 13px; top: 36px; bottom: 0; width: 1px; background: var(--border-default); }
+  .docs-prose .docs-step-title { margin: 0; font-weight: 600; color: var(--slate-12); }
+  .docs-prose .docs-step > div > :first-child { margin-top: 8px; }
+}

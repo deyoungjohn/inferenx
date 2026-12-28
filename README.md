@@ -116,7 +116,7 @@ stellar checkout agent run "Audit contracts/agent-wallet for auth and budget inv
 | `packages/cli` | `inferenx` CLI + `stellar-checkout` / `stellar-inferenx` Stellar CLI plugins + `wallet` + autonomous `agent` + local `proxy` |
 | `packages/mcp-server` | Stdio & Streamable HTTP MCP server |
 | `packages/web` | React + Vite + Tailwind v4 web console (Landing, First-agent setup, Explorer, Playground, Channels, 1-Click Agent Wallet UI, Models, Settings) |
-| `docs` | The documentation site (Mintlify) |
+| `docs` | The documentation. The web app builds it into its `/docs` pages |
 | `python/` | Standalone Python `httpx` transport (`InferenxTransport` / `AsyncInferenxTransport`) |
 
 ---

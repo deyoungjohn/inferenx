@@ -75,9 +75,9 @@ export function LandingPage() {
               </span>
             </Link>
             <nav className="hidden items-center gap-6 text-[14px] font-medium text-fg-secondary md:flex">
-              <a href="/docs" className="transition-colors hover:text-fg">
+              <Link to="/docs" className="transition-colors hover:text-fg">
                 Docs
-              </a>
+              </Link>
               <Link to="/explorer" className="transition-colors hover:text-fg">
                 Explorer
               </Link>
@@ -130,13 +130,13 @@ export function LandingPage() {
         {mobileMenuOpen && (
           <div className="border-t border-line-subtle bg-bg/98 px-4 py-4 md:hidden">
             <nav className="flex flex-col gap-2 text-[14px] font-medium text-fg-secondary">
-              <a
-                href="/docs"
+              <Link
+                to="/docs"
                 onClick={() => setMobileMenuOpen(false)}
                 className="rounded-control px-3 py-2 transition-colors hover:bg-surface-2 hover:text-fg"
               >
                 Docs
-              </a>
+              </Link>
               <Link
                 to="/explorer"
                 onClick={() => setMobileMenuOpen(false)}
@@ -204,12 +204,12 @@ export function LandingPage() {
                 >
                   Set up your first agent
                 </Link>
-                <a
-                  href="/docs"
+                <Link
+                  to="/docs"
                   className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-6 py-3 text-[14px] font-medium text-fg transition-colors hover:bg-surface-2"
                 >
                   Read Docs
-                </a>
+                </Link>
               </div>
             </div>
 
@@ -292,12 +292,12 @@ export function LandingPage() {
                       1 on-chain open funds hundreds of zero-gas mid-stream checkpoints via hosted
                       MCP, CLI, or SDK—with channel deposit as a hard spend cap.
                     </p>
-                    <a
-                      href="/docs/agents/overview"
+                    <Link
+                      to="/docs/agents/overview"
                       className="mt-3 inline-flex items-center rounded-full bg-[#26282d]/90 px-4 py-1.5 text-[13.5px] font-medium text-fg transition-colors hover:bg-[#31343b]"
                     >
                       Connect MCP or CLI
-                    </a>
+                    </Link>
                   </div>
                 </div>
               </div>
@@ -358,12 +358,12 @@ export function LandingPage() {
               </span>
             ))}
           </div>
-          <a
-            href="/docs"
+          <Link
+            to="/docs"
             className="mt-8 inline-flex items-center gap-2 rounded-full bg-white px-6 py-2.5 text-[14px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
           >
             Read Architecture Docs
-          </a>
+          </Link>
         </section>
 
         {/* 4b. Standard x402 vs Inferenx Comparison (flat monochrome cards, no gradient) */}
@@ -468,12 +468,12 @@ export function LandingPage() {
                 Claim accrued vouchers incrementally on Stellar while keeping live AI
                 sessions open and uninterrupted.
               </p>
-              <a
-                href="/docs/concepts/payment-channels"
+              <Link
+                to="/docs/concepts/payment-channels"
                 className="mt-5 inline-flex items-center gap-1 text-[14px] font-medium text-fg underline-offset-4 hover:underline"
               >
                 View Settlement Protocol <ChevronRight className="h-4 w-4" />
-              </a>
+              </Link>
             </div>
           </div>
         </section>
@@ -738,12 +738,12 @@ export function LandingPage() {
             >
               Open App
             </Link>
-            <a
-              href="/docs"
+            <Link
+              to="/docs"
               className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-7 py-3 text-[14.5px] font-medium text-fg transition-colors hover:bg-surface-2"
             >
               Read Quickstart
-            </a>
+            </Link>
           </div>
         </section>
       </main>
@@ -792,9 +792,9 @@ export function LandingPage() {
             <p className="text-[13px] font-semibold text-fg">Developers</p>
             <ul className="mt-3 space-y-2.5 text-[13px] font-medium text-fg-secondary">
               <li>
-                <a href="/docs" className="hover:text-fg">
+                <Link to="/docs" className="hover:text-fg">
                   Documentation
-                </a>
+                </Link>
               </li>
               <li>
                 <a

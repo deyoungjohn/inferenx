@@ -1,3 +1,4 @@
+import { Suspense, lazy } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppShellLayout } from "./components/shell/AppShellLayout";
 import { ExplorerPage } from "./pages/ExplorerPage";
@@ -10,12 +11,22 @@ import { PlaygroundPage } from "./pages/app/PlaygroundPage";
 import { SettingsPage } from "./pages/app/SettingsPage";
 import { StartPage } from "./pages/app/StartPage";
 
+const DocsPage = lazy(() => import("./pages/docs/DocsPage").then((module) => ({ default: module.DocsPage })));
+
 export function App() {
   return (
     <BrowserRouter>
       <Routes>
         {/* Expo.dev-inspired external pages */}
         <Route path="/" element={<LandingPage />} />
+        <Route
+          path="/docs/*"
+          element={
+            <Suspense fallback={<div className="min-h-dvh bg-bg" />}>
+              <DocsPage />
+            </Suspense>
+          }
+        />
         <Route path="/explorer" element={<ExplorerPage />} />
 
         {/* Temper AppShell-ported in-app routes */}

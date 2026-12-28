@@ -1,16 +1,4 @@
 {
-  "redirects": [
-    {
-      "source": "/docs",
-      "destination": "https://incepture.mintlify.site/docs",
-      "permanent": false
-    },
-    {
-      "source": "/docs/:path*",
-      "destination": "https://incepture.mintlify.site/docs/:path*",
-      "permanent": false
-    }
-  ],
   "headers": [
     {
       "source": "/(.*)",

@@ -15,6 +15,7 @@ import { submitOperation } from "../lib/horizon.js";
 import { Inconclusive, must, REPO_ROOT, sleep, type Check } from "./adversarial/core.js";
 import type { Live } from "./adversarial/live.js";
 import { extraFactories, ownContracts, walletFactory } from "../lib/own-stack.js";
+import { contractStorage } from "../lib/storage.js";
 import { runSuite } from "./suite.js";
 
 type Channel = Awaited<ReturnType<Live["main"]>>;
@@ -447,7 +448,13 @@ const checks: Array<Check<Live>> = [
       JSON.parse(stats!);
       const code = live.mainnet ? "CB6EPALRD6YWCPQCY7DYP7VTTIHOH6ZT3E4OLZD3GD3XNLIUJ5LFBJUO" : "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
       must(factory === (ownContracts?.channelFactory ?? code), "the factory is not the one in the README");
-      return "agent card, mpp.json, llms.txt and stats all match";
+      if (ownContracts) return "agent card, mpp.json, llms.txt and stats all match";
+      // Stellar archives a contract when its storage is no longer paid for. Then no channel opens or closes.
+      const net = live.code.sdk.defaultRpcConfig(live.options.network, undefined, undefined, `${live.gatewayUrl}/v1/rpc`);
+      const storage = await live.code.rpc.withRpcFallback(net, "storage", (server) => contractStorage(server as never, live.options.network));
+      const days = Math.floor(Math.min(...storage.map((e) => e.daysLeft)));
+      must(days >= 2, `the storage of the contracts ${days < 0 ? "is archived" : `ends in ${days} days`}. Run: pnpm run contracts:renew${live.mainnet ? " --mainnet" : ""}`);
+      return `agent card, mpp.json, llms.txt and stats all match; the contracts are paid for another ${days} days`;
     },
   },
   {

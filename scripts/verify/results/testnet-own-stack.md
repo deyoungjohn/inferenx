@@ -2,7 +2,7 @@
 
 Written by `pnpm run verify --testnet --report` at commit `ccadbaf`, 2026-12-28T12:55:22.369Z. linux x64, 2 CPUs, Node 22.24.0. Total time: 22m 30s.
 
-The gateway was started from this code, with a new Stellar key and models from OpenRouter with an API key of the person who ran it, and contracts deployed for this run:
+The gateway was started from this code, with a new Stellar key and models from our hosted gateway, which stood in for OpenRouter because no API key was at hand, and contracts deployed for this run:
 
 - Account that deploys: `GDK4R73LIIEBTJPIWODXJFOUSSEGGQOHMHN5U5N7YWT66WBBIV34QJQX`
 - Payment channel (by Stellar): [uploaded, code 3fa539813cd0…](https://stellar.expert/explorer/testnet/tx/23eb11aa17c4405f1875e5ae4a437b68d87838ef565cd141fdbbca3b5af21d81)

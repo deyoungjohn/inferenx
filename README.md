@@ -205,6 +205,9 @@ pnpm run verify:dispute --testnet    # images, and a refund without the gateway
 # Mainnet with your own key. Gas is sponsored, so USDC is enough
 INFERENX_FUNDER_SECRET=S... pnpm run e2e:live --mainnet --asset USDC --deposit 0.05 --sponsored
 
+# How long the storage of our contracts is paid for, and renewing it (anyone can)
+pnpm run contracts:renew --check
+
 # Deploy your own agent wallet
 stellar inferenx wallet deploy --network testnet --faucet --daily-budget 5.0 --max-tx 3.0 --fund 5.0
 stellar inferenx wallet verify-limits --network testnet

@@ -85,6 +85,7 @@ With `--local-gateway`, a run needs 8 XLM and 1 USDC more. The gateway gets an a
 
 ## Known limits
 
+- **Free models.** On Testnet, everyone on the hosted gateway shares 1,000 free answers a day and 20 a minute. One full pass uses about 75. A check that gets no answer after three attempts is inconclusive and does not count as a pass. Mainnet uses paid models and has no such quota.
 - **Prepaying.** Whoever signs a large total in advance can lose it in a dispute, because the contract pays only totals that were signed. For bills up to 0.0001 USDC the gateway claims nothing instead (G20). The SDK, CLI and proxy sign a little at a time, so this needs `submitCommitment` or a large commitment through the hosted MCP server.
 - **Killed clients.** The gateway stops 10 ms after a connection is cut (G19). A proxy in between can keep the connection open. We measured 11 seconds with curl from inside a cloud sandbox, for 124 to 215 units.
 - **`npm audit`** reports `axios` 1.20.0, which `@stellar/stellar-sdk` 17.5.0 asks for by exact version. This repository overrides it.

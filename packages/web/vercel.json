@@ -1,16 +1,4 @@
 {
-  "redirects": [
-    {
-      "source": "/docs",
-      "destination": "https://inferenx.mintlify.site",
-      "permanent": false
-    },
-    {
-      "source": "/docs/:path*",
-      "destination": "https://inferenx.mintlify.site/:path*",
-      "permanent": false
-    }
-  ],
   "headers": [
     {
       "source": "/(.*)",

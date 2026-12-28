@@ -127,9 +127,9 @@ export function ExplorerPage() {
               </span>
             </Link>
             <nav className="hidden items-center gap-6 text-[14px] font-medium text-fg-secondary md:flex">
-              <a href="/docs" className="transition-colors hover:text-fg">
+              <Link to="/docs" className="transition-colors hover:text-fg">
                 Docs
-              </a>
+              </Link>
               <Link to="/explorer" className="text-fg">
                 Explorer
               </Link>

@@ -283,9 +283,9 @@ export function StartPage() {
                   >
                     See it on Stellar <ExternalLink className="h-3 w-3" />
                   </a>
-                  <a href={selected.docs} className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
+                  <Link to={selected.docs} className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
                     What to do next
-                  </a>
+                  </Link>
                 </div>
                 {ownChannel?.channelId !== current.channelId && (
                   <CodeBlock className="mt-4" title="Terminal" code="npx -y @inferenx/cli close" />
@@ -317,7 +317,7 @@ export function StartPage() {
       </ol>
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line-subtle pt-5 text-[13px] font-medium text-fg-secondary">
-        <a href={selected.docs} className="hover:text-fg">Guide for this method</a>
+        <Link to={selected.docs} className="hover:text-fg">Guide for this method</Link>
         <Link to="/app/playground" className="hover:text-fg">Try a model in the browser</Link>
         <Link to="/app" className="hover:text-fg" onClick={finishOnboarding}>Skip for now</Link>
       </div>

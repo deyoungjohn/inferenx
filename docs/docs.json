@@ -126,7 +126,8 @@
             "pages": [
               "resources/verification",
               "resources/contracts",
-              "resources/faq"
+              "resources/faq",
+              "resources/limitations"
             ]
           }
         ]

@@ -5,7 +5,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { type ElementType, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { cn } from "../../lib/cn";
 import {
@@ -94,13 +94,10 @@ function NavList({
       {items.map((item) => {
         const active = isNavActive(pathname, item.href);
         const Icon = item.icon;
-        // The docs are a separate site, so they need a full page load.
-        const leaves = item.href.startsWith("/docs");
-        const Anchor = (leaves ? "a" : Link) as ElementType;
         return (
           <li key={item.href}>
-            <Anchor
-              {...(leaves ? { href: item.href } : { to: item.href })}
+            <Link
+              to={item.href}
               onClick={onNavigate}
               title={collapsed ? item.label : undefined}
               className={cn(
@@ -118,7 +115,7 @@ function NavList({
                 )}
               />
               {!collapsed && <span className="truncate">{item.label}</span>}
-            </Anchor>
+            </Link>
           </li>
         );
       })}

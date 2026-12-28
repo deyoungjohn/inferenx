@@ -35,7 +35,7 @@ export interface Check<Ctx> {
    * The release that showed the bug, for bugs that a later change introduced. By default `--before`
    * uses the code from before the first fix.
    */
-  seenIn?: "0.1.4" | "0.1.8" | "0.1.10" | "0.1.13";
+  seenIn?: "0.1.4" | "0.1.8" | "0.1.10" | "0.1.13" | "0.1.15";
   /** Performs the steps that used to go wrong and returns what was seen. */
   run: (ctx: Ctx) => Promise<string>;
 }

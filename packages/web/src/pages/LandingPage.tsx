@@ -47,10 +47,10 @@ export function LandingPage() {
     let active = true;
     fetch(`${getGatewayUrl("mainnet")}/v1/models`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((json: { data?: unknown[] } | null) => {
-        if (active && Array.isArray(json?.data) && json.data.length > 0) {
-          setLiveModelCount(json.data.length);
-        }
+      .then((json: { data?: Array<{ id: string }> } | null) => {
+        // "~" marks a second name for a model that is listed already.
+        const count = json?.data?.filter((m) => !m.id.startsWith("~")).length ?? 0;
+        if (active && count > 0) setLiveModelCount(count);
       })
       .catch(() => {
         // keep fallback
@@ -60,7 +60,7 @@ export function LandingPage() {
     };
   }, []);
 
-  const modelCountLabel = liveModelCount ? `${liveModelCount.toLocaleString()}` : "290+";
+  const modelCountLabel = liveModelCount ? `${liveModelCount.toLocaleString()}` : "340+";
 
   return (
     <div className="min-h-dvh bg-bg text-fg selection:bg-[var(--blue-3)] selection:text-link">

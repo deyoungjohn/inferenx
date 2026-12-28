@@ -12,6 +12,8 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 
+import { decodePayoutRecord, encodePayoutRecord, planPayout, type PayoutLog } from "@inferenx/shared/payout";
+
 export type NetworkMode = "mainnet" | "testnet";
 
 export interface GatewayHealth {
@@ -535,8 +537,14 @@ export async function fetchWalletChannels(
   return Array.isArray(json.data) ? json.data : [];
 }
 
-/** Most the bill may exceed what this browser signed before it refuses to sign for it (0.10 USDC). */
-const MAX_SHORTFALL_UNITS = 1_000_000n;
+/** Remembers what closing a channel already signed on top of its requests, also after a reload. */
+const payoutLog: PayoutLog = {
+  load: (channelId) => {
+    const raw = localStorage.getItem(`inferenx.closing.${channelId}`);
+    return raw ? decodePayoutRecord(raw) : undefined;
+  },
+  save: (channelId, record) => localStorage.setItem(`inferenx.closing.${channelId}`, encodePayoutRecord(record)),
+};
 
 /** Settles or closes a channel. The gateway pays out only against a signature for the exact bill. */
 export async function postChannelAction(
@@ -568,12 +576,17 @@ export async function postChannelAction(
     // Signatures are deterministic, so making the latest one again proves that it is ours.
     const committed = BigInt(status.latestCommittedUnits);
     const isOurs = committed > 0n && (await sign(committed)) === status.latestSignatureHex;
-    if (dueUnits > (isOurs ? committed : 0n) + MAX_SHORTFALL_UNITS) {
+    const signedUnits = isOurs ? committed : 0n;
+    let plan: ReturnType<typeof planPayout>;
+    try {
+      plan = planPayout({ action, dueUnits, signedUnits, last: payoutLog.load(channelId) });
+    } catch {
       throw new Error("The gateway bills more than you signed for, so nothing was paid.");
     }
+    if (plan.record.signedUnits > signedUnits) payoutLog.save(channelId, plan.record);
     const body = JSON.stringify({
-      finalCommitmentUnits: dueUnits.toString(),
-      finalCommitmentSignatureHex: await sign(dueUnits),
+      finalCommitmentUnits: plan.units.toString(),
+      finalCommitmentSignatureHex: await sign(plan.units),
     });
     const res = await fetch(`${baseUrl}${path}`, {
       method: "POST",

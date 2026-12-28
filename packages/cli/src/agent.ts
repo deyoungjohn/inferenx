@@ -11,6 +11,7 @@ import {
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import {
   CostLimitError,
+  createFilePayoutLog,
   InferenxClient,
   defaultRpcConfig,
   getAgentWalletState,
@@ -544,6 +545,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       network,
       rpcUrl: net.rpcUrl,
       networkPassphrase: net.networkPassphrase,
+      payoutLog: createFilePayoutLog(dirname(getStr(flags, "session") ?? defaultSessionPath())),
     });
 
   const walletSessionPath = getStr(flags, "wallet-session") ?? defaultWalletSessionPath();

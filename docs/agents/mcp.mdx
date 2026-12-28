@@ -90,7 +90,7 @@ Give the server a funding key instead of a channel, and the agent can open, top 
 | `INFERENX_MAX_COST_UNITS` | Most each request may cost. 10000000 units are 1 USDC or 1 XLM |
 | `INFERENX_GATEWAY_URL` | Another gateway |
 
-If a channel opens but its registration fails, the server keeps the key in `~/.inferenx/recovery` and tells the agent how to continue.
+The server keeps the key of an open channel in `~/.inferenx/recovery` until the channel is closed, so it goes on with the same channel after a restart. The file can spend that channel's deposit, but not the account that paid for it.
 
 ## Hosted server
 

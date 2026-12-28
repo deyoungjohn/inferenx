@@ -86,7 +86,8 @@ async function harness(
       reserved: BigInt(record?.reservedUnits ?? "0"),
     };
   };
-  return { app, client, newClient, channel, commitment, ask, ledger };
+  const giveCredit = (units: bigint) => store.compareAndSwapCommitment(CHANNEL_ID, units, "cc".repeat(64));
+  return { app, client, newClient, channel, commitment, ask, ledger, giveCredit };
 }
 
 const requestBody = (extra: Record<string, unknown> = {}) => ({
@@ -104,8 +105,8 @@ describe("per-request cost limit", () => {
   });
 
   it("stops within the limit even when plenty of signed credit is left, and says why", async () => {
-    const { client, commitment, ask, ledger } = await harness();
-    await client.submitCommitment(CHANNEL_ID, 1_000_000n, commitment);
+    const { ask, ledger, giveCredit } = await harness();
+    await giveCredit(1_000_000n);
 
     const cut = await ask(20_000n);
     expect(cut.finishReason).toBe("cost_limit");
@@ -279,8 +280,8 @@ describe("per-request cost limit", () => {
   });
 
   it("explains itself to hosted MCP agents", async () => {
-    const { app, client, commitment } = await harness();
-    await client.submitCommitment(CHANNEL_ID, 1_000_000n, commitment);
+    const { app, commitment, giveCredit } = await harness();
+    await giveCredit(1_000_000n);
     const call = async (maxCostUnits: string) => {
       const args = {
         channelId: CHANNEL_ID,

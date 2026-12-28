@@ -6,7 +6,7 @@ icon: circle-dollar-sign
 
 ## Price
 
-You pay for the tokens you use. On Mainnet the price is OpenRouter's plus 3%, and [`/v1/models`](https://api.inferenx.incepture.dev/v1/models) lists it for each model. Testnet models are free: the small amounts it bills are test money.
+You pay for the tokens you use. On Mainnet the price is OpenRouter's plus 3%, and [`/v1/models`](https://api.inferenx.incepture.dev/v1/models) lists it for each model. For GPT-5.6 and newer it includes OpenAI's charge for storing prompts. A few models whose price changes by the hour or with the length of the prompt are listed at their highest price. Testnet models are free: the small amounts it bills are test money.
 
 On top of that come Stellar's network fees for opening and closing a channel, usually a fraction of a cent. With `--sponsored` the gateway pays the fee for opening.
 
@@ -16,7 +16,7 @@ Prices are in US dollars. For a channel in EURC or XLM, the gateway converts the
 
 | | Testnet | Mainnet |
 | :--- | :--- | :--- |
-| Models | Free ones only (`:free`) | 290+ |
+| Models | Free ones only (`:free`) | 340+ |
 | Assets | XLM, USDC, EURC | USDC, PYUSD, USDT0, USDe, EURC, XLM |
 | Largest channel | 5 units | 5 units |
 | Smallest sponsored channel | | 0.05 units |

@@ -15,3 +15,5 @@ export * from "./commitments.js";
 export * from "./settlement.js";
 export * from "./sweeper.js";
 export * from "./request-auth.js";
+export * from "./free-answers.js";
+export * from "./prepayment.js";

@@ -96,7 +96,9 @@ describe("@inferenx/mcp-server 6-tool suite", () => {
 
     // 1. inferenx_list_models
     const modelsRes = await handlers.listModels({ limit: 5 });
-    expect((modelsRes.models as unknown[]).length).toBeGreaterThanOrEqual(4);
+    const listed = (modelsRes.models as Array<{ id: string }>).map((m) => m.id);
+    expect(listed).toContain("openai/gpt-4o-mini");
+    expect(listed).toContain("anthropic/claude-sonnet-4");
 
     // 2. inferenx_chat
     const chatRes = await handlers.chat({

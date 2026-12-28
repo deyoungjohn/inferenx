@@ -166,9 +166,10 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
           return { txHash: "b".repeat(64), explorerUrl: "https://stellar.expert/explorer/testnet/tx/b" };
         },
       };
+      const store = new InMemoryChannelStore();
       const app = createGatewayApp({
         config,
-        store: new InMemoryChannelStore(),
+        store,
         chain,
         upstream: new ScriptedAgentUpstream(),
         receiptSigner: gatewayKp,
@@ -200,7 +201,7 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
       );
 
       // Commit upfront so checkout streams cleanly in-process without needing RPC simulation
-      await client.submitCommitment(CHANNEL_ID, 5_000_000n, commitmentKp);
+      await store.compareAndSwapCommitment(CHANNEL_ID, 5_000_000n, "ee".repeat(64));
 
       let out = "";
       let err = "";

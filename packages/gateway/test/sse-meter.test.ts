@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createGatewayApp } from "../src/app.js";
 import { loadGatewayConfig } from "../src/config.js";
 import type { ChainChannelService } from "../src/chain-channel.js";
-import { sanitizeUpstreamError } from "../src/sse-meter.js";
+import { describeUpstreamFailure } from "../src/free-answers.js";
 import { InMemoryChannelStore } from "../src/store.js";
 import { MockUpstreamProvider } from "../src/upstream.js";
 
@@ -335,12 +335,12 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
       }),
     });
 
-    // Commit a generous 100,000 units buffer once
+    // Commit a generous 10,000 units buffer once
     await app.request(`/v1/channels/${CHANNEL_ID}/commit`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        cumulativeAmountUnits: "100000",
+        cumulativeAmountUnits: "10000",
         signatureHex: "22".repeat(64),
       }),
     });
@@ -392,12 +392,15 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
   });
 });
 
-describe("sanitizeUpstreamError", () => {
+describe("describeUpstreamFailure", () => {
   const body = (limit: string) => new Error(`OpenRouter upstream error (429): {"error":{"message":"Rate limit exceeded: ${limit}. ","code":429}}`);
 
   it("tells the daily and the per-minute limit of the gateway's account apart from a busy provider", () => {
-    expect(sanitizeUpstreamError(body("free-models-per-day"))).toContain("00:00 UTC");
-    expect(sanitizeUpstreamError(body("free-models-per-min"))).toContain("per minute");
-    expect(sanitizeUpstreamError(new Error("OpenRouter upstream error (429): busy"))).toContain("temporarily rate-limited");
+    const daily = describeUpstreamFailure(body("free-models-per-day"));
+    expect(daily).toMatchObject({ status: 503, retryable: false, message: expect.stringContaining("00:00 UTC") });
+    expect(daily.retryAfterSeconds).toBeGreaterThan(0);
+    expect(daily.retryAfterSeconds).toBeLessThanOrEqual(86_400);
+    expect(describeUpstreamFailure(body("free-models-per-min")).message).toContain("per minute");
+    expect(describeUpstreamFailure(new Error("OpenRouter upstream error (429): busy")).message).toContain("temporarily rate-limited");
   });
 });

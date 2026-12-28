@@ -23,7 +23,7 @@ inputs:
     required: false
     default: ""
   model:
-    description: "OpenRouter model ID routed through Inferenx (e.g. openai/gpt-4o-mini, anthropic/claude-3.5-sonnet)."
+    description: "OpenRouter model ID routed through Inferenx (e.g. openai/gpt-4o-mini)."
     required: false
     default: "openai/gpt-4o-mini"
   max-tokens:

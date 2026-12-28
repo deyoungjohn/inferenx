@@ -11,6 +11,7 @@ import { convertUsdUnitsToAssetUnits } from "./fx.js";
 import type { RequestCostLimit } from "./cost-limit.js";
 import type { InternalModelConfig } from "./models.js";
 import type { GatewayDrain } from "./drain.js";
+import { describeUpstreamFailure } from "./free-answers.js";
 import { keepReservationAlive, type ChannelStore } from "./store.js";
 import type { UpstreamChatRequest, UpstreamProvider } from "./upstream.js";
 
@@ -95,6 +96,10 @@ export interface StreamMeterContext {
   /** Lease ID the initial budget was reserved under. */
   reservationId?: string;
   drain?: GatewayDrain;
+  /** Told when the provider fails, before the caller is. */
+  onUpstreamFailure?: (err: unknown) => void;
+  /** Told when a checkpoint asks the caller to sign for more. */
+  onQuote?: (requiredUnits: bigint, shortfallUnits: bigint) => void;
   /** Set when the caller limited what this request may cost. */
   costLimit?: RequestCostLimit;
 }
@@ -147,24 +152,6 @@ function billableUnits(
     ctx.usdPerAsset ?? 1,
   );
   return ctx.costLimit?.billable(cost) ?? cost;
-}
-
-export function sanitizeUpstreamError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  // Limits of this gateway's own OpenRouter account, which all free models share.
-  if (raw.includes("free-models-per-day")) {
-    return "This gateway has used up today's free answers from OpenRouter, for every free model. They come back at 00:00 UTC. Nothing was billed.";
-  }
-  if (raw.includes("free-models-per-min")) {
-    return "This gateway has reached OpenRouter's limit of free answers per minute. Try again in a minute. Nothing was billed.";
-  }
-  if (raw.includes("(429)") || raw.includes("429")) {
-    return "Upstream provider is temporarily rate-limited (HTTP 429). Please retry shortly.";
-  }
-  if (raw.includes("(503)") || raw.includes("503")) {
-    return "Upstream provider is temporarily unavailable (HTTP 503). Please retry shortly.";
-  }
-  return "Upstream inference request failed. Please retry.";
 }
 
 /**
@@ -378,6 +365,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                     requiredCumulativeUnits: requiredCumulative.toString(),
                     deadlineMs: ctx.metering.checkpointDeadlineMs,
                   };
+                  ctx.onQuote?.(requiredCumulative, additionalReserveNeeded);
                   enqueue(formatNamedSseEvent("mpp_checkpoint", checkpointEvent));
 
                   const waited = await waitForCommitmentThreshold(
@@ -487,12 +475,9 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
             .catch(() => {});
           reconciled = true;
         }
-        enqueue(
-          formatNamedSseEvent("error", {
-            error: "UPSTREAM_ERROR",
-            message: sanitizeUpstreamError(err),
-          }),
-        );
+        ctx.onUpstreamFailure?.(err);
+        const { status: _status, ...failure } = describeUpstreamFailure(err);
+        enqueue(formatNamedSseEvent("error", failure));
         enqueue("data: [DONE]\n\n");
       } finally {
         if (!reconciled && totalReservedUnits > 0n) {

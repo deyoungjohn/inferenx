@@ -2,6 +2,9 @@ import { ArrowUpRight, ExternalLink, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { InferenxLogo } from "../components/brand/InferenxLogo";
+import { AssetAmounts } from "../components/explorer/AssetAmounts";
+import { X402Payments } from "../components/explorer/X402Payments";
+import { Segmented } from "../components/setup/SetupInstructions";
 import { Pagination } from "../components/ui/Pagination";
 import {
   type GatewayStatsResponse,
@@ -34,6 +37,7 @@ export function ExplorerPage() {
   const netParam = searchParams.get("network") === "testnet" ? "testnet" : "mainnet";
   const actionParam = (searchParams.get("action") ?? "all") as ActionFilter;
   const actionFilter: ActionFilter = ACTION_FILTERS.includes(actionParam) ? actionParam : "all";
+  const view = searchParams.get("view") === "x402" ? "x402" : "channels";
   const query = searchParams.get("q") ?? "";
   const pageParam = Number(searchParams.get("page") ?? "1");
   const page = Number.isFinite(pageParam) && pageParam >= 1 ? Math.floor(pageParam) : 1;
@@ -98,15 +102,13 @@ export function ExplorerPage() {
 
   const totalTokens =
     (stats?.totalPromptTokens ?? 0) + (stats?.totalCompletionTokens ?? 0);
-  const assetEntries = useMemo(() => {
+  const settledByAsset = useMemo(() => {
     const totals = new Map<string, bigint>();
     for (const [rawCode, units] of Object.entries(stats?.totalSettledUnitsByAsset ?? {})) {
-      const val = BigInt(units || "0");
-      if (val <= 0n) continue;
       const code = rawCode === "NATIVE" ? "XLM" : rawCode;
-      totals.set(code, (totals.get(code) ?? 0n) + val);
+      totals.set(code, (totals.get(code) ?? 0n) + BigInt(units || "0"));
     }
-    return Array.from(totals.entries()).map(([code, units]) => [code, units.toString()] as const);
+    return totals;
   }, [stats]);
   const factoryId = network === "mainnet" ? VERIFIED_MAINNET_FACTORY : VERIFIED_TESTNET_FACTORY;
   const explorerPrefix =
@@ -165,12 +167,8 @@ export function ExplorerPage() {
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line-subtle pb-6">
           <div>
             <h1 className="text-[28px] font-bold leading-tight tracking-[-0.015em] text-fg sm:text-[32px]">
-              Channel Explorer
+              Explorer
             </h1>
-            <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-fg-secondary">
-              Public on-chain index of all Stellar Soroban MPP payment channel opens, settlements,
-              and cooperative closes processed by Inferenx. Channel IDs are masked and no PII is stored.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -191,19 +189,35 @@ export function ExplorerPage() {
                 </button>
               );
             })}
-            <button
+            {view === "channels" && <button
               type="button"
               onClick={() => void load(network)}
               disabled={loading}
               className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
             >
               {loading ? "Refreshing…" : "Refresh"}
-            </button>
+            </button>}
           </div>
         </div>
 
+        <Segmented
+          label="What to show"
+          options={[
+            { id: "channels", label: "Inferenx channels" },
+            { id: "x402", label: "x402 on Stellar" },
+          ]}
+          value={view}
+          onChange={(next) => updateParams({ view: next === "x402" ? "x402" : null, action: null, q: null, page: null })}
+        />
+
+        {view === "x402" ? <X402Payments network={network} /> : <>
+        <p className="max-w-3xl text-[14px] leading-relaxed text-fg-secondary">
+          Payment channels that agents opened through the hosted Inferenx gateway, with links to their Stellar transactions. Channels
+          opened anywhere else are not included. Channel IDs are shortened, and we store no personal data.
+        </p>
+
         {/* Network summary strip */}
-        <div className="grid grid-cols-1 gap-6 border-b border-line-subtle pb-6 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-6 border-t border-line-subtle pt-6 sm:grid-cols-3">
           <div>
             <p className="text-[12px] text-muted">Channels</p>
             <p className="mt-1 text-[24px] font-semibold tabular-nums text-fg">
@@ -223,20 +237,6 @@ export function ExplorerPage() {
             </p>
           </div>
           <div>
-            <p className="text-[12px] text-muted">Settled by asset</p>
-            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-medium tabular-nums text-fg">
-              {assetEntries.length > 0 ? (
-                assetEntries.map(([code, units]) => (
-                  <span key={code}>
-                    {code}: {formatAssetAmount(units, code, network)}
-                  </span>
-                ))
-              ) : (
-                <span>$0.00</span>
-              )}
-            </div>
-          </div>
-          <div>
             <p className="text-[12px] text-muted">Factory contract</p>
             <a
               href={`${explorerPrefix}/contract/${factoryId}`}
@@ -250,6 +250,7 @@ export function ExplorerPage() {
             <p className="mt-0.5 text-[12px] text-muted">Stellar Expert ({network})</p>
           </div>
         </div>
+        <AssetAmounts title="Settled by asset" totals={settledByAsset} network={network} />
 
         {/* Filter bar + search */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -286,7 +287,7 @@ export function ExplorerPage() {
 
         {error && (
           <div className="rounded-[12px] bg-[var(--red-3)]/70 p-4 text-[13px] text-danger">
-            Failed to load {network} explorer telemetry: {error}
+            The {network} gateway did not answer: {error}
           </div>
         )}
 
@@ -367,6 +368,7 @@ export function ExplorerPage() {
             </div>
           )}
         </div>
+        </>}
       </main>
     </div>
   );

@@ -195,7 +195,7 @@ export class Live {
         return await run();
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        const busy = /UPSTREAM|upstream|provider|overloaded|ended early|model stopped/.test(message);
+        const busy = /FREE_ANSWER|free answers|UPSTREAM|upstream|provider|overloaded|ended early|model stopped/.test(message);
         if (err instanceof Violation || !busy) throw err;
         if (attempt >= 3) throw new Inconclusive(`${this.model} did not answer 3 times: ${message}`);
         await sleep(10_000);
@@ -260,6 +260,28 @@ export class Live {
         body,
       }),
     };
+  }
+
+  /** Pays in advance for one chat of `maxTokens`: asks for its price, then signs for it. */
+  async prepay(channel: Channel, maxTokens: number): Promise<bigint> {
+    const body = JSON.stringify({ model: this.model, max_tokens: maxTokens, messages: [{ role: "user", content: "Say hi." }] });
+    const res = await this.fetch(this.gatewayUrl + CHAT, { method: "POST", body, headers: this.signed(channel, CHAT, body) });
+    const quote = (await res.json()) as { requiredCumulativeUnits?: string };
+    // Not a 402: the channel had enough credit already.
+    if (res.status !== 402 || !quote.requiredCumulativeUnits) return (await this.status(channel)).signed;
+    const units = BigInt(quote.requiredCumulativeUnits);
+    await this.newClient().submitCommitment(channel.id, units, channel.key);
+    return units;
+  }
+
+  /** A total far above the bill, which the gateway must not even store. */
+  async signFarAhead(channel: Channel): Promise<bigint> {
+    const units = (this.depositUnits * 9n) / 10n;
+    const answer = await this.newClient()
+      .submitCommitment(channel.id, units, channel.key)
+      .then(() => "accepted", (err: Error) => err.message);
+    must(answer.includes("COMMITMENT_TOO_FAR_AHEAD"), `signing for ${units} units, far above the bill: ${answer.slice(0, 160)}`);
+    return units;
   }
 
   /** Calls a tool of the hosted MCP server with a signed request. */
@@ -470,8 +492,8 @@ export const liveChecks: Array<Check<Live>> = [
             ),
           ),
         ).toString("hex");
-      const tooMuch = (live.depositUnits * 9n) / 10n;
-      await live.newClient().submitCommitment(channel.id, tooMuch, channel.key);
+      const tooMuch = await live.signFarAhead(channel);
+      await live.prepay(channel, 1000);
 
       const chat = await live.whenModelAnswers(async () => {
         const r = await live.hostedMcp(channel, "inferenx_chat", {
@@ -689,7 +711,7 @@ export const liveChecks: Array<Check<Live>> = [
     bug: "each repeat was run and billed again",
     run: async (live) => {
       const channel = await live.main();
-      await live.newClient().submitCommitment(channel.id, 20_000n, channel.key);
+      await live.prepay(channel, 100);
       const body = JSON.stringify({ model: live.model, max_tokens: 16, messages: [{ role: "user", content: "Say hi." }] });
       const request = { method: "POST", body, headers: live.signed(channel, CHAT, body) };
       const first = await live.fetch(live.gatewayUrl + CHAT, request);
@@ -716,7 +738,7 @@ export const liveChecks: Array<Check<Live>> = [
       const before = await live.status(channel);
       const maxTokens = 3000;
       const full = (BigInt(maxTokens) * live.price.output) / 1_000_000n;
-      await live.newClient().submitCommitment(channel.id, before.signed + full * 2n, channel.key);
+      await live.prepay(channel, maxTokens + 500);
       const body = JSON.stringify({
         model: live.model,
         stream: true,
@@ -836,13 +858,13 @@ export const disputeCheck: Check<Live> = {
   run: async (live) => {
     const channel = await live.openChannel();
     await live.whenModelAnswers(() => live.ask(channel, "Say hi."));
-    const signedUnits = (live.depositUnits * 9n) / 10n;
-    await live.newClient().submitCommitment(channel.id, signedUnits, channel.key);
+    const refused = await live.signFarAhead(channel);
+    await live.prepay(channel, 1000);
     const settle = await live
       .newClient()
       .settleChannel(channel.id, channel.key)
       .then(() => "accepted", (err: Error) => err.message);
-    const { billed, paid } = await live.status(channel);
+    const { billed, paid, signed: signedUnits } = await live.status(channel);
     must(paid <= billed, `settling paid ${paid} for a bill of ${billed}`);
 
     const file = join(live.dir, `${channel.id}.json`);
@@ -861,7 +883,7 @@ export const disputeCheck: Check<Live> = {
     }
     must(claimed > 0n, `billed ${billed} units, nothing was claimed in time`);
     must(claimed <= billed + 1_000n, `billed ${billed} units, claimed ${claimed}`);
-    const summary = `signed ${signedUnits} units, billed ${billed}, settle ${/THRESHOLD/.test(settle) ? "waits for a larger amount" : "paid the bill"}, claimed ${claimed}`;
+    const summary = `prepaying ${refused} units was refused; signed ${signedUnits}, billed ${billed}, settle ${/THRESHOLD/.test(settle) ? "waits for a larger amount" : "paid the bill"}, claimed ${claimed}`;
     if (live.mainnet) {
       throw new Inconclusive(
         `${summary}. The refund is due in about 24 hours: INFERENX_FUNDER_SECRET=S... pnpm cli refund --network mainnet --session ${file}`,

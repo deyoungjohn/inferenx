@@ -119,7 +119,7 @@ export interface InferenxElizaPlugin {
 /**
  * Creates framework-agnostic tool definitions + ElizaOS-compatible actions
  * that let Web3-native AI agents (ElizaOS, Daydreams, Rig, Stellar Agent Kit)
- * fund and consume 480+ LLM & image models directly from their Stellar wallet.
+ * fund and consume 340+ LLM & image models directly from their Stellar wallet.
  */
 export function createInferenxAgentPlugin(
   config: InferenxAgentPluginConfig = {},
@@ -412,7 +412,7 @@ export function createInferenxAgentPlugin(
   return {
     name: "@inferenx/agent-plugin",
     description:
-      "Pay-per-token AI inference (480+ text & image models) over Stellar Soroban MPP one-way payment channels.",
+      "Pay-per-token AI inference (340+ text & image models) over Stellar Soroban MPP one-way payment channels.",
     actions,
     tools,
   };

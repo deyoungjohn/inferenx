@@ -133,16 +133,19 @@ function tone(): string {
   return wav.toString("base64");
 }
 
-/** Asks each model in turn. Only if all of them are busy is the check inconclusive. */
-async function firstAnswer(live: Live, models: string[], content: unknown[]): Promise<{ model: string; text: string }> {
+/** Asks each model in turn. Wrong answers fail the check, and only if no model answers at all is it inconclusive. */
+async function firstAnswer(live: Live, models: string[], content: unknown[], right = /\S/): Promise<{ model: string; text: string }> {
   const channel = await live.main();
   const problems: string[] = [];
+  const wrong: string[] = [];
   for (const model of [...models, ...models]) {
     try {
       const r = await live.ask(channel, "", { model, maxTokens: 1500, messages: [{ role: "user", content }] });
       must(r.receiptVerified, "the receipt did not verify");
-      if (r.content.trim()) return { model, text: r.content.trim() };
-      problems.push(`${model}: empty answer (finish reason: ${r.finishReason ?? "none"})`);
+      const text = r.content.trim();
+      if (right.test(text)) return { model, text };
+      if (text) wrong.push(`${model}: "${text.slice(0, 80)}"`);
+      else problems.push(`${model}: empty answer (finish reason: ${r.finishReason ?? "none"})`);
     } catch (err) {
       // The gateway reports a failing provider and bills nothing. Another model may still answer.
       if (!(err instanceof Error) || !(BUSY.test(err.message) || /upstream/i.test(err.message))) throw err;
@@ -150,6 +153,7 @@ async function firstAnswer(live: Live, models: string[], content: unknown[]): Pr
     }
     await sleep(4_000);
   }
+  must(wrong.length === 0, `no model gave the right answer: ${wrong.join("; ")}`);
   throw new Inconclusive(`no model answered: ${problems.join("; ").slice(0, 250)}`);
 }
 
@@ -464,7 +468,7 @@ const checks: Array<Check<Live>> = [
     title: "Models see images, and the answer is metered",
     run: async (live) => {
       const models = live.mainnet
-        ? ["openai/gpt-4o-mini", "google/gemini-2.5-flash"]
+        ? ["openai/gpt-4o-mini", "qwen/qwen3.8-omni-flash"]
         : ["nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
       const { model, text } = await firstAnswer(live, models, [
         { type: "text", text: "Which color fills this picture? Answer with one word." },
@@ -479,12 +483,17 @@ const checks: Array<Check<Live>> = [
     area: "Gateway",
     title: "Models hear audio, and the answer is metered",
     run: async (live) => {
-      const models = live.mainnet ? ["google/gemini-2.5-flash", "openai/gpt-audio-mini", "openai/gpt-audio"] : ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
-      const { model, text } = await firstAnswer(live, models, [
-        { type: "text", text: "Is this recording a person speaking or an electronic tone? Answer in one short sentence." },
-        { type: "input_audio", input_audio: { data: tone(), format: "wav" } },
-      ]);
-      must(/tone|beep|hum|electronic/i.test(text), `${model} heard "${text.slice(0, 80)}" in a tone`);
+      const models = live.mainnet ? ["openai/gpt-audio-mini", "qwen/qwen3.8-omni-flash", "xiaomi/mimo-v2.6-flash"] : ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
+      // No mention of voices: some models refuse to say anything about who is speaking.
+      const { model, text } = await firstAnswer(
+        live,
+        models,
+        [
+          { type: "text", text: "Which sound is in this recording: a steady beep, rain, applause or silence? Answer with one word." },
+          { type: "input_audio", input_audio: { data: tone(), format: "wav" } },
+        ],
+        /\b(beep|tone|hum\b|sine)|electronic/i,
+      );
       return `${model}: "${text.slice(0, 60)}"`;
     },
   },

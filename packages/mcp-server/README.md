@@ -1,6 +1,6 @@
 # @inferenx/mcp-server
 
-A local MCP server that lets an agent buy AI inference per token over Stellar payment channels. It signs payments on your machine; keys never leave it.
+A local MCP server that lets an agent buy AI inference per token over Stellar payment channels. It signs payments on your machine; keys never leave it. The key of an open channel stays in `~/.inferenx/recovery` until the channel is closed, so a restart changes nothing.
 
 ```json
 {

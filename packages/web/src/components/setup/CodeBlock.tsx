@@ -9,6 +9,7 @@ export function CodeBlock({
   secrets = [],
   disabledReason,
   wrap,
+  fill,
   className,
 }: {
   title: string;
@@ -17,6 +18,8 @@ export function CodeBlock({
   /** Shown in place of the copy button while the code still holds placeholders. */
   disabledReason?: string;
   wrap?: boolean;
+  /** Takes the height of its parent. What does not fit is scrolled, without a scroll bar. */
+  fill?: boolean;
   className?: string;
 }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
@@ -32,8 +35,8 @@ export function CodeBlock({
   }
 
   return (
-    <div className={cn("min-w-0 overflow-hidden rounded-card border border-line-subtle bg-well text-left", className)}>
-      <div className="flex h-10 items-center justify-between gap-3 border-b border-line-subtle pl-4 pr-1.5">
+    <div className={cn("min-w-0 overflow-hidden rounded-card border border-line-subtle bg-well text-left", fill && "flex h-full flex-col", className)}>
+      <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-line-subtle pl-4 pr-1.5">
         <span className="truncate text-[12px] font-medium text-fg-secondary">{title}</span>
         {disabledReason ? (
           <span className="pr-2.5 text-[12px] text-muted">{disabledReason}</span>
@@ -52,7 +55,8 @@ export function CodeBlock({
       <pre
         tabIndex={0}
         className={cn(
-          "max-h-[420px] overflow-auto p-4 text-[13px] leading-[1.7] text-fg",
+          fill ? "no-scrollbar min-h-0 flex-1 [mask-image:linear-gradient(to_bottom,black_calc(100%-28px),transparent)]" : "max-h-[420px]",
+          "overflow-auto p-4 text-[13px] leading-[1.7] text-fg",
           wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
         )}
       >

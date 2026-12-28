@@ -15,6 +15,7 @@ import {
   shortenAddress,
 } from "../../lib/gateway";
 import { InferenxLogo } from "../brand/InferenxLogo";
+import { Tabs } from "../ui/Tabs";
 import { FOOTER_NAV, PRIMARY_NAV, type NavItem, isNavActive } from "./Nav";
 
 interface SidebarProps {
@@ -51,30 +52,15 @@ function NetworkToggle({
   }
 
   return (
-    <div
-      role="group"
-      aria-label="Network selector"
-      className="mb-3 grid grid-cols-2 gap-1 rounded-control border border-line-subtle bg-well p-1"
-    >
-      {(["mainnet", "testnet"] as const).map((mode) => {
-        const active = network === mode;
-        return (
-          <button
-            key={mode}
-            type="button"
-            onClick={() => onSwitchNetwork(mode)}
-            className={cn(
-              "flex items-center justify-center gap-1.5 rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors",
-              active
-                ? "border border-line bg-surface-2 text-fg shadow-xs"
-                : "border border-transparent text-muted hover:text-fg-secondary",
-            )}
-          >
-            {mode === "mainnet" ? "Mainnet" : "Testnet"}
-          </button>
-        );
-      })}
-    </div>
+    <Tabs
+      label="Network"
+      size="sm"
+      fill
+      className="mb-3 shrink-0"
+      options={[{ id: "mainnet", label: "Mainnet" }, { id: "testnet", label: "Testnet" }]}
+      value={network}
+      onChange={onSwitchNetwork}
+    />
   );
 }
 

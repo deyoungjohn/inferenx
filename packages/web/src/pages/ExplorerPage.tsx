@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { InferenxLogo } from "../components/brand/InferenxLogo";
 import { AssetAmounts } from "../components/explorer/AssetAmounts";
 import { X402Payments } from "../components/explorer/X402Payments";
-import { Segmented } from "../components/setup/SetupInstructions";
+import { TabPanel, Tabs } from "../components/ui/Tabs";
 import { Pagination } from "../components/ui/Pagination";
 import {
   type GatewayStatsResponse,
@@ -172,23 +172,12 @@ export function ExplorerPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {(["mainnet", "testnet"] as const).map((net) => {
-              const active = network === net;
-              return (
-                <button
-                  key={net}
-                  type="button"
-                  onClick={() => updateParams({ network: net, page: null })}
-                  className={`inline-flex h-8 items-center rounded-full px-4 text-[12px] font-medium transition-colors ${
-                    active
-                      ? "bg-white font-semibold text-[#111113]"
-                      : "bg-surface-3 text-fg-secondary hover:bg-[#2d3036] hover:text-fg"
-                  }`}
-                >
-                  {net === "mainnet" ? "Mainnet" : "Testnet"}
-                </button>
-              );
-            })}
+            <Tabs
+              label="Network"
+              options={[{ id: "mainnet", label: "Mainnet" }, { id: "testnet", label: "Testnet" }]}
+              value={network}
+              onChange={(net) => updateParams({ network: net, page: null })}
+            />
             {view === "channels" && <button
               type="button"
               onClick={() => void load(network)}
@@ -200,7 +189,9 @@ export function ExplorerPage() {
           </div>
         </div>
 
-        <Segmented
+        <Tabs
+          size="lg"
+          className="mx-auto"
           label="What to show"
           options={[
             { id: "channels", label: "Inferenx channels" },
@@ -210,6 +201,7 @@ export function ExplorerPage() {
           onChange={(next) => updateParams({ view: next === "x402" ? "x402" : null, action: null, q: null, page: null })}
         />
 
+        <TabPanel id={view} className="space-y-8">
         {view === "x402" ? <X402Payments network={network} /> : <>
         <p className="max-w-3xl text-[14px] leading-relaxed text-fg-secondary">
           Payment channels that agents opened through the hosted Inferenx gateway, with links to their Stellar transactions. Channels
@@ -254,25 +246,12 @@ export function ExplorerPage() {
 
         {/* Filter bar + search */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            {ACTION_FILTERS.map((act) => {
-              const active = actionFilter === act;
-              return (
-                <button
-                  key={act}
-                  type="button"
-                  onClick={() => updateParams({ action: act === "all" ? null : act, page: null })}
-                  className={`inline-flex h-8 items-center rounded-full px-3.5 text-[12px] font-medium transition-colors ${
-                    active
-                      ? "bg-white font-semibold text-[#111113]"
-                      : "bg-surface-3 text-fg-secondary hover:bg-[#2d3036] hover:text-fg"
-                  }`}
-                >
-                  {ACTION_LABELS[act]}
-                </button>
-              );
-            })}
-          </div>
+          <Tabs
+            label="Transaction type"
+            options={ACTION_FILTERS.map((id) => ({ id, label: ACTION_LABELS[id] }))}
+            value={actionFilter}
+            onChange={(act) => updateParams({ action: act === "all" ? null : act, page: null })}
+          />
           <div className="relative w-full sm:w-72">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-muted" />
             <input
@@ -369,6 +348,7 @@ export function ExplorerPage() {
           )}
         </div>
         </>}
+        </TabPanel>
       </main>
     </div>
   );

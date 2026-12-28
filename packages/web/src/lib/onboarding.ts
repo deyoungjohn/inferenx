@@ -9,14 +9,6 @@ function read(): string | null {
   }
 }
 
-function write(value: "started" | "done"): void {
-  try {
-    localStorage.setItem(KEY, value);
-  } catch {
-    // ignore storage errors
-  }
-}
-
 /** True until the setup page has been opened once. */
 export function isFirstVisit(): boolean {
   return read() === null;
@@ -25,14 +17,10 @@ export function isFirstVisit(): boolean {
 /** Notes that the setup page was opened. Returns true the first time. */
 export function startOnboarding(): boolean {
   if (!isFirstVisit()) return false;
-  write("started");
+  try {
+    localStorage.setItem(KEY, "started");
+  } catch {
+    // ignore storage errors
+  }
   return true;
-}
-
-export function finishOnboarding(): void {
-  write("done");
-}
-
-export function isOnboardingDone(): boolean {
-  return read() === "done";
 }

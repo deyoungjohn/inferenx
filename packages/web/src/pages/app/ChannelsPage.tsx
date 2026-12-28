@@ -2,7 +2,8 @@ import { encodeAgentToken } from "@inferenx/shared/agent-token";
 import { Check, CheckCircle2, ExternalLink, KeyRound, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Segmented, SetupInstructions } from "../../components/setup/SetupInstructions";
+import { SetupInstructions } from "../../components/setup/SetupInstructions";
+import { Tabs } from "../../components/ui/Tabs";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { KpiCard } from "../../components/shell/KpiCard";
 import { PageHeader } from "../../components/shell/PageHeader";
@@ -450,7 +451,7 @@ export function ChannelsPage() {
             >
               {canExportAgentToken && session?.commitmentSecret ? (
                 <div className="space-y-5">
-                  <Segmented
+                  <Tabs
                     label="Connection method"
                     options={SETUP_METHODS.map(({ id, label }) => ({ id, label }))}
                     value={setupMethod}
@@ -472,8 +473,7 @@ export function ChannelsPage() {
               ) : (
                 <p className="text-[13px] leading-relaxed text-fg-secondary">
                   This browser session does not hold the channel&apos;s spending key. Attach the channel with its
-                  key in the wallet panel, or open a new one on the{" "}
-                  <Link to="/app/start" className="font-medium text-fg underline underline-offset-4">setup page</Link>.
+                  key in the wallet panel, or open a new one there.
                 </p>
               )}
             </SectionCard>

@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import inferenxLogoSvg from "../assets/inferenx.svg";
@@ -27,6 +28,8 @@ import {
   StablecoinArcMarquee,
   StackedSettlementCard,
 } from "../components/landing/LandingVisuals";
+import { CountUp, HeroTitle, Reveal, RevealGroup, RevealItem } from "../components/landing/Reveal";
+import { TabPanel, Tabs } from "../components/ui/Tabs";
 import { TrustShowcase } from "../components/landing/TrustShowcase";
 import { VERIFIED_TESTNET_FACTORY, getGatewayUrl } from "../lib/gateway";
 
@@ -63,7 +66,7 @@ export function LandingPage() {
   const modelCountLabel = liveModelCount ? `${liveModelCount.toLocaleString()}` : "340+";
 
   return (
-    <div className="min-h-dvh bg-bg text-fg selection:bg-[var(--blue-3)] selection:text-link">
+    <div className="min-h-dvh bg-bg text-fg selection:bg-white/20">
       {/* Sticky Expo-style dark header */}
       <header className="sticky top-0 z-40 border-b border-line-subtle/80 bg-bg/90 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-[1240px] items-center justify-between px-4 sm:px-6">
@@ -194,10 +197,8 @@ export function LandingPage() {
         <section className="relative overflow-hidden border-b border-line-subtle">
           <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-center gap-10 px-4 py-20 sm:px-6 lg:grid-cols-12 lg:py-28">
             <div className="lg:col-span-5">
-              <h1 className="text-[46px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[58px]">
-                Pay-per-token AI infrastructure
-              </h1>
-              <div className="mt-8 flex flex-wrap items-center gap-3.5">
+              <HeroTitle text="Pay-per-token AI infrastructure" className="text-[46px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[58px]" />
+              <Reveal delay={0.35} className="mt-8 flex flex-wrap items-center gap-3.5">
                 <Link
                   to="/app/start"
                   className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-[14px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
@@ -210,19 +211,19 @@ export function LandingPage() {
                 >
                   Read Docs
                 </Link>
-              </div>
+              </Reveal>
             </div>
 
-            <div className="flex items-center justify-center lg:col-span-3">
+            <Reveal delay={0.2} className="flex items-center justify-center lg:col-span-3">
               <HeroStarburst />
-            </div>
+            </Reveal>
 
-            <div className="lg:col-span-4">
+            <Reveal delay={0.45} className="lg:col-span-4">
               <Link
                 to="/app/channels"
                 className="inline-flex items-center gap-2 text-[13px] font-medium text-fg-secondary transition-colors hover:text-fg"
               >
-                <span className="h-2 w-2 rounded-full bg-success" />
+                <span className="relative h-2 w-2 rounded-full bg-success"><span className="ping-soft absolute inset-0 rounded-full bg-success" /></span>
                 <span className="font-semibold text-fg">Stellar Mainnet &amp; Testnet</span>
                 <span className="text-muted">·</span>
                 <span>MPP Channels</span>
@@ -233,7 +234,7 @@ export function LandingPage() {
                 Stellar Soroban payment channel, stream {modelCountLabel} models over zero-gas mid-stream
                 Ed25519 checkpoints, and settle exact token costs with unilateral on-chain exit.
               </p>
-            </div>
+            </Reveal>
           </div>
         </section>
 
@@ -246,7 +247,7 @@ export function LandingPage() {
         <section className="mx-auto max-w-[1240px] px-4 py-4 sm:px-6">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Tall Left SDK Card with User's Real Logo & Clean Pill Button (No Icon) */}
-            <div className="flex min-h-[580px] flex-col items-center justify-between rounded-[16px] border border-white/[0.04] bg-[#141517] px-8 py-14 text-center sm:px-12 lg:col-span-5">
+            <Reveal className="flex min-h-[580px] flex-col items-center justify-between rounded-[16px] border border-white/[0.04] bg-[#141517] px-8 py-14 text-center sm:px-12 lg:col-span-5">
               <div className="relative my-4 flex h-56 w-56 items-center justify-center">
                 <div
                   aria-hidden
@@ -255,7 +256,7 @@ export function LandingPage() {
                 <img
                   src={inferenxLogoSvg}
                   alt="Inferenx SDK"
-                  className="relative h-48 w-48 rounded-[16px] object-contain shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
+                  className="float-y relative h-48 w-48 rounded-[16px] object-contain shadow-[0_24px_60px_rgba(0,0,0,0.65)]"
                 />
               </div>
 
@@ -276,12 +277,12 @@ export function LandingPage() {
                   deyoungjohn/inferenx
                 </a>
               </div>
-            </div>
+            </Reveal>
 
             {/* Right Column: Top x402 MCP Card + 2 Large Bottom Marquee Cards */}
             <div className="grid grid-cols-1 gap-6 lg:col-span-7">
               {/* Top-Right: Agent-first streaming MPP card */}
-              <div className="relative flex min-h-[215px] items-center overflow-hidden rounded-[16px] border border-white/[0.05] bg-[#141517] px-8 py-8 sm:px-10">
+              <Reveal delay={0.1} className="relative flex min-h-[215px] items-center overflow-hidden rounded-[16px] border border-white/[0.05] bg-[#141517] px-8 py-8 sm:px-10">
                 <div className="relative flex w-full flex-col items-start gap-6 sm:flex-row sm:items-center">
                   <AgentStackGraphic />
                   <div className="min-w-0 flex-1">
@@ -300,10 +301,10 @@ export function LandingPage() {
                     </Link>
                   </div>
                 </div>
-              </div>
+              </Reveal>
 
               {/* Bottom 2 Large Bento Cards */}
-              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <Reveal delay={0.2} className="grid grid-cols-1 gap-6 sm:grid-cols-2">
                 {/* 3-Column Vertical Marquee of 50 AI Model Logos */}
                 <Link
                   to="/app/models"
@@ -336,57 +337,57 @@ export function LandingPage() {
                     </p>
                   </div>
                 </Link>
-              </div>
+              </Reveal>
             </div>
           </div>
         </section>
 
         {/* 4. Infrastructure Stack Divider with Real Public Web Icons (image_8878d9.png) */}
         <section className="mx-auto max-w-[1240px] px-4 py-20 text-center sm:px-6">
-          <h2 className="text-[36px] font-bold tracking-[-0.015em] text-fg sm:text-[44px]">
+          <Reveal><h2 className="text-[36px] font-bold tracking-[-0.015em] text-fg sm:text-[44px]">
             Infrastructure for your agents
           </h2>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-7 text-[15px] font-medium text-fg-secondary">
+          <RevealGroup className="mt-6 flex flex-wrap items-center justify-center gap-7 text-[15px] font-medium text-fg-secondary">
             {INFRA_STACK.map((item) => (
-              <span key={item.name} className="inline-flex items-center gap-2.5">
+              <RevealItem as="span" key={item.name} className="inline-flex items-center gap-2.5">
                 <img
                   src={item.icon}
                   alt={item.name}
                   className="h-5 w-5 rounded-[4px] object-contain"
                 />
                 {item.name}
-              </span>
+              </RevealItem>
             ))}
-          </div>
+          </RevealGroup>
           <Link
             to="/docs"
             className="mt-8 inline-flex items-center gap-2 rounded-full bg-white px-6 py-2.5 text-[14px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
           >
             Read Architecture Docs
-          </Link>
+          </Link></Reveal>
         </section>
 
         {/* 4b. Standard x402 vs Inferenx Comparison (flat monochrome cards, no gradient) */}
         <section className="mx-auto max-w-[1040px] px-4 pb-20 sm:px-6">
-          <div className="text-center">
+          <Reveal className="text-center">
             <span className="inline-flex items-center rounded-full border border-line-subtle bg-surface px-4 py-1.5 text-[12px] font-medium text-fg-secondary">
               Comparison
             </span>
             <h2 className="mt-5 text-[36px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[48px]">
               Why pay per token
               <br />
-              <span className="text-[#52a8ff]">through Inferenx?</span>
+              through Inferenx?
             </h2>
-          </div>
+          </Reveal>
 
           <div className="mt-12 grid grid-cols-1 gap-6 md:grid-cols-2">
             {/* Left: Standard x402. Both cards have the same fixed height. */}
-            <div>
+            <Reveal>
               <h3 className="mb-4 flex h-[30px] items-center justify-center text-center text-[20px] font-semibold tracking-[-0.01em] text-muted">
                 Per-Request x402 Exact &amp; Upto
               </h3>
               <div className="flex h-[408px] items-center rounded-[16px] border border-line-subtle bg-[#111214] p-7 sm:p-8 md:h-[440px] lg:h-[400px]">
-                <ul className="space-y-5 text-[15px] text-muted">
+                <RevealGroup as="ul" className="space-y-5 text-[15px] text-muted">
                   {[
                     "On-chain or facilitator settlement on every API call",
                     "x402 v2 upto still pre-authorizes a max ceiling per request",
@@ -394,17 +395,17 @@ export function LandingPage() {
                     "Per-call facilitator latency and signing overhead",
                     "No reusable multi-request channel with unilateral exit",
                   ].map((item) => (
-                    <li key={item} className="flex items-start gap-3.5">
+                    <RevealItem as="li" key={item} className="flex items-start gap-3.5">
                       <X className="mt-0.5 h-4 w-4 shrink-0 text-muted/70" />
                       <span className="line-through decoration-muted/60">{item}</span>
-                    </li>
+                    </RevealItem>
                   ))}
-                </ul>
+                </RevealGroup>
               </div>
-            </div>
+            </Reveal>
 
             {/* Right: Inferenx (no gradient) */}
-            <div>
+            <Reveal delay={0.12}>
               <div className="mb-4 flex h-[30px] items-center justify-center gap-2.5">
                 <InferenxLogo size={24} />
                 <h3 className="text-[20px] font-semibold tracking-[-0.01em] text-fg">
@@ -412,7 +413,7 @@ export function LandingPage() {
                 </h3>
               </div>
               <div className="flex h-[408px] items-center rounded-[16px] border border-line bg-[#141517] p-7 sm:p-8 md:h-[440px] lg:h-[400px]">
-                <ul className="space-y-5 text-[15px] font-medium text-fg">
+                <RevealGroup as="ul" className="space-y-5 text-[15px] font-medium text-fg">
                   {[
                     "1 channel open funds hundreds of calls with zero per-request settlement",
                     "Live mid-stream Ed25519 checkpoints meter the exact token cost",
@@ -420,22 +421,22 @@ export function LandingPage() {
                     "5 Stellar SEP-41 stablecoins (USDC, PYUSD, EURC, USDT0, USDe)",
                     "Non-custodial Soroban channel with trustless close_start() + refund()",
                   ].map((item) => (
-                    <li key={item} className="flex items-start gap-3.5">
+                    <RevealItem as="li" key={item} className="flex items-start gap-3.5">
                       <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-fg">
                         <Check className="h-3 w-3" />
                       </span>
                       <span>{item}</span>
-                    </li>
+                    </RevealItem>
                   ))}
-                </ul>
+                </RevealGroup>
               </div>
-            </div>
+            </Reveal>
           </div>
         </section>
 
         {/* 5. 2-Column Feature Cards — 1:1 replication of image_17d365.png */}
         <section className="mx-auto grid max-w-[1240px] grid-cols-1 gap-6 px-4 pb-16 sm:px-6 md:grid-cols-2">
-          <div className="flex flex-col justify-between rounded-[16px] border border-white/[0.03] bg-[#141517] px-8 py-14 text-center sm:px-12 sm:py-16">
+          <Reveal className="flex flex-col justify-between rounded-[16px] border border-white/[0.03] bg-[#141517] px-8 py-14 text-center sm:px-12 sm:py-16">
             <HubSpokeGraphic />
             <div className="mt-10">
               <h3 className="text-[34px] font-bold leading-[1.1] tracking-[-0.015em] text-[#edeef0] sm:text-[38px]">
@@ -454,9 +455,9 @@ export function LandingPage() {
                 Inspect Channels <ChevronRight className="h-4 w-4" />
               </Link>
             </div>
-          </div>
+          </Reveal>
 
-          <div className="flex flex-col justify-between rounded-[16px] border border-white/[0.05] bg-[#141517] px-8 py-14 text-center sm:px-12 sm:py-16">
+          <Reveal delay={0.12} className="flex flex-col justify-between rounded-[16px] border border-white/[0.05] bg-[#141517] px-8 py-14 text-center sm:px-12 sm:py-16">
             <StackedSettlementCard />
             <div className="mt-10">
               <h3 className="text-[34px] font-bold leading-[1.12] tracking-[-0.015em] text-[#edeef0] sm:text-[38px]">
@@ -475,12 +476,12 @@ export function LandingPage() {
                 View Settlement Protocol <ChevronRight className="h-4 w-4" />
               </Link>
             </div>
-          </div>
+          </Reveal>
         </section>
 
         {/* 6. Full-Width 3-Pane Visual Showcase */}
         <section className="mx-auto max-w-[1240px] px-4 py-14 sm:px-6">
-          <div className="text-center">
+          <Reveal className="text-center">
             <h2 className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[42px]">
               A payment channel in your agent&apos;s hands
             </h2>
@@ -494,9 +495,9 @@ export function LandingPage() {
             >
               Open Playground
             </Link>
-          </div>
+          </Reveal>
 
-          <div className="mt-10 grid grid-cols-1 items-center gap-6 rounded-[16px] border border-white/[0.04] bg-[#141517] p-7 shadow-card sm:p-9 lg:grid-cols-12">
+          <Reveal delay={0.1} className="mt-10 grid grid-cols-1 items-center gap-6 rounded-[16px] border border-white/[0.04] bg-[#141517] p-7 shadow-card sm:p-9 lg:grid-cols-12">
             <div className="space-y-3.5 lg:col-span-4">
               <div className="rounded-[16px] border border-line-subtle bg-well p-4">
                 <div className="flex items-center justify-between">
@@ -558,38 +559,27 @@ export function LandingPage() {
                     <span className="font-mono font-semibold text-fg">17 units</span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
-                    <div className="h-full w-2/3 rounded-full bg-white" />
+                    <motion.div
+                      className="h-full w-2/3 origin-left rounded-full bg-white"
+                      initial={{ scaleX: 0 }}
+                      whileInView={{ scaleX: 1 }}
+                      viewport={{ once: true }}
+                      transition={{ duration: 1.6, ease: "easeOut", delay: 0.3 }}
+                    />
                   </div>
                 </div>
               </div>
             </div>
 
             <div className="rounded-[16px] border border-line-subtle bg-well p-4 lg:col-span-4">
-              <div className="grid grid-cols-2 gap-1 rounded-control bg-surface p-1 text-[12.5px]">
-                <button
-                  type="button"
-                  onClick={() => setInspectorTab("checkpoints")}
-                  className={`rounded-[6px] py-1.5 font-medium transition-colors ${
-                    inspectorTab === "checkpoints"
-                      ? "bg-white text-[#111113]"
-                      : "text-fg-secondary hover:text-fg"
-                  }`}
-                >
-                  Checkpoints
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInspectorTab("settlements")}
-                  className={`rounded-[6px] py-1.5 font-medium transition-colors ${
-                    inspectorTab === "settlements"
-                      ? "bg-white text-[#111113]"
-                      : "text-fg-secondary hover:text-fg"
-                  }`}
-                >
-                  Settlements
-                </button>
-              </div>
-              <div className="mt-4 space-y-3 text-[12.5px]">
+              <Tabs
+                label="Inspector"
+                fill
+                options={[{ id: "checkpoints", label: "Checkpoints" }, { id: "settlements", label: "Settlements" }]}
+                value={inspectorTab}
+                onChange={setInspectorTab}
+              />
+              <TabPanel id={inspectorTab} className="mt-4 space-y-3 text-[12.5px]">
                 {(inspectorTab === "checkpoints"
                   ? [
                       { t: "00:00.14", label: "Prompt metered", val: "32 tokens" },
@@ -617,14 +607,14 @@ export function LandingPage() {
                     <span className="font-mono text-[11.5px] font-medium text-fg-secondary">{row.val}</span>
                   </div>
                 ))}
-              </div>
+              </TabPanel>
             </div>
-          </div>
+          </Reveal>
         </section>
 
         {/* 7. 2-Column Visual Cards: Unilateral Exit Stepper + REAL SVG Observability Chart */}
         <section className="mx-auto grid max-w-[1240px] grid-cols-1 gap-6 px-4 py-12 sm:px-6 md:grid-cols-2">
-          <div className="flex flex-col justify-between rounded-[16px] border border-white/[0.04] bg-[#141517] px-8 py-14 text-center sm:px-12">
+          <Reveal className="flex flex-col justify-between rounded-[16px] border border-white/[0.04] bg-[#141517] px-8 py-14 text-center sm:px-12">
             <div>
               <h3 className="text-[32px] font-bold leading-[1.1] tracking-[-0.015em] text-fg sm:text-[36px]">
                 Trustless unilateral exit
@@ -645,25 +635,25 @@ export function LandingPage() {
               <p className="text-center text-[12px] font-medium text-muted">
                 Unilateral dispute flow
               </p>
-              <div className="mt-4 space-y-2.5">
+              <RevealGroup stagger={0.35} className="mt-4 space-y-2.5">
                 {["1. Start exit", "2. Wait 10 ledgers", "3. Claim refund"].map((step) => (
-                  <div
+                  <RevealItem
                     key={step}
                     className="flex items-center justify-between rounded-control border border-line-subtle bg-surface px-3.5 py-2.5 text-[13px]"
                   >
                     <span className="font-medium text-fg">{step}</span>
                     <CheckCircle2 className="h-4 w-4 text-success" />
-                  </div>
+                  </RevealItem>
                 ))}
-              </div>
+              </RevealGroup>
               <div className="mt-5 flex flex-col items-center gap-1.5 pt-2 text-center">
                 <ShieldCheck className="h-7 w-7 text-success" />
                 <p className="text-[14px] font-semibold text-fg">Unspent balance recovered</p>
               </div>
             </div>
-          </div>
+          </Reveal>
 
-          <div className="flex flex-col justify-between rounded-[16px] border border-white/[0.04] bg-[#141517] px-8 py-14 sm:px-12">
+          <Reveal delay={0.12} className="flex flex-col justify-between rounded-[16px] border border-white/[0.04] bg-[#141517] px-8 py-14 sm:px-12">
             <LatencyAreaChart />
             <div className="mt-8 text-center">
               <h3 className="text-[32px] font-bold leading-[1.1] tracking-[-0.015em] text-fg sm:text-[36px]">
@@ -680,12 +670,12 @@ export function LandingPage() {
                 Open Gateway Overview <ChevronRight className="h-4 w-4" />
               </Link>
             </div>
-          </div>
+          </Reveal>
         </section>
 
         {/* 8. Full-Width Console DAG Workflow Preview */}
         <section className="mx-auto max-w-[1240px] px-4 py-14 sm:px-6">
-          <div className="mb-10 text-center">
+          <Reveal className="mb-10 text-center">
             <h2 className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[42px]">
               Automate channels, metering, and settlement
             </h2>
@@ -699,31 +689,32 @@ export function LandingPage() {
             >
               Open App <ChevronRight className="h-4 w-4" />
             </Link>
-          </div>
-          <ConsoleWorkflowMockup />
+          </Reveal>
+          <Reveal delay={0.1}><ConsoleWorkflowMockup /></Reveal>
         </section>
 
         {/* 9. Bold Stacked Metric Strip */}
         <section className="my-10 border-y border-line-subtle bg-well/50 py-20">
-          <div className="mx-auto max-w-[1240px] space-y-5 px-4 text-center sm:px-6">
-            <p className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
-              {modelCountLabel} live{" "}
+          <RevealGroup stagger={0.18} className="mx-auto max-w-[1240px] space-y-5 px-4 text-center sm:px-6">
+            <RevealItem className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
+              <CountUp text={modelCountLabel} /> live{" "}
               <span className="inline-flex rounded-xl bg-[#182b24] px-3 py-0.5 align-middle text-[22px] text-success sm:text-[28px]">
                 OpenRouter
               </span>{" "}
               models
-            </p>
-            <p className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
+            </RevealItem>
+            <RevealItem className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
               Multi-stablecoin SEP-41 support
-            </p>
-            <p className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
+            </RevealItem>
+            <RevealItem className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
               100% verifiable on Stellar
-            </p>
-          </div>
+            </RevealItem>
+          </RevealGroup>
         </section>
 
         {/* 10. Closing CTA */}
         <section className="mx-auto max-w-[1240px] px-4 py-24 text-center sm:px-6">
+          <Reveal>
           <h2 className="text-[40px] font-bold tracking-[-0.015em] text-fg sm:text-[54px]">
             Stream AI at sub-cent granularity
           </h2>
@@ -745,6 +736,7 @@ export function LandingPage() {
               Read Quickstart
             </Link>
           </div>
+          </Reveal>
         </section>
       </main>
 

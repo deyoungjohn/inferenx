@@ -4,7 +4,6 @@ import {
   Cpu,
   Layers,
   Play,
-  Rocket,
   Settings,
   Shield,
   type LucideIcon,
@@ -17,7 +16,6 @@ export interface NavItem {
 }
 
 export const PRIMARY_NAV: NavItem[] = [
-  { label: "Get started", href: "/app/start", icon: Rocket },
   { label: "Overview", href: "/app", icon: Activity },
   { label: "Playground", href: "/app/playground", icon: Play },
   { label: "Channels", href: "/app/channels", icon: Layers },

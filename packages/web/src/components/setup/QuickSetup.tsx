@@ -3,7 +3,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { buildPrompt } from "../../lib/setup";
 import { CodeBlock } from "./CodeBlock";
-import { Segmented } from "./SetupInstructions";
+import { Reveal } from "../landing/Reveal";
+import { TabPanel, Tabs } from "../ui/Tabs";
 
 const TERMINAL = `npx -y @inferenx/cli open --faucet --network testnet
 npx -y @inferenx/cli chat "Explain payment channels in one sentence."
@@ -15,7 +16,7 @@ export function QuickSetup() {
   return (
     <section className="border-b border-line-subtle">
       <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-start gap-8 px-4 py-16 sm:px-6 lg:grid-cols-12">
-        <div className="lg:col-span-5">
+        <Reveal className="lg:col-span-5">
           <h2 className="text-[30px] font-bold leading-[1.12] tracking-[-0.015em] text-fg sm:text-[36px]">
             Your first paid answer, in three commands
           </h2>
@@ -26,9 +27,9 @@ export function QuickSetup() {
           <Link to="/app/start" className="mt-5 inline-flex items-center gap-1.5 text-[14px] font-medium text-fg underline-offset-4 hover:underline">
             Connect Claude Code, Cursor or your own code <ArrowRight className="h-4 w-4" />
           </Link>
-        </div>
-        <div className="min-w-0 space-y-3 lg:col-span-7">
-          <Segmented
+        </Reveal>
+        <Reveal delay={0.1} className="min-w-0 space-y-3 lg:col-span-7">
+          <Tabs
             label="How to start"
             options={[
               { id: "terminal", label: "Terminal" },
@@ -37,12 +38,18 @@ export function QuickSetup() {
             value={tab}
             onChange={setTab}
           />
-          {tab === "terminal" ? (
-            <CodeBlock title="Terminal" code={TERMINAL} />
-          ) : (
-            <CodeBlock title="Prompt" code={buildPrompt("cli", "testnet")} wrap />
-          )}
-        </div>
+          {/* The terminal block always sets the height, so the page does not move when the tab changes. */}
+          <div className="relative">
+            <div inert={tab !== "terminal"} className={tab === "terminal" ? undefined : "invisible"}>
+              <CodeBlock title="Terminal" code={TERMINAL} />
+            </div>
+            {tab === "prompt" && (
+              <TabPanel id="prompt" className="absolute inset-0">
+                <CodeBlock title="Prompt" code={buildPrompt("cli", "testnet")} wrap fill />
+              </TabPanel>
+            )}
+          </div>
+        </Reveal>
       </div>
     </section>
   );

@@ -67,6 +67,8 @@ export interface DocsPageInfo {
   text: string;
   /** The page as Markdown, for the copy button. */
   markdown: string;
+  /** Where that Markdown is served. */
+  markdownPath: string;
 }
 
 function readPages(): DocsPageInfo[] {
@@ -100,6 +102,8 @@ function readPages(): DocsPageInfo[] {
             .replace(/<\/?[A-Z][^>]*>/g, " ")
             .replace(/```\w*|[|#]|:?---+:?/g, " "),
         ).replace(/\s+/g, " "),
+        // Not index.md: Vercel would serve that for /docs, in place of the app.
+        markdownPath: `docs/${file.replaceAll("\\", "/").replace(/\.mdx$/, "").replace(/^index$/, "introduction")}.md`,
         markdown: `# ${meta.title}\n\n${meta.description}\n\n${body!.trim()}\n`,
       };
     });
@@ -114,9 +118,9 @@ function docsIndex(): Plugin {
     generateBundle() {
       const pages = readPages();
       for (const page of pages) {
-        this.emitFile({ type: "asset", fileName: `docs/${page.slug || "index"}.md`, source: page.markdown });
+        this.emitFile({ type: "asset", fileName: page.markdownPath, source: page.markdown });
       }
-      const list = pages.map((p) => `- [${p.title}](/docs/${p.slug || "index"}.md): ${p.description}`).join("\n");
+      const list = pages.map((p) => `- [${p.title}](/${p.markdownPath}): ${p.description}`).join("\n");
       this.emitFile({ type: "asset", fileName: "docs/llms.txt", source: `# Inferenx documentation\n\n${list}\n` });
     },
   };

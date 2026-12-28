@@ -55,7 +55,7 @@ function DocsNav({ slug, onNavigate }: { slug: string; onNavigate?: () => void }
 
 function CopyPage({ page }: { page: DocsPageInfo }) {
   const [copied, setCopied] = useState(false);
-  const file = `${window.location.origin}/docs/${page.slug || "index"}.md`;
+  const file = `${window.location.origin}/${page.markdownPath}`;
   const question = encodeURIComponent(`Read ${file} and help me with it.`);
   const item = "flex items-center gap-3 rounded-[10px] px-3 py-2 text-[13.5px] text-fg-secondary hover:bg-surface-3 hover:text-fg";
   return (

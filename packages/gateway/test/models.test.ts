@@ -77,5 +77,34 @@ describe("Dynamic OpenRouter ModelCatalog & pricing conversion", () => {
     const model = await catalog.resolveModel("a/tiered");
     expect(model!.inputPriceUnitsPer1M).toBe(3_000_000n);
     expect(model!.outputPriceUnitsPer1M).toBe(12_000_000n);
+    expect(model!.maxPromptTokens).toBeUndefined();
+  });
+
+  it("keeps the normal price when only very long prompts cost more, and limits the prompt", async () => {
+    const pricing = { prompt: "0.000008", completion: "0.00004", overrides: [{ min_prompt_tokens: 272000, prompt: "0.000016", completion: "0.00006" }] };
+    const catalog = new ModelCatalog({ enableLiveOpenRouter: true, fetchImpl: async () => Response.json({ data: [{ id: "a/long", pricing }] }) });
+    const model = await catalog.resolveModel("a/long");
+    expect(model!.inputPriceUnitsPer1M).toBe(80_000_000n);
+    expect(model!.outputPriceUnitsPer1M).toBe(400_000_000n);
+    expect(model!.maxPromptTokens).toBe(136_000);
+  });
+
+  it("offers models that only list a search price, and leaves out what per-token billing cannot cover", async () => {
+    const pricing = { prompt: "0.000002", completion: "0.00001", web_search: "0.01" };
+    const data = [
+      { id: "anthropic/claude-x", pricing: { ...pricing, input_cache_write: "0.0000025" } },
+      { id: "openai/gpt-x", pricing: { ...pricing, input_cache_write: "0.0000025" } },
+      { id: "google/sees-images", pricing: { ...pricing, image: "0.000002" } },
+      { id: "google/dear-images", pricing: { ...pricing, image: "0.000003" } },
+      { id: "google/draws", pricing, architecture: { output_modalities: ["image", "text"] } },
+      { id: "perplexity/sonar", pricing },
+      { id: "openai/gpt-x:batch", pricing },
+      { id: "google/per-request", pricing: { ...pricing, request: "0.04" } },
+    ];
+    const catalog = new ModelCatalog({ enableLiveOpenRouter: true, fetchImpl: async () => Response.json({ data }) });
+    const models = await catalog.listModels();
+    expect(models.map((m) => m.id)).toEqual(["anthropic/claude-x", "openai/gpt-x", "google/sees-images"]);
+    // Claude stores a prompt only when asked to, which our API does not pass on. OpenAI does it always.
+    expect(models.map((m) => m.inputPriceUnitsPer1M)).toEqual([20_000_000n, 25_000_000n, 20_000_000n]);
   });
 });

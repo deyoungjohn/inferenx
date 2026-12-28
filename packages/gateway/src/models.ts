@@ -11,6 +11,8 @@ export interface InternalModelConfig {
   reasonsByDefault?: boolean;
   /** The provider charges more for audio than for text. We bill one input price, so audio is refused. */
   audioCostsMore?: boolean;
+  /** Longer prompts, in our own estimate, are refused, because the provider charges more for them. */
+  maxPromptTokens?: number;
 }
 
 /**
@@ -27,6 +29,12 @@ export const FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M = 200_000n;
  * explicitly denied to prevent Mainnet pricing arbitrage.
  */
 export const DENIED_DYNAMIC_MODEL_IDS = new Set<string>(["openrouter/auto"]);
+
+/** From here on, a price for long prompts is not worth charging everyone for. */
+const LONG_PROMPT_TOKENS = 100_000;
+
+/** Batch models only work through OpenRouter's Batch API. The others search the web by themselves, for a fee per search. */
+const DENIED_MODEL_PATTERN = /:batch$|:online$|^perplexity\/|search|deep-research/;
 
 /**
  * Used only while OpenRouter's own list cannot be read, because models are retired without notice.
@@ -74,8 +82,7 @@ function parseNonNegativePriceNumber(raw: string | number | undefined): number |
 }
 
 /**
- * Returns true if an optional non-token OpenRouter surcharge field (`request`, `image`,
- * `web_search`, `internal_reasoning`) is strictly positive or negative/variable.
+ * Returns true if an optional non-token OpenRouter surcharge field is strictly positive or negative/variable.
  */
 function hasUnsupportedSurcharge(raw: string | number | undefined): boolean {
   if (raw === undefined || raw === null) return false;
@@ -184,6 +191,7 @@ interface OpenRouterModelsResponse {
   data?: Array<{
     id?: string;
     context_length?: number;
+    architecture?: { output_modalities?: string[] };
     reasoning?: { mandatory?: boolean; default_enabled?: boolean } | null;
     pricing?: {
       prompt?: string | number;
@@ -192,9 +200,10 @@ interface OpenRouterModelsResponse {
       image?: string | number;
       audio?: string | number;
       /** Other prices for long prompts, or at some times of the day. */
-      overrides?: Array<{ prompt?: string | number; completion?: string | number }>;
+      overrides?: Array<{ min_prompt_tokens?: number; prompt?: string | number; completion?: string | number; input_cache_write?: string | number }>;
       web_search?: string | number;
       internal_reasoning?: string | number;
+      input_cache_write?: string | number;
     };
   }>;
 }
@@ -245,24 +254,33 @@ export class ModelCatalog {
       for (const item of json.data) {
         if (!item?.id) continue;
         // R4-2: Exclude dynamic/variable-rate routers and models with negative or unparseable prices
-        if (DENIED_DYNAMIC_MODEL_IDS.has(item.id)) continue;
+        if (DENIED_DYNAMIC_MODEL_IDS.has(item.id) || DENIED_MODEL_PATTERN.test(item.id)) continue;
+        // Images and videos that a chat model draws have a price of their own.
+        if (item.architecture?.output_modalities?.some((kind) => kind === "image" || kind === "video")) continue;
         const promptNum = parseNonNegativePriceNumber(item.pricing?.prompt);
         const completionNum = parseNonNegativePriceNumber(item.pricing?.completion);
         if (promptNum === null || completionNum === null) continue;
-        // R4-2: Exclude models with non-token surcharges not accounted for in per-token billing
-        if (
-          hasUnsupportedSurcharge(item.pricing?.request) ||
-          hasUnsupportedSurcharge(item.pricing?.image) ||
-          hasUnsupportedSurcharge(item.pricing?.web_search)
-        ) {
+        // R4-2: Exclude models with surcharges not accounted for in per-token billing. A `web_search` price
+        // is none: requests can only bring their own functions as tools, so nothing here can start a search.
+        const imageNum = parseNonNegativePriceNumber(item.pricing?.image ?? 0);
+        if (hasUnsupportedSurcharge(item.pricing?.request) || imageNum === null || imageNum > promptNum) {
           continue;
         }
 
         let inputPrice: bigint;
         let outputPrice: bigint;
+        let maxPromptTokens: number | undefined;
         try {
-          // We offer one price per model, so it has to be the highest that can apply.
-          const tiers = [item.pricing, ...(Array.isArray(item.pricing?.overrides) ? item.pricing.overrides : [])];
+          // We offer one price per model, so it has to be the highest that can apply. A higher price for
+          // very long prompts is left out, and such prompts are refused.
+          const all = Array.isArray(item.pricing?.overrides) ? item.pricing.overrides : [];
+          const forLong = all.filter((tier) => (tier.min_prompt_tokens ?? 0) >= LONG_PROMPT_TOKENS);
+          const overrides = all.filter((tier) => !forLong.includes(tier));
+          // Half, because the provider may count more tokens than we estimate.
+          if (forLong.length > 0) maxPromptTokens = Math.floor(Math.min(...forLong.map((tier) => tier.min_prompt_tokens!)) / 2);
+          // OpenAI stores prompts by itself since GPT-5.6, and charges more for a prompt that it stores.
+          const stored = /^~?openai\//.test(item.id) ? [item.pricing, ...overrides].map((tier) => ({ prompt: tier?.input_cache_write })) : [];
+          const tiers: Array<{ prompt?: string | number; completion?: string | number } | undefined> = [item.pricing, ...stored, ...overrides];
           const highest = (field: "prompt" | "completion", floor: bigint) =>
             tiers
               .map((tier) => usdPerTokenToUnitsPer1M(tier?.[field], floor, this.markupBps))
@@ -297,6 +315,7 @@ export class ModelCatalog {
           inputPriceUnitsPer1M: inputPrice,
           outputPriceUnitsPer1M: outputPrice,
           supportsStreaming: true,
+          ...(maxPromptTokens ? { maxPromptTokens } : {}),
           audioCostsMore: (parseNonNegativePriceNumber(item.pricing?.audio) ?? 0) > promptNum,
           reasonsByDefault: Boolean(
             item.reasoning?.mandatory || item.reasoning?.default_enabled,

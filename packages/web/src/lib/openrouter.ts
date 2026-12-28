@@ -1,3 +1,5 @@
+import { fetchGatewayModels, getGatewayUrl } from "./gateway";
+
 export interface OpenRouterModel {
   id: string;
   name: string;
@@ -144,6 +146,25 @@ let cachedModels: OpenRouterModel[] | null = null;
  * Mirrors https://openrouter.ai/models?max_price=0 when filtered by `onlyFree`.
  */
 export async function fetchLiveOpenRouterModels(onlyFree: boolean): Promise<OpenRouterModel[]> {
+  const [all, offered] = await Promise.all([
+    loadOpenRouterModels(),
+    fetchGatewayModels(getGatewayUrl(onlyFree ? "testnet" : "mainnet")).catch(() => []),
+  ]);
+  // OpenRouter knows the names. What is on offer, and at which price, is up to our gateway.
+  const prices = new Map(offered.map((m) => [m.id, m]));
+  const list =
+    prices.size === 0
+      ? all
+      : all.flatMap((m) => {
+          const price = prices.get(m.id);
+          if (!price) return [];
+          if (m.isFree) return [m];
+          return [{ ...m, inputPriceUsdPer1M: Number(price.inputPriceUsdPer1M).toFixed(2), outputPriceUsdPer1M: Number(price.outputPriceUsdPer1M).toFixed(2) }];
+        });
+  return onlyFree ? list.filter((m) => m.isFree) : list;
+}
+
+async function loadOpenRouterModels(): Promise<OpenRouterModel[]> {
   if (!cachedModels) {
     try {
       const res = await fetch(OPENROUTER_MODELS_API);
@@ -222,6 +243,5 @@ export async function fetchLiveOpenRouterModels(onlyFree: boolean): Promise<Open
     }
   }
 
-  const list = cachedModels ?? FALLBACK_FREE_MODELS;
-  return onlyFree ? list.filter((m) => m.isFree) : list;
+  return cachedModels ?? FALLBACK_FREE_MODELS;
 }

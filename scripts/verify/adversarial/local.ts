@@ -1065,6 +1065,27 @@ export const localChecks: Array<Check<Code>> = [
       return "audio is refused before anything is billed; text, and audio at the text price, go through";
     },
   },
+  {
+    id: "G24",
+    area: "Gateway",
+    title: "A request cannot start a paid web search",
+    seenIn: "0.1.13",
+    bug: "OpenRouter's own tools were passed on, so anyone could search the web at the gateway's expense",
+    run: async (code) => {
+      const h = await local(code);
+      const ask = async (tool: Record<string, unknown>) => {
+        const body = JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "hi" }], tools: [tool] });
+        const res = await h.app.request("/v1/chat/completions", h.signed("/v1/chat/completions", body));
+        return ((await res.json()) as { error?: string }).error;
+      };
+      for (const type of ["openrouter:web_search", "web_search", "openrouter:web_fetch"]) {
+        const error = await ask({ type });
+        must(error === "TOOL_NOT_SUPPORTED", `${type} was passed on (${error ?? "answered"})`);
+      }
+      must((await ask({ type: "function", function: { name: "add", parameters: {} } })) !== "TOOL_NOT_SUPPORTED", "the caller's own function was refused");
+      return "server tools are refused, the caller's own functions go through";
+    },
+  },
   // ---------------------------------------------------------------- SDK
   {
     id: "S01",

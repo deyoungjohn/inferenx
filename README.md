@@ -2,7 +2,7 @@
 
 **Pay-per-token AI inference over Stellar Soroban MPP payment channels (`@stellar/mpp/channel`), policy-enforced Agent Wallet smart accounts, and a universal Stellar CLI checkout plugin.**
 
-Inferenx enables autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, Python, headless scripts) to pay for 480+ text, vision, audio, video, and image models without credit cards, API keys, or KYC accounts: an agent opens one Soroban payment channel (optionally gasless via native Stellar Fee-Bumped `Factory::open` for 0-XLM USDC agents), streams tokens over zero-gas mid-stream Ed25519 checkpoints (`event: mpp_checkpoint`), pays exact 7-decimal `BigInt` costs with verifiable Ed25519 receipts, and retains non-custodial unilateral exit (`close_start()` + `refund()`).
+Inferenx enables autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, Python, headless scripts) to pay for 340+ text, vision, audio, video, and image models without credit cards, API keys, or KYC accounts: an agent opens one Soroban payment channel (optionally gasless via native Stellar Fee-Bumped `Factory::open` for 0-XLM USDC agents), streams tokens over zero-gas mid-stream Ed25519 checkpoints (`event: mpp_checkpoint`), pays exact 7-decimal `BigInt` costs with verifiable Ed25519 receipts, and retains non-custodial unilateral exit (`close_start()` + `refund()`).
 
 > **Experimental Contract Disclosure:** Stellar's `one-way-channel` Soroban contract (`stellar-experimental/one-way-channel`) and `AgentWallet` smart account are experimental and unaudited. Mainnet channel deposits are capped by default (`MAX_CHANNEL_DEPOSIT_UNITS`) for user safety, and full Testnet parity is provided for zero-risk evaluation.
 
@@ -35,7 +35,7 @@ Inferenx enables autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, Python, he
 ## Core Capabilities
 
 ### 1. Streaming Pay-Per-Token MPP Payment Channels
-- **Mode A SSE Mid-Stream Checkpoints:** Zero-gas off-chain Ed25519 voucher increments mid-stream (`event: mpp_checkpoint`), paying exact 7-decimal `BigInt` token & image costs across 480+ models.
+- **Mode A SSE Mid-Stream Checkpoints:** Zero-gas off-chain Ed25519 voucher increments mid-stream (`event: mpp_checkpoint`), paying exact 7-decimal `BigInt` token & image costs across 340+ models.
 - **Zero-XLM-Gas Onboarding:** Native Stellar Fee-Bumped `Factory::open` (`POST /v1/channels/sponsor-open`) lets agents holding USDC with `0` spendable XLM open channels seamlessly.
 - **Non-Custodial Unilateral Exit:** Funders can always reclaim unspent funds on-chain via `close_start()` + `refund()` if a gateway ever goes offline.
 
@@ -221,7 +221,7 @@ It creates its own Stellar account and accepts every asset. If `OPENROUTER_API_K
 ```bash
 pnpm run e2e:live --testnet          # one small agent: open, work, settle, close (30 seconds)
 pnpm adversarial                     # adversarial suite: every bug we fixed, repeated
-pnpm adversarial --before            # the same checks on the old code: 54 bugs show up
+pnpm adversarial --before            # the same checks on the old code: 55 bugs show up
 pnpm run verify:threats --testnet    # attacks on the deployed gateway
 pnpm run verify --testnet --only features    # every CLI command, every asset, AI SDK, OpenAI, A2A
 pnpm run verify:dispute --testnet    # images, and a refund without the gateway

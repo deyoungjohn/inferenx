@@ -1468,6 +1468,18 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
+    // OpenRouter runs tools of its own, such as a paid web search. Only the caller's functions are passed on.
+    const foreignTool = body.tools?.find((tool) => tool.type !== "function");
+    if (foreignTool) {
+      return c.json(
+        {
+          error: "TOOL_NOT_SUPPORTED",
+          message: `Only tools of type "function" are accepted, not "${String(foreignTool.type).slice(0, 60)}".`,
+        },
+        400,
+      );
+    }
+
     const hasAudio = body.messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "input_audio"));
     if (model.audioCostsMore && hasAudio) {
       return c.json(
@@ -1494,6 +1506,15 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     const promptTokensEstimate =
       estimateMessagesPromptTokens(body.messages) +
       (body.tools ? estimatePromptTextTokens(JSON.stringify(body.tools)) : 0);
+    if (model.maxPromptTokens && promptTokensEstimate > model.maxPromptTokens) {
+      return c.json(
+        {
+          error: "PROMPT_TOO_LONG",
+          message: `This gateway accepts prompts of up to about ${model.maxPromptTokens.toLocaleString("en-US")} tokens for ${model.id}, because its provider charges more for longer ones.`,
+        },
+        400,
+      );
+    }
     const initialWindowTokens =
       mode === "stream-checkpoint" && body.stream
         ? Math.min(effectiveMaxTokens, metering.checkpointIntervalTokens)

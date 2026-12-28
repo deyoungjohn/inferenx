@@ -5,7 +5,7 @@ import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
 import { Pagination } from "../../components/ui/Pagination";
-import { isFirstVisit, isOnboardingDone } from "../../lib/onboarding";
+import { isFirstVisit } from "../../lib/onboarding";
 import {
   type GatewayStatsResponse,
   fetchGatewayStats,
@@ -104,23 +104,6 @@ export function OverviewPage() {
           </>
         }
       />
-
-      {!isOnboardingDone() && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-line-subtle bg-surface px-5 py-4">
-          <div>
-            <p className="text-[13.5px] font-semibold text-fg">Set up your first agent</p>
-            <p className="mt-1 text-[12.5px] text-fg-secondary">
-              Copy a command or a prompt, and see your agent make its first paid request.
-            </p>
-          </div>
-          <Link
-            to="/app/start"
-            className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
-          >
-            Continue setup
-          </Link>
-        </div>
-      )}
 
       {/* Borderless horizontal summary strip — strictly scoped to connected address/channel */}
       <div className="grid grid-cols-1 gap-6 border-b border-line-subtle pb-5 sm:grid-cols-3">

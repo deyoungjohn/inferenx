@@ -34,13 +34,7 @@
   --border-default: #26292e;
   --border-secondary: #1e2024;
 
-  /* Expo.dev Accent & Functional Scales */
-  --blue-3: #0d2847;
-  --blue-7: #205d9e;
-  --blue-9: #0090ff;
-  --blue-10: #3b9eff;
-  --blue-11: #70b8ff;
-
+  /* Functional scales, for status and errors only */
   --green-3: #132d21;
   --green-7: #28684a;
   --green-9: #30a46c;
@@ -232,13 +226,40 @@
   animation: arcOrbit 28s linear infinite;
 }
 
+/* Thin scroll bars, and none at all. Firefox has no width setting other than "thin". */
+.thin-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
+.thin-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.thin-scrollbar::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--slate-5); }
+.thin-scrollbar:hover::-webkit-scrollbar-thumb { background: var(--slate-7); }
+@supports not selector(::-webkit-scrollbar) {
+  .thin-scrollbar { scrollbar-width: thin; scrollbar-color: var(--slate-5) transparent; }
+}
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* Landing page: slow, endless motion. Everything else moves once, when it is scrolled into view. */
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+@keyframes float-y { 50% { transform: translateY(-7px); } }
+@keyframes ping-soft { 70%, 100% { opacity: 0; transform: scale(2.6); } }
+@keyframes flow-dash { to { stroke-dashoffset: -24; } }
+@keyframes flow-x { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.spin-slow { transform-origin: center; animation: spin-slow 90s linear infinite; }
+.spin-slow-back { transform-origin: center; animation: spin-slow 140s linear infinite reverse; }
+.float-y { animation: float-y 6s ease-in-out infinite; }
+.ping-soft { animation: ping-soft 2.4s cubic-bezier(0, 0, 0.2, 1) infinite; }
+.flow-dash { stroke-dasharray: 3 9; animation: flow-dash 1.2s linear infinite; }
+.flow-x { animation: flow-x 1.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .spin-slow, .spin-slow-back, .float-y, .ping-soft, .flow-dash, .flow-x { animation: none; }
+}
+
 /* Documentation pages (/docs) */
 @layer components {
   .docs-prose { font-size: 16px; line-height: 28px; color: var(--slate-11); }
   .docs-prose :is(p, ul) { margin: 20px 0; }
   .docs-prose > :first-child, .docs-callout > div > :first-child, .docs-accordion > :first-child { margin-top: 0; }
   .docs-callout > div > :last-child { margin-bottom: 0; }
-  .docs-prose :is(h2, h3) { scroll-margin-top: 136px; color: var(--slate-12); }
+  .docs-prose :is(h2, h3) { scroll-margin-top: 144px; color: var(--slate-12); }
   .docs-prose h2 { margin: 48px 0 16px; font-size: 24px; line-height: 32px; letter-spacing: -0.02em; }
   .docs-prose h3 { margin: 32px 0 12px; font-size: 20px; line-height: 28px; }
   .docs-prose strong { font-weight: 600; color: var(--slate-12); }

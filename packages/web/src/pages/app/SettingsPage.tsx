@@ -1,5 +1,6 @@
 import { ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
@@ -97,6 +98,20 @@ export function SettingsPage() {
               No session currently stored in this browser.
             </p>
           )}
+        </SectionCard>
+
+        <SectionCard className="lg:col-span-12" title="Setup guide">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <p className="text-[12.5px] text-fg-secondary">
+              Connect a coding agent, the terminal or your own code to Inferenx, with commands and prompts to copy.
+            </p>
+            <Link
+              to="/app/start"
+              className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+            >
+              Open setup guide
+            </Link>
+          </div>
         </SectionCard>
       </div>
     </div>

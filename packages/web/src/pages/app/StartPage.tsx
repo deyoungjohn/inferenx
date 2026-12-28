@@ -3,7 +3,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Keypair } from "@stellar/stellar-sdk";
 import { CodeBlock } from "../../components/setup/CodeBlock";
-import { Segmented, SetupInstructions } from "../../components/setup/SetupInstructions";
+import { SetupInstructions } from "../../components/setup/SetupInstructions";
+import { Tabs } from "../../components/ui/Tabs";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { cn } from "../../lib/cn";
@@ -14,7 +15,7 @@ import {
   openChannelInBrowser,
   shortenAddress,
 } from "../../lib/gateway";
-import { finishOnboarding, startOnboarding } from "../../lib/onboarding";
+import { startOnboarding } from "../../lib/onboarding";
 import { CHAT_MODELS, type MethodId, SETUP_METHODS, buildPrompt } from "../../lib/setup";
 import { claimTestnetFaucet, extractWalletErrorMessage } from "../../lib/wallets";
 
@@ -78,7 +79,6 @@ export function StartPage() {
         const next = await fetchChannelStatus(watchedId, gatewayUrl);
         if (stopped) return;
         setStatus(next);
-        if (next.tokensMetered > 0) finishOnboarding();
       } catch {
         // The channel may not be registered yet. Ask again.
       }
@@ -131,7 +131,7 @@ export function StartPage() {
         title="Set up your first agent"
         description="Three steps, about two minutes. No account and no API key."
         actions={
-          <Segmented
+          <Tabs
             label="Network"
             options={[
               { id: "testnet", label: "Testnet, free" },
@@ -172,7 +172,7 @@ export function StartPage() {
         </Step>
 
         <Step number={2} title="Set it up" done={Boolean(current)}>
-          <Segmented
+          <Tabs
             label="Who does the setup"
             options={[
               { id: "prompt", label: "Ask a coding agent to do it" },
@@ -319,7 +319,7 @@ export function StartPage() {
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line-subtle pt-5 text-[13px] font-medium text-fg-secondary">
         <Link to={selected.docs} className="hover:text-fg">Guide for this method</Link>
         <Link to="/app/playground" className="hover:text-fg">Try a model in the browser</Link>
-        <Link to="/app" className="hover:text-fg" onClick={finishOnboarding}>Skip for now</Link>
+        <Link to="/app" className="hover:text-fg">Skip for now</Link>
       </div>
     </div>
   );

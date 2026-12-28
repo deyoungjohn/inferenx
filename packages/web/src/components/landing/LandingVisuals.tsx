@@ -1,3 +1,5 @@
+import { motion, useReducedMotion } from "motion/react";
+import { RevealGroup, RevealItem } from "./Reveal";
 import {
   Check,
   CheckCircle2,
@@ -77,6 +79,7 @@ export function HeroStarburst() {
   return (
     <div className="relative flex h-[290px] w-[290px] items-center justify-center sm:h-[320px] sm:w-[320px]">
       <svg viewBox="0 0 300 300" className="absolute inset-0 h-full w-full" aria-hidden="true">
+        <g className="spin-slow">
         {rays.map((r) => (
           <line
             key={r.i}
@@ -91,6 +94,8 @@ export function HeroStarburst() {
             strokeDasharray={r.i % 4 === 0 ? "4 6" : "2 5"}
           />
         ))}
+        </g>
+        <g className="spin-slow-back">
         {dots.map((d) => (
           <circle
             key={d.i}
@@ -101,8 +106,9 @@ export function HeroStarburst() {
             fillOpacity={d.opacity}
           />
         ))}
+        </g>
       </svg>
-      <div className="relative flex h-[108px] w-[108px] items-center justify-center rounded-[16px] border border-white/15 bg-black p-1 shadow-[0_18px_48px_rgba(0,0,0,0.65)]">
+      <div className="float-y relative flex h-[108px] w-[108px] items-center justify-center rounded-[16px] border border-white/15 bg-black p-1 shadow-[0_18px_48px_rgba(0,0,0,0.65)]">
         <img
           src={inferenxLogoSvg}
           alt="Inferenx"
@@ -240,161 +246,17 @@ export function StablecoinArcMarquee() {
   );
 }
 
-/**
- * Floating vertical isometric layered glass-pane blueprint matching expo.dev's
- * "Building blocks for agentic workflows" graphic (image_17660c.png).
- */
-export function IsometricWorkflowGraphic({ activeStage }: { activeStage: string }) {
-  const stageIdx =
-    activeStage === "open" ? 0 : activeStage === "stream" ? 1 : activeStage === "settle" ? 2 : 3;
-
-  return (
-    <div className="relative flex w-full items-center justify-center py-2">
-      <svg
-        viewBox="0 0 460 440"
-        className="h-auto w-full max-w-[440px]"
-        fill="none"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id="paneBack" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#32353b" stopOpacity="0.58" />
-            <stop offset="100%" stopColor="#1b1d20" stopOpacity="0.4" />
-          </linearGradient>
-          <linearGradient id="spotlightCard" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#0d2847" stopOpacity="0.45" />
-            <stop offset="72%" stopColor="#1c2c42" stopOpacity="0.72" />
-            <stop offset="92%" stopColor="#dbeafe" stopOpacity="0.95" />
-            <stop offset="100%" stopColor="#93c5fd" stopOpacity="0.55" />
-          </linearGradient>
-          <linearGradient id="cubeTop" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#26292e" />
-            <stop offset="100%" stopColor="#1c1e22" />
-          </linearGradient>
-          <linearGradient id="cubeRight" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#696e77" />
-            <stop offset="100%" stopColor="#43484e" />
-          </linearGradient>
-        </defs>
-
-        <g transform="translate(228, 36) skewY(28)">
-          <rect
-            x="0"
-            y="0"
-            width="148"
-            height="252"
-            rx="28"
-            fill="url(#paneBack)"
-            stroke={stageIdx === 3 ? "#60a5fa" : "#5a6169"}
-            strokeWidth={stageIdx === 3 ? "1.6" : "1.1"}
-          />
-        </g>
-
-        <g transform="translate(152, 62) skewY(28)">
-          <rect
-            x="0"
-            y="0"
-            width="148"
-            height="252"
-            rx="28"
-            fill="#141517"
-            fillOpacity="0.55"
-            stroke={stageIdx === 1 || stageIdx === 2 ? "#60a5fa" : "#3b9eff"}
-            strokeWidth={stageIdx === 1 || stageIdx === 2 ? "1.8" : "1.35"}
-          />
-          <rect
-            x="44"
-            y="18"
-            width="60"
-            height="16"
-            rx="8"
-            fill="#141517"
-            stroke="#3b9eff"
-            strokeWidth="1.2"
-          />
-        </g>
-
-        <g transform="translate(78, 96) skewY(28)">
-          <rect
-            x="0"
-            y="0"
-            width="148"
-            height="252"
-            rx="28"
-            fill="none"
-            stroke={stageIdx === 0 ? "#70b8ff" : "#3b9eff"}
-            strokeWidth={stageIdx === 0 ? "1.6" : "1.2"}
-            strokeDasharray="6 6"
-          />
-        </g>
-
-        <g transform={`translate(182, ${166 + (stageIdx === 2 ? -10 : 0)})`}>
-          <polygon
-            points="52,0 104,28 52,56 0,28"
-            fill="url(#cubeTop)"
-            stroke="#edeef0"
-            strokeWidth="1.2"
-          />
-          <polygon
-            points="0,28 52,56 52,114 0,86"
-            fill="#191b1f"
-            stroke="#edeef0"
-            strokeWidth="1.2"
-          />
-          <polygon
-            points="52,56 104,28 104,86 52,114"
-            fill="url(#cubeRight)"
-            stroke="#edeef0"
-            strokeWidth="1.2"
-          />
-        </g>
-
-        <g transform="translate(86, 224) skewY(28)">
-          <rect
-            x="0"
-            y="0"
-            width="130"
-            height="72"
-            rx="16"
-            fill="url(#spotlightCard)"
-            stroke="#70b8ff"
-            strokeWidth="1.35"
-          />
-        </g>
-
-        <circle cx="182" cy="296" r="18" fill="#60a5fa" />
-        <line
-          x1="168"
-          y1="286"
-          x2="112"
-          y2="342"
-          stroke="#70b8ff"
-          strokeWidth="1.2"
-          strokeDasharray="4 4"
-        />
-        <line
-          x1="184"
-          y1="312"
-          x2="122"
-          y2="356"
-          stroke="#70b8ff"
-          strokeWidth="1.2"
-          strokeDasharray="4 4"
-        />
-
-        <polygon points="104,358 144,378 104,398 64,378" fill="#232529" />
-        <circle cx="104" cy="348" r="22" fill="#f3f4f6" />
-        <rect x="103" y="343" width="6" height="2" rx="1" fill="#111113" />
-        <rect x="113" y="343" width="6" height="2" rx="1" fill="#111113" />
-      </svg>
-    </div>
-  );
-}
+const HUB_LINES = [
+  "M170 0 C170 42, 166 52, 62 66 C48 68, 44 74, 44 84",
+  "M170 0 V84",
+  "M170 0 C170 42, 174 52, 278 66 C292 68, 296 74, 296 84",
+];
 
 /**
  * 1:1 replication of left card visual from image_17d365.png using user's inferenx.svg.
  */
 export function HubSpokeGraphic() {
+  const reduce = useReducedMotion();
   return (
     <div className="flex flex-col items-center pt-2 pb-4">
       <div className="flex h-[96px] w-[96px] items-center justify-center overflow-hidden rounded-[16px] bg-[#000000] shadow-[0_14px_34px_rgba(0,0,0,0.55)]">
@@ -407,17 +269,20 @@ export function HubSpokeGraphic() {
         fill="none"
         aria-hidden="true"
       >
-        <path
-          d="M170 0 C170 42, 166 52, 62 66 C48 68, 44 74, 44 84"
-          stroke="#2c2f34"
-          strokeWidth="1.25"
-        />
-        <path d="M170 0 V84" stroke="#2c2f34" strokeWidth="1.25" />
-        <path
-          d="M170 0 C170 42, 174 52, 278 66 C292 68, 296 74, 296 84"
-          stroke="#2c2f34"
-          strokeWidth="1.25"
-        />
+        {HUB_LINES.map((d, i) => (
+          <g key={d}>
+            <motion.path
+              d={d}
+              stroke="#2c2f34"
+              strokeWidth="1.25"
+              initial={reduce ? false : { pathLength: 0 }}
+              whileInView={{ pathLength: 1 }}
+              viewport={{ once: true }}
+              transition={{ duration: 1, ease: "easeInOut", delay: 0.2 + i * 0.12 }}
+            />
+            <path d={d} stroke="#b0b4ba" strokeOpacity="0.55" strokeWidth="1.25" strokeLinecap="round" className="flow-dash" />
+          </g>
+        ))}
       </svg>
 
       <div className="grid w-full max-w-[340px] grid-cols-3 place-items-center gap-4">
@@ -446,8 +311,8 @@ export function HubSpokeGraphic() {
  */
 export function StackedSettlementCard() {
   return (
-    <div className="mx-auto flex w-full max-w-[390px] flex-col items-center pt-6 pb-8">
-      <div className="z-0 -mb-3 flex w-[88%] items-center justify-between rounded-t-[12px] border border-b-0 border-white/[0.06] bg-[#1e2023] px-4 pt-3 pb-6">
+    <RevealGroup stagger={0.25} className="mx-auto flex w-full max-w-[390px] flex-col items-center pt-6 pb-8">
+      <RevealItem className="z-0 -mb-3 flex w-[88%] items-center justify-between rounded-t-[12px] border border-b-0 border-white/[0.06] bg-[#1e2023] px-4 pt-3 pb-6">
         <div className="flex items-center gap-2 text-[12.5px]">
           <GitBranch className="h-3.5 w-3.5 text-[#777b84]" />
           <span className="font-medium text-[#b0b4ba]">Channel settles</span>
@@ -459,9 +324,9 @@ export function StackedSettlementCard() {
             Settles
           </span>
         </div>
-      </div>
+      </RevealItem>
 
-      <div className="z-10 w-full rounded-[12px] border border-white/[0.08] bg-[#050506] p-5 text-left shadow-[0_22px_48px_rgba(0,0,0,0.72)]">
+      <RevealItem className="z-10 w-full rounded-[12px] border border-white/[0.08] bg-[#050506] p-5 text-left shadow-[0_22px_48px_rgba(0,0,0,0.72)]">
         <div className="flex items-center gap-2.5 text-[15px] font-semibold text-white">
           <Layers className="h-4 w-4 text-white" />
           <span>Incremental settlement</span>
@@ -486,8 +351,8 @@ export function StackedSettlementCard() {
             </span>
           </div>
         </div>
-      </div>
-    </div>
+      </RevealItem>
+    </RevealGroup>
   );
 }
 
@@ -495,6 +360,7 @@ export function StackedSettlementCard() {
  * Real SVG area chart matching expo.dev's "Built-in monitoring and observability" card.
  */
 export function LatencyAreaChart() {
+  const reduce = useReducedMotion();
   // Lower Y = higher latency; curve trends downward left-to-right to match "-0.18ms" improvement
   const points = [
     [0, 28],
@@ -545,8 +411,19 @@ export function LatencyAreaChart() {
               strokeWidth="1"
             />
           ))}
-          <path d={areaPath} fill="url(#latencyGreen)" />
-          <path
+          <motion.path
+            d={areaPath}
+            fill="url(#latencyGreen)"
+            initial={reduce ? false : { opacity: 0 }}
+            whileInView={{ opacity: 1 }}
+            viewport={{ once: true, amount: 0.5 }}
+            transition={{ duration: 0.8, delay: 0.9 }}
+          />
+          <motion.path
+            initial={reduce ? false : { pathLength: 0 }}
+            whileInView={{ pathLength: 1 }}
+            viewport={{ once: true, amount: 0.5 }}
+            transition={{ duration: 1.6, ease: "easeInOut" }}
             d={linePath}
             fill="none"
             stroke="#3dd68c"
@@ -554,6 +431,7 @@ export function LatencyAreaChart() {
             strokeLinecap="round"
             strokeLinejoin="round"
           />
+          <circle cx="380" cy="74" r="3.5" fill="#3dd68c" className="ping-soft" style={{ transformOrigin: "380px 74px" }} />
           <circle cx="380" cy="74" r="3.5" fill="#3dd68c" />
         </svg>
         <div className="text-caption mt-1 flex justify-between text-[10.5px] text-muted">
@@ -645,14 +523,14 @@ export function ConsoleWorkflowMockup() {
             </span>
           </div>
 
-          <div className="mt-7 grid grid-cols-1 items-center gap-4 sm:grid-cols-4">
+          <RevealGroup stagger={0.22} className="mt-7 grid grid-cols-1 items-center gap-4 sm:grid-cols-4">
             {[
               { title: "Open channel", sub: "$10.00 locked", time: "4.2s", monoTitle: false },
               { title: "Mode A Stream", sub: "96 tokens · 17 units", time: "0.82ms", monoTitle: false },
               { title: "Channel::settle", sub: "Incremental claim", time: "4.2s", monoTitle: true },
               { title: "Close / Refund", sub: "Non-custodial exit", time: "10 ledgers", monoTitle: false },
             ].map((node, idx) => (
-              <div key={node.title} className="relative">
+              <RevealItem key={node.title} className="relative">
                 <div className="rounded-[10px] border border-line bg-well p-4">
                   <span className={`inline-flex items-center gap-1.5 text-[13px] font-semibold text-fg ${node.monoTitle ? "font-mono" : ""}`}>
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
@@ -666,12 +544,14 @@ export function ConsoleWorkflowMockup() {
                 {idx < 3 && (
                   <div
                     aria-hidden
-                    className="hidden sm:block absolute top-1/2 -right-4 h-[1.5px] w-4 bg-line"
-                  />
+                    className="absolute top-1/2 -right-4 hidden h-[1.5px] w-4 overflow-hidden bg-line sm:block"
+                  >
+                    <span className="flow-x block h-full w-full bg-fg" />
+                  </div>
                 )}
-              </div>
+              </RevealItem>
             ))}
-          </div>
+          </RevealGroup>
         </div>
       </div>
     </div>

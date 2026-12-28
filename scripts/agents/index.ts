@@ -5,7 +5,7 @@
  *   pnpm run agents               on Testnet, funds itself
  *   pnpm run agents --mainnet     prints an address and waits for you to fund it
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyst } from "./analyst.js";
@@ -19,6 +19,7 @@ const HELP = `Usage: pnpm run agents [options]
   --mainnet          Prints an address and waits until you send 5 XLM. What is not spent goes
                      back. Set INFERENX_FUNDER_SECRET to fund it from your own key instead.
   --ask-for-funds    On Testnet, wait for money as on Mainnet, to rehearse a Mainnet run
+  --collect          Only get back money that a stopped run left behind
   --only <name>      Run only "engineer" or "analyst"
   --return-to <G...> Where the rest of the money goes (default: whoever sent it)
   --model <id>       Use this model for everything
@@ -37,7 +38,7 @@ const values = new Map<string, string>();
 const flags = new Set<string>();
 for (let i = 0; i < argv.length; i += 1) {
   const arg = argv[i]!;
-  if (["--testnet", "--mainnet", "--ask-for-funds", "--help"].includes(arg)) flags.add(arg);
+  if (["--testnet", "--mainnet", "--ask-for-funds", "--collect", "--help"].includes(arg)) flags.add(arg);
   else if (["--only", "--return-to", "--model", "--gateway", "--out"].includes(arg) && argv[i + 1]) values.set(arg, argv[(i += 1)]!);
   else {
     console.error(`${c.err(`Unknown or incomplete option: ${arg}`)}\n\n${HELP}`);
@@ -60,17 +61,32 @@ async function main(): Promise<number> {
   const started = Date.now();
   const run = new Run({
     network,
-    models: values.has("--model") ? [values.get("--model")!] : network === "mainnet" ? ["openai/gpt-4o-mini"] : TESTNET_MODELS,
+    models: values.has("--model") ? [values.get("--model")!] : network === "mainnet" ? ["openai/gpt-4o-mini", "openai/gpt-4o"] : TESTNET_MODELS,
     gatewayUrl: values.get("--gateway"),
     returnTo,
-    askForFunds: network === "mainnet" || flags.has("--ask-for-funds"),
+    askForFunds: network === "mainnet" || flags.has("--ask-for-funds") || flags.has("--collect"),
   });
   const out = resolve(values.get("--out") ?? join(ROOT, "agent-output", network));
   mkdirSync(out, { recursive: true });
 
+  // Everything that is printed is also kept, so that a failed run can be looked into.
+  const logFile = join(out, "run.log");
+  writeFileSync(logFile, "");
+  const print = console.log;
+  console.log = (text = "") => {
+    appendFileSync(logFile, `${String(text).replace(/\x1b\[[0-9;]*m/g, "")}\n`);
+    print(text);
+  };
+
   console.log(c.banner(`=== Inferenx: two agents at work (${network}) ===`));
   run.field("Gateway", c.url(run.gatewayUrl));
   let failure: string | undefined;
+  if (flags.has("--collect")) {
+    if (!(await run.recover())) return console.log("  Nothing was left behind."), 0;
+    await run.finish();
+    for (const problem of run.problems) console.log(`  ${c.err(problem)}`);
+    return run.problems.length ? 1 : 0;
+  }
   try {
     await run.start(process.env.INFERENX_FUNDER_SECRET?.trim() || undefined);
     for (const [name, work] of Object.entries(AGENTS)) if (!only || only === name) await work(run, out);

@@ -23,6 +23,8 @@ const HORIZON = "https://horizon.stellar.org";
 const USDC = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 const PAYMENTS = 100_000;
 const MAX_STEPS = 16;
+/** A model that is not done by then hands over to the next one in the list. */
+const HAND_OVER_AFTER = 8;
 /** More than the agent may spend, so that its limits are what stops it and not an empty wallet. */
 const WALLET_UNITS = (DEPOSIT_UNITS * 5n) / 2n;
 
@@ -42,7 +44,8 @@ async function horizon(path: string): Promise<any> {
 }
 
 /** Plain arithmetic only: numbers, + - * / and brackets. */
-function calculate(expression: string): string {
+function calculate(input: string): string {
+  const expression = input.replace(/(\d),(?=\d{3})/g, "$1");
   if (!/^[\d\s.+\-*/()eE]{1,200}$/.test(expression) || /[eE](?![-+]?\d)|\*\*|\/\//.test(expression)) {
     return "Only numbers and + - * / ( ) are allowed.";
   }
@@ -60,15 +63,39 @@ xlm_price     {}                     the best bid for 1 XLM in USDC on the Stell
 calculate     {"expression": "..."}  arithmetic with + - * / ( )
 publish       {"markdown": "..."}    hand in the finished briefing`;
 
-function parseAction(text: string): { tool: string; args: Record<string, unknown> } | null {
-  const body = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+/**
+ * Reads the first JSON object of a reply. Small models put text or more objects around it, break lines
+ * inside strings, or leave out the "args" level. None of that says anything about their work.
+ */
+export function parseAction(text: string): { tool: string; args: Record<string, unknown> } | null {
+  let json = "";
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (const char of text.slice(Math.max(0, text.indexOf("{")))) {
+    if (inString && char < " ") {
+      json += JSON.stringify(char).slice(1, -1);
+      continue;
+    }
+    json += char;
+    if (escaped) escaped = false;
+    else if (inString && char === "\\") escaped = true;
+    else if (char === '"') inString = !inString;
+    else if (!inString && char === "{") depth += 1;
+    else if (!inString && char === "}" && (depth -= 1) === 0) break;
+  }
   try {
-    const { tool, args } = JSON.parse(body) as { tool?: string; args?: Record<string, unknown> };
-    return tool ? { tool, args: args ?? {} } : null;
+    const { tool, args, ...rest } = JSON.parse(json) as { tool?: unknown; args?: unknown };
+    if (typeof tool !== "string") return null;
+    return { tool, args: args && typeof args === "object" ? (args as Record<string, unknown>) : typeof args === "string" ? { value: args } : rest };
   } catch {
     return null;
   }
 }
+
+/** The named argument, or the only text there is if the model gave it another name. */
+const textArgument = (args: Record<string, unknown>, name: string) =>
+  String(args[name] ?? Object.values(args).find((value) => typeof value === "string") ?? "");
 
 /** Compares the numbers in the briefing with the data that was served. Returns what is wrong. */
 function review(markdown: string, facts: Facts): string[] {
@@ -82,7 +109,8 @@ function review(markdown: string, facts: Facts): string[] {
   if (!has(price, 0.005)) wrong.push(`It must state the XLM price in USDC (${price}).`);
   if (!has(costXlm, 0.01)) wrong.push(`The fees for ${PAYMENTS} payments in XLM are missing or wrong. Formula: ${PAYMENTS} * fee / 10000000.`);
   if (!has(costXlm * price, 0.02)) wrong.push("The same fees in USDC are missing or wrong. Formula: XLM amount * price. Give at least 4 decimals.");
-  if (markdown.trim().split(/\s+/).length < 60) wrong.push("It is too short. Explain the numbers and give a recommendation.");
+  const words = markdown.trim().split(/\s+/).length;
+  if (words < 60) wrong.push(`It has ${words} words and needs at least 80. Explain what each number means and why you recommend that amount.`);
   return wrong;
 }
 
@@ -175,6 +203,8 @@ export async function analyst(run: Run, out: string): Promise<void> {
 
     const facts: Facts = {};
     const log: string[] = [];
+    /** Each source is read once, so that its number cannot change while the agent writes about it. */
+    const served = new Map<string, string>();
     let briefing: string | undefined;
     for (let step = 1; step <= MAX_STEPS && !briefing; step += 1) {
       const answer = await run.withModel(async (model) => {
@@ -191,15 +221,16 @@ export async function analyst(run: Run, out: string): Promise<void> {
         }
         if (!String(r.content).trim()) throw new Error("empty answer");
         return String(r.content);
-      });
+      }, step > HAND_OVER_AFTER ? 1 : 0);
       const action = parseAction(answer);
       if (!action) {
         log.push("- Your last reply was not one valid JSON object. Escape line breaks in strings as \\n.");
-        run.result("The reply was not valid JSON. Asking again.", false);
+        run.result(`The reply was not valid JSON. Asking again. It began with: ${answer.slice(0, 120)}`, false);
         continue;
       }
-      let seen: string;
-      switch (action.tool) {
+      let seen = served.get(action.tool);
+      const expression = action.tool === "calculate" ? textArgument(action.args, "expression") : "";
+      if (seen === undefined) switch (action.tool) {
         case "ledger": {
           const l = (await horizon("/ledgers?order=desc&limit=1"))._embedded.records[0];
           facts.ledger = Number(l.sequence);
@@ -221,19 +252,22 @@ export async function analyst(run: Run, out: string): Promise<void> {
           break;
         }
         case "calculate":
-          seen = calculate(String(action.args.expression ?? ""));
+          seen = calculate(expression);
           break;
         case "publish": {
-          const markdown = String(action.args.markdown ?? "");
+          const markdown = textArgument(action.args, "markdown");
           const wrong = review(markdown, facts);
           if (wrong.length === 0) briefing = markdown;
           seen = wrong.length ? `rejected by the reviewer: ${wrong.join(" ")}` : "accepted: every number matches the data";
+          // Without its own draft, a model writes the same one again.
+          if (wrong.length) log.push(`- Your draft was:\n"""\n${markdown.slice(0, 2_500)}\n"""\nKeep what is good, change what the reviewer asks for, and publish it again.`);
           break;
         }
         default:
           seen = "there is no such tool";
       }
-      const shown = action.tool === "publish" ? "publish" : `${action.tool} ${action.args.expression ?? ""}`.trim();
+      if (["ledger", "fees", "xlm_price"].includes(action.tool)) served.set(action.tool, seen);
+      const shown = `${action.tool} ${expression}`.trim();
       run.act(shown);
       run.result(seen, !/^(rejected|there is no|Only|That)/.test(seen));
       log.push(`- ${shown} -> ${seen}`);

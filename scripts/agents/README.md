@@ -26,13 +26,15 @@ What the agents made is written to `agent-output/<network>`: the repaired code, 
 
 The script creates an account, prints its address and waits until you send 5 XLM. The agents spend a few cents, and what is left goes back to the address that sent it. Send from your own wallet and not from an exchange, or add `--return-to G...`.
 
-The account's key is kept in `~/.inferenx-agents` until the money is back. If a run is interrupted, run the same command again: it closes open channels, empties the wallet and continues.
+The account's key is kept in `~/.inferenx-agents` until the money is back. If a run is interrupted, run the same command again: it closes open channels, empties the wallet and continues. Add `--collect` to only get the money back.
 
 To skip the question, set `INFERENX_FUNDER_SECRET` to a funded key. It is used once, to send the 5 XLM, and is never written to disk.
 
 ## Good to know
 
 - The model's code runs in a separate Node process that can read only the project folder. It cannot write files, start programs or see your environment, and code that uses modules or global objects is refused.
+- If a model is not done halfway, the next one takes over. On Mainnet that is `gpt-4o` after `gpt-4o-mini`.
+- `run.log` in the output folder has everything that was printed.
 - Free Testnet models are sometimes busy. The agents then try two others.
 - Models differ from run to run, so the number of steps and the cost do too.
 - `--ask-for-funds` rehearses a Mainnet run on Testnet, including the waiting and the refund.

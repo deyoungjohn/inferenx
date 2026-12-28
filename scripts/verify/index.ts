@@ -83,7 +83,7 @@ const HELP = `Usage: pnpm run verify [options]
 
   (no option)        Everything that needs no network account and no money
   --testnet          Everything, on Testnet. Funds itself
-  --mainnet          Everything, on Mainnet. Needs INFERENX_FUNDER_SECRET with 8 XLM and 0.50 USDC
+  --mainnet          Everything, on Mainnet. Needs INFERENX_FUNDER_SECRET with 6 XLM and 0.50 USDC
                      to spare. Returns what is not spent
   --only <ids>       Some suites, such as --only threats,wallet
   --skip <ids>       Leave some out
@@ -205,7 +205,7 @@ async function checkFunds(ids: string[]): Promise<void> {
     account.balances.find((b) => "asset_issuer" in b && b.asset_code === "USDC" && b.asset_issuer.startsWith("GA5ZSEJY"))?.balance ?? 0,
   );
   const xlm = spendableXlm(account);
-  const xlmNeeded = ids.includes("agents") ? 8 : ids.includes("payments") ? 4 : 2;
+  const xlmNeeded = ids.includes("agents") ? 6 : ids.includes("payments") ? 4 : 2;
   if (xlm < xlmNeeded || usdc < 0.5) {
     fail(
       `${funder} can spend ${xlm.toFixed(2)} XLM and ${usdc.toFixed(2)} USDC. This run needs ${xlmNeeded} XLM and 0.50 USDC, and returns what it does not spend. Stellar locks 0.5 XLM for each asset an account holds, on top of 1 XLM.`,
@@ -222,7 +222,7 @@ async function main(): Promise<number> {
   if (flags.has("--testnet") && flags.has("--mainnet")) fail("Choose --testnet or --mainnet.");
   const network = flags.has("--mainnet") ? "mainnet" : flags.has("--testnet") ? "testnet" : undefined;
   if (network === "mainnet" && !process.env.INFERENX_FUNDER_SECRET?.trim()) {
-    fail("Set INFERENX_FUNDER_SECRET to a Mainnet account with 8 XLM and 0.50 USDC to spare.");
+    fail("Set INFERENX_FUNDER_SECRET to a Mainnet account with 6 XLM and 0.50 USDC to spare.");
   }
   const mode = network ?? "local";
   const only = lists.get("--only");

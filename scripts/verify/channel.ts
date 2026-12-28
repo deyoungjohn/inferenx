@@ -27,7 +27,8 @@ if (mainnet === argv.includes("--testnet")) {
 }
 
 const network = mainnet ? "mainnet" : "testnet";
-const gatewayUrl = mainnet
+const ownGateway = process.argv.indexOf("--gateway") + 1;
+const gatewayUrl = ownGateway ? process.argv[ownGateway]! : mainnet
   ? "https://api.inferenx.incepture.dev"
   : "https://testnet-api.inferenx.incepture.dev";
 const assetCode = (option("asset") ?? (mainnet ? "USDC" : "XLM")).toUpperCase();

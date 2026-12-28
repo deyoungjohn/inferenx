@@ -391,6 +391,8 @@ export function isTransientRpcError(err: unknown): boolean {
   );
 }
 
+const RPC_ROUNDS = 3;
+
 /** A public RPC node can be out of sync and briefly not know an account that exists. */
 function isAccountNotFound(err: unknown): boolean {
   return err instanceof Error && err.message.startsWith("Account not found");
@@ -409,31 +411,45 @@ function isRpcServerError(err: unknown): boolean {
   return typeof code === "number" && (code === -32603 || (code <= -32000 && code >= -32099));
 }
 
-/** Runs `fn` against the configured RPC, then once against the fallback if the first one let us down. */
+/**
+ * Runs `fn` against the configured RPC, then once against the fallback if the first one let us down.
+ * If both are overloaded, it waits and starts over, twice. A signed transaction that is sent again is
+ * the same transaction, so nothing can happen twice.
+ */
 export async function withRpcFallback<T>(
   net: RpcNetworkConfig,
   operation: string,
   fn: (server: rpc.Server) => Promise<T>,
 ): Promise<T> {
-  const primary = new rpc.Server(net.rpcUrl);
-  try {
-    return await fn(primary);
-  } catch (thrown) {
-    const err = toRpcError(thrown);
-    const fallback = net.fallbackRpcUrl?.trim();
-    if (!fallback || fallback === net.rpcUrl || !(isTransientRpcError(err) || isRpcServerError(err) || isAccountNotFound(err))) {
-      throw err;
+  const fallbackUrl = net.fallbackRpcUrl?.trim();
+  for (let round = 1; ; round += 1) {
+    let problem: unknown;
+    try {
+      return await fn(new rpc.Server(net.rpcUrl));
+    } catch (thrown) {
+      problem = toRpcError(thrown);
     }
-    net.onRpcFallback?.({
-      operation,
-      primaryUrl: net.rpcUrl,
-      fallbackUrl: fallback,
-      reason: err instanceof Error ? err.message : String(err),
-    });
-    const secondary = new rpc.Server(fallback);
-    return await fn(secondary).catch((error: unknown) => {
-      throw toRpcError(error);
-    });
+    const busy = isTransientRpcError(problem) || isRpcServerError(problem);
+    if (!busy && !isAccountNotFound(problem)) throw problem;
+    if (fallbackUrl && fallbackUrl !== net.rpcUrl) {
+      net.onRpcFallback?.({
+        operation,
+        primaryUrl: net.rpcUrl,
+        fallbackUrl,
+        reason: problem instanceof Error ? problem.message : String(problem),
+      });
+      try {
+        return await fn(new rpc.Server(fallbackUrl));
+      } catch (thrown) {
+        // A gateway without an RPC of its own has no fallback, so the first problem says more.
+        const second = toRpcError(thrown);
+        if (!/404|not found/i.test(second instanceof Error ? second.message : String(second)) || isAccountNotFound(second)) {
+          problem = second;
+        }
+      }
+    }
+    if (!busy || round >= RPC_ROUNDS) throw problem;
+    await new Promise((r) => setTimeout(r, 1_500 * round));
   }
 }
 

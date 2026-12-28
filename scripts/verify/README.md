@@ -5,11 +5,13 @@ One command runs every test of this project, times it and says what passed.
 ```bash
 pnpm install
 pnpm run verify               # 5 suites that need no network account and no money
-pnpm run verify --testnet     # all 14 suites; funds itself
+pnpm run verify --testnet     # all 15 suites; funds itself
 INFERENX_FUNDER_SECRET=S... pnpm run verify --mainnet
 ```
 
-Recorded results with full output: [Testnet](results/testnet.md) and [Mainnet](results/mainnet.md). Add `--report` to write your own.
+Add `--local-gateway` to test a gateway built from this code instead of the hosted one. It starts by itself, needs no API key, and is stopped at the end.
+
+Recorded results with full output: [Testnet, on a gateway built from a fresh clone](results/testnet-local-gateway.md), [Testnet, on the hosted gateway](results/testnet.md), [Mainnet](results/mainnet.md) and [the two agents on Mainnet](results/mainnet-agents.md). Add `--report` to write your own.
 
 ## Suites
 
@@ -28,6 +30,7 @@ Recorded results with full output: [Testnet](results/testnet.md) and [Mainnet](r
 | `wallet` | Agent wallet limits, inference, refund without the gateway, withdrawal by the owner | |
 | `images` | Image generation, vision, and taking a deposit back without the gateway | |
 | `payments` | Real payments to x402 and MPP servers | |
+| `features` | Every CLI command as its own process, every accepted asset, the official Vercel AI SDK, OpenAI SDK and A2A client, the agent plugin, image and audio input | |
 | `python` | Python client on a real channel | |
 
 `--only threats,wallet` runs some, `--skip agents` leaves some out, `--quiet` shows only results, and `--list` lists them. A suite that needs a program you do not have (Rust or Python 3.10) is shown as `SKIP` and never counts as a pass.
@@ -60,10 +63,21 @@ Everything in the live suites: the deployed gateway, Stellar contracts and model
 
 ## Mainnet
 
+With `--local-gateway`, a run needs 8 XLM and 1 USDC more. The gateway gets an account of its own, and its money, what it earned included, returns to yours at the end. If a run is killed, the next one collects what was left first. The keys are in `~/.inferenx-gateway` until then.
+
 `pnpm run verify --mainnet` needs 6 XLM and 0.50 USDC to spare on one account, and checks that first. Stellar locks 1 XLM, plus 0.5 for each asset the account holds, and that does not count. It spends about 2 XLM on network fees and a few cents on inference, and returns the rest when each suite ends.
 
 ## Adding tests
 
 - A bug you fixed: `adversarial/`, and see it fail on the old code with `pnpm adversarial --before`.
 - An attack: `threats.ts`, or `packages/gateway/test` if it needs a fault that a healthy gateway does not have.
+- A new CLI command, client or asset: `features.ts`.
 - A new suite: one entry in `SUITES` in `index.ts`. Print `N of M checks passed.` and the harness counts it.
+
+## Not covered
+
+- Buttons of the web app, which is a viewer for people. Agents do not use it.
+- Video input. It takes the same path as image and audio input, which are covered.
+- Installing the plugin into the Stellar CLI. The commands that it installs are covered.
+- A payout while a channel stays open, on a real network: it needs a bill of about 2 USDC. It is covered with a simulated chain (G03).
+- A2A 1.0. The gateway speaks 0.3, which the official 0.3 clients use.

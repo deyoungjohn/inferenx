@@ -1,19 +1,23 @@
 /** Classic Stellar transactions for the scripts, with errors that say what is wrong. */
 import { type Horizon, type Keypair, Networks, type Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 
-export async function submitOperation(
+type AnyOperation = ReturnType<typeof Operation.payment>;
+
+export const submitOperation = (server: Horizon.Server, network: "testnet" | "mainnet", source: Keypair, operation: unknown): Promise<string> =>
+  submitOperations(server, network, source, [operation]);
+
+export async function submitOperations(
   server: Horizon.Server,
   network: "testnet" | "mainnet",
   source: Keypair,
-  operation: ReturnType<typeof Operation.payment>,
+  operations: unknown[],
 ): Promise<string> {
-  const tx = new TransactionBuilder(await server.loadAccount(source.publicKey()), {
+  const builder = new TransactionBuilder(await server.loadAccount(source.publicKey()), {
     fee: "10000",
     networkPassphrase: network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET,
-  })
-    .addOperation(operation)
-    .setTimeout(90)
-    .build();
+  });
+  for (const operation of operations) builder.addOperation(operation as AnyOperation);
+  const tx = builder.setTimeout(90).build();
   tx.sign(source);
   try {
     return (await server.submitTransaction(tx)).hash;

@@ -31,6 +31,7 @@
     "dev:gateway": "pnpm --filter @inferenx/gateway run dev",
     "dev:web": "pnpm --filter @inferenx/web run dev",
     "demo:e2e": "pnpm run build && pnpm --filter @inferenx/sdk-client run demo:e2e",
+    "gateway": "pnpm run --silent build:packages && tsx scripts/gateway/index.ts",
     "agents": "pnpm run --silent build:packages && tsx scripts/agents/index.ts",
     "e2e:live": "tsx scripts/live-e2e.ts",
     "cli": "tsx packages/cli/src/bin.ts",
@@ -40,10 +41,12 @@
     "verify": "pnpm run --silent build:packages && tsx scripts/verify/index.ts",
     "verify:threats": "tsx scripts/verify/threats.ts",
     "verify:dispute": "tsx scripts/verify/dispute-and-images.ts",
-    "adversarial": "pnpm run --silent build:packages && tsx scripts/verify/bugs/index.ts",
+    "adversarial": "pnpm run --silent build:packages && tsx scripts/verify/adversarial/index.ts",
     "build:packages": "pnpm -r --silent --filter !./packages/web run build"
   },
   "devDependencies": {
+    "@a2a-js/sdk": "^0.3.14",
+    "@ai-sdk/openai-compatible": "^3.0.112",
     "@hono/node-server": "^2.1.13",
     "@modelcontextprotocol/sdk": "^1.12.0",
     "@stellar/stellar-sdk": "^17.4.0",
@@ -51,7 +54,9 @@
     "@x402/core": "^2.35.0",
     "@x402/hono": "^2.35.0",
     "@x402/stellar": "^2.35.0",
+    "ai": "^7.1.21",
     "hono": "^4.13.7",
+    "openai": "^7.82.1",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vitest": "^3.2.4"

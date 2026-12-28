@@ -262,6 +262,8 @@ export class InferenxClient {
    * per channel keeps parallel calls from counting each other's spend against their own cap.
    */
   private readonly spendCeilings = new Map<string, bigint>();
+  /** Signed total when this client started on a channel, plus what its own requests cost since. */
+  private readonly accountedUnits = new Map<string, bigint>();
   private readonly channelAssets = new Map<string, string>();
   private readonly catalogs = new Map<string, { at: number; data: Promise<CatalogEntry[]> }>();
 
@@ -381,6 +383,18 @@ export class InferenxClient {
     return this.spendCeilings.get(guard.channelId) ?? own;
   }
 
+  /**
+   * Remembers what a request cost. The end of an answer can cost a little more than was signed while
+   * it streamed, and the gateway asks for the rest with the next request. That is not a cost of the
+   * next request. No request counts for more than its own limit, so receipts cannot widen it.
+   */
+  private recordCost(guard: SpendGuard, costUnits: string | undefined): void {
+    if (!costUnits || !/^\d+$/.test(costUnits)) return;
+    const cost = BigInt(costUnits);
+    const counted = cost < guard.maxCostUnits ? cost : guard.maxCostUnits;
+    this.accountedUnits.set(guard.channelId, (this.accountedUnits.get(guard.channelId) ?? 0n) + counted);
+  }
+
   /** Starts accounting for one request. Always call `release()` when it ends. */
   private async openSpendGuard(params: {
     channelId: string;
@@ -413,7 +427,10 @@ export class InferenxClient {
         params.maxCostUnitsPerRequest ??
         (await this.estimateDefaultCostCap(channelId, params.path, params.body));
       // Read after every await: a sibling may have signed in the meantime.
-      const baselineUnits = this.lastSignedUnits.get(channelId) ?? 0n;
+      const signedUnits = this.lastSignedUnits.get(channelId) ?? 0n;
+      const accounted = this.accountedUnits.get(channelId);
+      if (accounted === undefined) this.accountedUnits.set(channelId, signedUnits);
+      const baselineUnits = accounted !== undefined && accounted > signedUnits ? accounted : signedUnits;
       const pooled = this.spendCeilings.get(channelId) ?? baselineUnits;
       this.spendCeilings.set(channelId, pooled + maxCostUnits);
       return {
@@ -519,6 +536,7 @@ export class InferenxClient {
     const raisedBy = claimedUnits - current;
     this.lastSignedUnits.set(guard.channelId, claimedUnits);
     guard.baselineUnits += raisedBy;
+    this.accountedUnits.set(guard.channelId, (this.accountedUnits.get(guard.channelId) ?? 0n) + raisedBy);
     const pooled = this.spendCeilings.get(guard.channelId);
     if (pooled !== undefined) {
       this.spendCeilings.set(guard.channelId, pooled + raisedBy);
@@ -1160,6 +1178,7 @@ export class InferenxClient {
               } else if (currentEvent === "mpp_receipt") {
                 receipt = parsed as unknown as SignedMppReceipt;
                 receiptVerified = verifyReceipt(receipt, params.expectedGatewayPublicKey);
+                this.recordCost(guard, receipt.costUnits);
                 params.onReceipt?.(receipt, receiptVerified);
               } else if (currentEvent === "error") {
                 const errMsg =
@@ -1278,6 +1297,7 @@ export class InferenxClient {
     };
 
     const receipt = json.inferenx_receipt ?? null;
+    this.recordCost(guard, receipt?.costUnits);
     const receiptVerified = receipt
       ? verifyReceipt(receipt, params.expectedGatewayPublicKey)
       : false;
@@ -1388,6 +1408,7 @@ export class InferenxClient {
           await this.sendPaying402(guard, () => this.fetchImpl(input, buildInit())),
         );
         const isSse = (res.headers.get("content-type") ?? "").includes("text/event-stream");
+        if (!isSse) this.recordCost(guard, res.headers.get("x-inferenx-receipt")?.match(/"costUnits":"(\d+)"/)?.[1]);
         if (!res.ok || !res.body || !isSse) {
           if (limit !== undefined) {
             const payload: unknown = await res.clone().json().catch(() => null);
@@ -1436,9 +1457,12 @@ export class InferenxClient {
         .join("\n");
       if (event === "mpp_checkpoint") {
         await this.payCheckpoint(guard, MppCheckpointEventSchema.parse(JSON.parse(data)));
-      } else if (event === "mpp_receipt" && options.expectedGatewayPublicKey) {
+      } else if (event === "mpp_receipt") {
         const receipt = SignedMppReceiptSchema.safeParse(JSON.parse(data));
-        if (!receipt.success || !verifyReceipt(receipt.data, options.expectedGatewayPublicKey)) {
+        if (receipt.success) this.recordCost(guard, receipt.data.costUnits);
+        if (!options.expectedGatewayPublicKey) {
+          // Nobody asked for verification.
+        } else if (!receipt.success || !verifyReceipt(receipt.data, options.expectedGatewayPublicKey)) {
           throw new Error(
             `Gateway mpp_receipt signature failed verification against pinned key ${options.expectedGatewayPublicKey}.`,
           );

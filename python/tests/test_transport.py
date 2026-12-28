@@ -144,6 +144,47 @@ class InferenxPythonTransportTests(unittest.TestCase):
                     json={"model": "openai/gpt-4o-mini", "messages": []},
                 )
 
+    def test_a_limit_is_not_used_up_by_what_an_earlier_answer_still_owes(self) -> None:
+        """The gateway bills 900 for the first answer, of which 500 was signed while it streamed."""
+        seed, _ = make_test_stellar_seed()
+        signed: list[int] = []
+        asked = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal asked
+            if request.url.path.endswith("/commit"):
+                signed.append(int(json.loads(request.content)["cumulativeAmountUnits"]))
+                return httpx.Response(200, json={"ok": True})
+            if request.url.path != "/v1/chat/completions":
+                return httpx.Response(404)
+            asked += 1
+            required = 500 if asked <= 2 else 900 + 100
+            if not signed or signed[-1] < required:
+                return httpx.Response(402, json={"requiredCumulativeUnits": str(required), "currentCommittedUnits": "0"})
+            receipt = json.dumps({"costUnits": "900" if required == 500 else "100"})
+            return httpx.Response(200, headers={"x-inferenx-receipt": receipt}, json={"choices": []})
+
+        transport = InferenxTransport(
+            channel_id=CHANNEL_ID,
+            commitment_secret=seed,
+            commitment_signer=lambda ch, amt, sec: "ab" * 64,
+            inner=httpx.MockTransport(handler),
+        )
+        url = "https://api.inferenx.incepture.dev/v1/chat/completions"
+        with httpx.Client(transport=transport) as client:
+            client.post(url, json={"model": "openai/gpt-4o-mini", "messages": []})
+            limited = {"model": "openai/gpt-4o-mini", "messages": [], "max_cost_units": "150"}
+            self.assertEqual(client.post(url, json=limited).status_code, 200)
+            self.assertEqual(signed, [500, 1000])
+            # Only that debt is let through: a request above its own limit is still refused.
+            asked = 2
+            signed.clear()
+            transport._tracker.max_cost_units_per_request = None
+            with self.assertRaises(InferenxSpendCapError):
+                transport._tracker.assert_within_cap(
+                    2000, transport._tracker.begin(150, explicit=True)
+                )
+
     def test_async_402_and_sse_checkpoint(self) -> None:
         seed, _ = make_test_stellar_seed()
         commits: list[dict] = []

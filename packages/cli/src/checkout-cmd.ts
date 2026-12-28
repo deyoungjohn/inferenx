@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import {
   executeStellarCheckout,
+  InferenxClient,
   type CheckoutOptions,
 } from "@inferenx/sdk-client";
 import {
@@ -13,6 +14,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { colorPerStream, createPalette, isTerminal, sanitizeTerminalText } from "./colors.js";
 import {
   defaultSessionPath,
+  isSavedChannelOpen,
   loadSession,
   saveSession,
   saveUnregisteredChannel,
@@ -246,7 +248,13 @@ export async function runCheckoutCommand(
     savedSession &&
     savedSession.gatewayUrl.replace(/\/+$/, "") === targetOrigin &&
     savedSession.channelId &&
-    savedSession.commitmentSecret;
+    savedSession.commitmentSecret &&
+    !getStr(parsed.flags, "channel") &&
+    (await isSavedChannelOpen(
+      new InferenxClient({ gatewayUrl: targetOrigin, network: savedSession.network }),
+      savedSession,
+      targetOrigin,
+    ));
 
   const channelId = getStr(parsed.flags, "channel") ?? (canReuseChannel ? savedSession!.channelId : undefined);
   const commitmentSecret =

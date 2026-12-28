@@ -1,4 +1,4 @@
-import { ChannelRegistrationError } from "@inferenx/sdk-client";
+import { ChannelRegistrationError, type InferenxClient } from "@inferenx/sdk-client";
 import { createPalette, streamSupportsColor } from "./colors.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -137,4 +137,23 @@ export function saveUnregisteredChannel(
   throw new Error(
     `${err.message}\nIts keys are saved in ${sessionPath}. Run \`inferenx register\` to try again, or \`inferenx dispute --wait\` to take the deposit back.`,
   );
+}
+
+/**
+ * Whether the channel in a session file can still pay at this gateway. A closed channel, or one that
+ * belongs to another gateway, cannot. If the gateway cannot be asked, the request that follows says why.
+ */
+export async function isSavedChannelOpen(
+  client: Pick<InferenxClient, "getChannelStatus">,
+  session: Pick<CliSessionState, "gatewayUrl" | "channelId">,
+  gatewayUrl: string,
+): Promise<boolean> {
+  const origin = (url: string) => url.replace(/\/+$/, "");
+  if (origin(session.gatewayUrl) !== origin(gatewayUrl)) return false;
+  try {
+    const { status } = (await client.getChannelStatus(session.channelId)) as { status?: string };
+    return status === undefined || status === "OPEN";
+  } catch (err) {
+    return !/\(404\)|NOT_FOUND/.test(err instanceof Error ? err.message : String(err));
+  }
 }

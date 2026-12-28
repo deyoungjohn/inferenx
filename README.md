@@ -152,7 +152,7 @@ Recorded on 28 December 2026 on a 2-CPU machine, from a fresh clone. Every suite
 
 - Testnet, own stack: a new gateway key and freshly deployed contracts, on a gateway built from the clone. 362 checks in 22 minutes. [Full output with transaction links](scripts/verify/results/testnet-own-stack.md)
 - Testnet, on our hosted gateway: 359 checks in 25 minutes. [Full output](scripts/verify/results/testnet.md)
-- Mainnet, on our hosted gateway: 13 suites and 326 checks in 11 minutes, on version 0.1.12. [Full output](scripts/verify/results/mainnet.md). The two agents were [recorded separately](scripts/verify/results/mainnet-agents.md), and `features` has not passed on Mainnet yet.
+- Mainnet, on our hosted gateway: 13 suites and 326 checks in 11 minutes, on version 0.1.12. [Full output](scripts/verify/results/mainnet.md). The two agents were [recorded separately](scripts/verify/results/mainnet-agents.md), and so was [a dispute with its refund a day later](scripts/verify/results/mainnet-dispute.md), and `features` has not passed on Mainnet yet.
 
 | Suite | What it covers | Testnet, own stack | Time | Testnet, hosted | Time | Mainnet | Time |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -197,7 +197,7 @@ It creates its own Stellar account and accepts every asset. If `OPENROUTER_API_K
 ```bash
 pnpm run e2e:live --testnet          # one small agent: open, work, settle, close (30 seconds)
 pnpm adversarial                     # adversarial suite: every bug we fixed, repeated
-pnpm adversarial --before            # the same checks on the old code: 49 bugs show up
+pnpm adversarial --before            # the same checks on the old code: 50 bugs show up
 pnpm run verify:threats --testnet    # attacks on the deployed gateway
 pnpm run verify --testnet --only features    # every CLI command, every asset, AI SDK, OpenAI, A2A
 pnpm run verify:dispute --testnet    # images, and a refund without the gateway

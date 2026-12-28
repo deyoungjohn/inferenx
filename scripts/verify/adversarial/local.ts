@@ -33,6 +33,8 @@ interface LocalOptions {
   env?: Record<string, string>;
   onModelRequest?: (request: any) => void;
   modelFails?: boolean;
+  /** What OpenRouter streams, in place of the simulated model. */
+  openRouter?: string;
   drain?: unknown;
 }
 
@@ -84,11 +86,14 @@ async function local(code: Code, options: LocalOptions = {}) {
       return tx;
     },
   };
-  const upstream = new G.MockUpstreamProvider({
-    chunkDelayMs: options.delayMs ?? 0,
-    promptTokens: options.promptTokens ?? 20,
-    tokens: options.tokens ?? words(400),
-  });
+  const upstream =
+    options.openRouter === undefined
+      ? new G.MockUpstreamProvider({
+          chunkDelayMs: options.delayMs ?? 0,
+          promptTokens: options.promptTokens ?? 20,
+          tokens: options.tokens ?? words(400),
+        })
+      : new G.OpenRouterUpstreamProvider("key", "https://openrouter.example", async () => new Response(options.openRouter));
   const answer = upstream.streamChatCompletion.bind(upstream);
   upstream.streamChatCompletion = async function* (request, signal) {
     options.onModelRequest?.(request);
@@ -771,6 +776,29 @@ export const localChecks: Array<Check<Code>> = [
       } finally {
         server.close();
       }
+    },
+  },
+  {
+    id: "G21",
+    area: "Gateway",
+    title: "A provider that fails during an answer is reported, and only what it wrote is billed",
+    seenIn: "0.1.13",
+    bug: "the failure was hidden: the answer was empty, looked successful, and the prompt was billed",
+    run: async (code) => {
+      const failure = `data: ${JSON.stringify({ error: { code: 429, message: "internal detail" }, choices: [{ index: 0, delta: { content: "" }, finish_reason: "error" }] })}\n\n`;
+      const word = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "tea " } }] })}\n\n`;
+      const run = async (openRouter: string) => {
+        const h = await local(code, { openRouter });
+        const error = await h.ask("hi").then(() => "", (err: Error) => err.message);
+        return { error, billed: (await h.status()).billed };
+      };
+      const empty = await run(failure);
+      must(empty.error, `no error was reported, and ${empty.billed} units were billed`);
+      must(/rate-limited/.test(empty.error) && !empty.error.includes("internal detail"), `the error reads: ${empty.error}`);
+      must(empty.billed === 0n, `nothing was written, but ${empty.billed} units were billed`);
+      const partial = await run(word.repeat(20) + failure);
+      must(partial.error && partial.billed > 0n && partial.billed < 500n, `after 20 words: "${partial.error}", ${partial.billed} units billed`);
+      return `before the first word: "${empty.error}", nothing billed; after 20 words: reported too, ${partial.billed} units billed`;
     },
   },
   // ---------------------------------------------------------------- Hosted MCP

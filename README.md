@@ -193,6 +193,15 @@ Each suite, the list of threats and how to run a single one are described in [`s
 
 A public Stellar RPC node is sometimes busy. When that stops a check, the check runs again. If it happens twice, the result says `RPC` and not `FAIL`, because the fault is not in Inferenx. It does not count as a pass either.
 
+### Limitations
+
+- **Free answers on Testnet.** Testnet uses only free models, and OpenRouter allows our hosted gateway 1,000 free answers a day and 20 a minute, for all users together. One full pass of `verify --testnet` uses about 75, so running all the tests once is no problem. We reached the limit ourselves by running everything many times in one day. The gateway then says so, bills nothing, and works again at 00:00 UTC.
+- **Mainnet has no such quota.** It uses paid models.
+- **Your own quota.** `pnpm run reproduce` with your own OpenRouter key does not touch ours.
+- **Unaudited contracts.** The payment channel and the agent wallet are experimental, so the hosted gateway accepts at most 5 units per channel.
+
+More about the tests and what they do not cover is in [`scripts/verify`](scripts/verify/README.md#known-limits).
+
 ### Reproduce Everything Yourself
 ```bash
 pnpm run reproduce                       # your OpenRouter key and a new gateway key

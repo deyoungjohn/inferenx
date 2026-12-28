@@ -47,6 +47,19 @@ jobs:
             }
           '
 
+      - name: All four npm packages must be published
+        if: github.event_name == 'push' || inputs.target != 'pypi'
+        run: |
+          VERSION=$(jq -r .version server.json)
+          MISSING=""
+          for NAME in shared sdk-client mcp-server cli; do
+            [ "$(npm view "@inferenx/$NAME@$VERSION" version 2>/dev/null)" = "$VERSION" ] || MISSING="$MISSING @inferenx/$NAME"
+          done
+          if [ -n "$MISSING" ]; then
+            echo "::error::Not on npm in version $VERSION:$MISSING. Our packages need each other in the same version, so nobody can install them now."
+            exit 1
+          fi
+
   pypi:
     name: PyPI
     needs: check
@@ -95,4 +108,9 @@ jobs:
           ./mcp-publisher validate server.json
           ./mcp-publisher wait-for-npm --timeout 10m server.json
           ./mcp-publisher login github-oidc
-          ./mcp-publisher publish server.json
+          # The registry is sometimes slow to answer.
+          for ATTEMPT in 1 2 3; do
+            ./mcp-publisher publish server.json && exit 0
+            sleep 20
+          done
+          exit 1

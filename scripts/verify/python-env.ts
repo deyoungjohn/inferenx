@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { CANNOT_RUN } from "./bugs/core.js";
+import { CANNOT_RUN } from "./adversarial/core.js";
 
 const packageDir = fileURLToPath(new URL("../../python", import.meta.url));
 const win = process.platform === "win32";

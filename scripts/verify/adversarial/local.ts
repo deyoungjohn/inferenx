@@ -250,7 +250,7 @@ async function mcpSession(code: Code, client?: unknown) {
     defaultCommitmentSecret: Keypair.random().secret(),
   });
   const [here, there] = code.mcpMemory.InMemoryTransport.createLinkedPair();
-  const mcp = new code.mcpClient.Client({ name: "verify-bugs", version: "1.0.0" });
+  const mcp = new code.mcpClient.Client({ name: "adversarial-verification", version: "1.0.0" });
   await Promise.all([server.connect(there), mcp.connect(here)]);
   return mcp;
 }
@@ -1088,6 +1088,37 @@ export const localChecks: Array<Check<Code>> = [
       const real = await h.ask("hi", { expectedGatewayPublicKey: h.config.gatewayRecipientPublicKey });
       must(real.receiptVerified === true, "the gateway's own receipt was not accepted");
       return "another key: unverified; the gateway's key: verified";
+    },
+  },
+  {
+    id: "S12",
+    area: "SDK",
+    title: "An RPC node with an internal fault is replaced, and its error can be read",
+    seenIn: "0.1.10",
+    bug: "a Mainnet top-up failed with '[object Object]', and the fallback was never asked",
+    run: async (code) => {
+      const asked: string[] = [];
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(String(input), init);
+        const { id } = (await request.json()) as { id: unknown };
+        asked.push(new URL(request.url).host);
+        return Response.json({ jsonrpc: "2.0", id, error: { code: -32603, message: "could not load the ledger" } });
+      }) as typeof fetch;
+      let shown = "";
+      try {
+        // Every simulation, submission and status read goes through this function.
+        const net = { ...code.sdk.defaultRpcConfig("testnet", "https://faulty.example"), fallbackRpcUrl: "https://fallback.example" };
+        await code.rpc
+          .withRpcFallback(net, "simulate", (server) => server.getLatestLedger())
+          .catch((err: unknown) => (shown = String(err)));
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+      must(asked[0] === "faulty.example", `asked ${asked.join(", ") || "nobody"}`);
+      must(asked.includes("fallback.example"), `gave up without asking the fallback: ${shown}`);
+      must(shown.includes("could not load the ledger"), `the error was shown as "${shown}"`);
+      return `asked the second node too; when both fail: "${shown}"`;
     },
   },
   // ---------------------------------------------------------------- CLI

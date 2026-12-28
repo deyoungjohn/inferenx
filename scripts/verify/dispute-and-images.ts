@@ -10,6 +10,7 @@
  *   # Mainnet run (requires INFERENX_FUNDER_SECRET with USDC/USDe/etc. + XLM for gas):
  *   INFERENX_FUNDER_SECRET=S... pnpm run verify:dispute --mainnet [--asset USDC|USDe|PYUSD|USDT0|EURC] [--deposit 0.05]
  */
+import "../lib/wrap.js";
 import { writeFileSync } from "node:fs";
 import { InferenxClient } from "../../packages/sdk-client/src/index.js";
 import {

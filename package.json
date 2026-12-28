@@ -40,7 +40,7 @@
     "verify": "pnpm run --silent build:packages && tsx scripts/verify/index.ts",
     "verify:threats": "tsx scripts/verify/threats.ts",
     "verify:dispute": "tsx scripts/verify/dispute-and-images.ts",
-    "verify:bugs": "pnpm run --silent build:packages && tsx scripts/verify/bugs/index.ts",
+    "adversarial": "pnpm run --silent build:packages && tsx scripts/verify/bugs/index.ts",
     "build:packages": "pnpm -r --silent --filter !./packages/web run build"
   },
   "devDependencies": {
@@ -52,7 +52,6 @@
     "@x402/hono": "^2.35.0",
     "@x402/stellar": "^2.35.0",
     "hono": "^4.13.7",
-    "playwright-core": "^1.66.1",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vitest": "^3.2.4"

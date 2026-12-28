@@ -1,3 +1,4 @@
+import "./lib/wrap.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { sanitizeTerminalText } from "../packages/cli/src/colors.js";
 import { InferenxClient } from "../packages/sdk-client/src/index.js";

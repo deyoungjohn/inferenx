@@ -1,8 +1,9 @@
 /** What both agents share: the owner's account, its keys on disk, printing, and proof of payment. */
+import "../lib/wrap.js";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { Asset, BASE_FEE, Horizon, Keypair, Networks, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Asset, Horizon, Keypair, Operation } from "@stellar/stellar-sdk";
 import { createPalette, sanitizeTerminalText } from "../../packages/cli/dist/colors.js";
 import { loadGatewayConfig, RpcChainChannelService } from "../../packages/gateway/dist/index.js";
 import {
@@ -12,6 +13,7 @@ import {
   InferenxClient,
   transferFromSmartWallet,
 } from "../../packages/sdk-client/dist/index.js";
+import { spendableXlm, submitOperation } from "../lib/horizon.js";
 import { formatBaseUnitsToDecimal } from "../../packages/shared/dist/index.js";
 
 export const c = createPalette();
@@ -22,7 +24,7 @@ export const xlm = (units: bigint) => `${formatBaseUnitsToDecimal(units)} XLM`;
 /** Each agent may lock this much in its channel. What it does not spend comes back. */
 export const DEPOSIT_UNITS = 10_000_000n;
 /** Two deposits, the account's reserve, network fees, and room to spare. */
-const FUNDING_XLM = 6;
+const FUNDING_XLM = 5;
 /** Enough to go on with, for example after an interrupted run. */
 const NEEDED_XLM = 3.5;
 
@@ -155,8 +157,7 @@ export class Run {
   /** XLM the account can spend, or null while it does not exist. */
   private async spendable(): Promise<number | null> {
     try {
-      const account = await this.horizon.loadAccount(this.owner.publicKey());
-      return Number(account.balances.find((b) => b.asset_type === "native")?.balance ?? 0) - 1;
+      return spendableXlm(await this.horizon.loadAccount(this.owner.publicKey()));
     } catch (err) {
       if ((err as { response?: { status?: number } }).response?.status === 404) return null;
       throw err;
@@ -171,6 +172,14 @@ export class Run {
     if (funderSecret) {
       const funder = Keypair.fromSecret(funderSecret);
       const destination = this.owner.publicKey();
+      const available = spendableXlm(await this.horizon.loadAccount(funder.publicKey()));
+      if (available < Number(amount) + 0.01) {
+        // Nothing was sent to this account yet, so its key is worth nothing.
+        if (held === null) rmSync(this.dir, { recursive: true, force: true });
+        throw new Error(
+          `The agents need ${amount} XLM, but ${funder.publicKey()} can send only ${available.toFixed(2)}: Stellar locks 0.5 XLM for each asset an account holds. Add XLM and run this again.`,
+        );
+      }
       await this.submit(
         funder,
         held === null
@@ -203,16 +212,8 @@ export class Run {
     this.field("Funded", c.ok(`${held.toFixed(2)} XLM to spend. Starting.`));
   }
 
-  private async submit(source: Keypair, operation: ReturnType<typeof Operation.payment>): Promise<string> {
-    const tx = new TransactionBuilder(await this.horizon.loadAccount(source.publicKey()), {
-      fee: String(Number(BASE_FEE) * 100),
-      networkPassphrase: this.mainnet ? Networks.PUBLIC : Networks.TESTNET,
-    })
-      .addOperation(operation)
-      .setTimeout(90)
-      .build();
-    tx.sign(source);
-    return (await this.horizon.submitTransaction(tx)).hash;
+  private submit(source: Keypair, operation: ReturnType<typeof Operation.payment>): Promise<string> {
+    return submitOperation(this.horizon, this.options.network, source, operation);
   }
 
   // Everything that holds money is written down before it is used, so nothing can be lost --------
@@ -278,7 +279,7 @@ export class Run {
   async finish(): Promise<void> {
     if (!this.state) return;
     await this.collect();
-    if (this.options.askForFunds) {
+    if (this.options.askForFunds && existsSync(this.statePath)) {
       try {
         if (this.problems.length > 0) throw new Error("money is still locked, see above");
         const payer = this.options.returnTo ?? this.state.payer ?? (await this.findPayer());

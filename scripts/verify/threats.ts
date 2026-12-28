@@ -2,8 +2,8 @@
  * Attacks the deployed gateway and our own client the way a thief would, and checks that nothing is
  * stolen. Each attack uses a channel opened for this run. See the threat table in README.md.
  */
-import { Keypair, must, type Check } from "./bugs/core.js";
-import type { Live } from "./bugs/live.js";
+import { Keypair, must, type Check } from "./adversarial/core.js";
+import type { Live } from "./adversarial/live.js";
 import { runSuite } from "./suite.js";
 
 const CHAT = "/v1/chat/completions";
@@ -277,7 +277,7 @@ const checks: Array<Check<Live>> = [
         })
         .then((r) => (r.openedNewChannel ? undefined : `not paid (${r.status})`), (err: Error) => err.message);
       must(error !== undefined, "it opened a channel through the attacker's contract");
-      return `${error.slice(0, 160)} (after ${asked} request)`;
+      return `${error.slice(0, 160)} (it was asked for payment ${asked} times)`;
     },
   },
   {
@@ -288,8 +288,8 @@ const checks: Array<Check<Live>> = [
       const channel = await live.main();
       const { billed } = await live.status(channel);
       const closed = await live.close(channel);
-      const { withdrawnUnits } = await live.onChain(channel);
-      must(withdrawnUnits <= billed + 1_000n, `billed ${billed} units, but the contract paid ${withdrawnUnits}`);
+      const { withdrawnUnits } = await live.onChain(channel, billed);
+      must(withdrawnUnits === billed, `billed ${billed} units, but the contract paid ${withdrawnUnits}`);
       return `billed ${billed} units, paid ${withdrawnUnits}, the rest was refunded, ${closed.explorerUrl}`;
     },
   },

@@ -1,4 +1,5 @@
-/** Shared pieces of the bug verification suite: what a check is, how it runs and how it reports. */
+/** Shared pieces of the adversarial verification suite: what a check is, how it runs and how it reports. */
+import "../../lib/wrap.js";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -20,7 +21,7 @@ export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 /** Exit code of a suite that needs a program this computer does not have. */
 export const CANNOT_RUN = 77;
 
-export type Area = "Gateway" | "SDK" | "CLI" | "MCP" | "CI" | "Payments" | "Python" | "Web";
+export type Area = "Gateway" | "SDK" | "CLI" | "MCP" | "CI" | "Payments" | "Python";
 
 export interface Check<Ctx> {
   id: string;

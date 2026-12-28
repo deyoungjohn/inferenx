@@ -5,7 +5,7 @@ The quickest way to see Inferenx working from end to end. Two agents get a walle
 ```bash
 pnpm install
 pnpm run agents               # Testnet: funds itself, about 2 minutes
-pnpm run agents --mainnet     # Mainnet: prints an address and waits for 6 XLM
+pnpm run agents --mainnet     # Mainnet: prints an address and waits for 5 XLM
 ```
 
 ## What they do
@@ -24,11 +24,11 @@ What the agents made is written to `agent-output/<network>`: the repaired code, 
 
 ## Mainnet
 
-The script creates an account, prints its address and waits until you send 6 XLM. The agents spend a few cents, and what is left goes back to the address that sent it. Send from your own wallet and not from an exchange, or add `--return-to G...`.
+The script creates an account, prints its address and waits until you send 5 XLM. The agents spend a few cents, and what is left goes back to the address that sent it. Send from your own wallet and not from an exchange, or add `--return-to G...`.
 
 The account's key is kept in `~/.inferenx-agents` until the money is back. If a run is interrupted, run the same command again: it closes open channels, empties the wallet and continues.
 
-To skip the question, set `INFERENX_FUNDER_SECRET` to a funded key. It is used once, to send the 6 XLM, and is never written to disk.
+To skip the question, set `INFERENX_FUNDER_SECRET` to a funded key. It is used once, to send the 5 XLM, and is never written to disk.
 
 ## Good to know
 

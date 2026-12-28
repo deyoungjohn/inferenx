@@ -35,7 +35,7 @@ Inferenx is built for autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, headl
 - `contracts/scripts` — Reproducible build and deployment scripts for `stellar-experimental/one-way-channel` (`build-wasm.sh`, `deploy-factory.sh`).
 - `scripts/agents/` — Two agents that do real work and pay for it (`pnpm run agents [--mainnet]`). The first thing to show a judge.
 - `scripts/live-e2e.ts` — One small agent in under a minute (`pnpm run e2e:live --testnet|--mainnet [--sponsored]`): `open` → tool calls with streamed, paid answers → `status` → `settle` → `close`.
-- `scripts/verify/` — Every test behind one command (`pnpm run verify [--testnet|--mainnet] [--only <ids>] [--report]`). New suites are one entry in `index.ts`. When you fix a bug, add a check in `scripts/verify/bugs/` and confirm it with `pnpm run verify:bugs --before`. When you find an attack, add it to `threats.ts`.
+- `scripts/verify/` — Every test behind one command (`pnpm run verify [--testnet|--mainnet] [--only <ids>] [--report]`). New suites are one entry in `index.ts`. When you fix a bug, add a check in `scripts/verify/adversarial/` and confirm it with `pnpm adversarial --before`. When you find an attack, add it to `threats.ts`.
 
 ## Toolchain & Verification Commands
 

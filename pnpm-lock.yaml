@@ -41,9 +41,6 @@ importers:
       hono:
         specifier: ^4.13.7
         version: 4.13.27
-      playwright-core:
-        specifier: ^1.66.1
-        version: 1.66.1
       tsx:
         specifier: ^4.19.3
         version: 4.23.16
@@ -3130,11 +3127,6 @@ packages:
   pkce-challenge@5.0.2:
     resolution: {integrity: sha512-vCc54+qyIfKC5e2UN28AZKElwqjLINgiIV3RKI8pDu93TjaAJoB3QrgMzEBouy8yOKsXVXdAinO1QArJf9x5WA==}
     engines: {node: '>=16.20.0'}
-
-  playwright-core@1.66.1:
-    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
-    engines: {node: '>=20'}
-    hasBin: true
 
   pngjs@5.0.0:
     resolution: {integrity: sha512-40QW5YalBNfQo5yRYmiw7Yz6TKKVr3h6970B2YE+3fQpsWcrbj1PzJgxeJ19DRQjhMbKPIuMY8rFaXc8moolVw==}
@@ -7639,8 +7631,6 @@ snapshots:
       thread-stream: 3.2.0
 
   pkce-challenge@5.0.2: {}
-
-  playwright-core@1.66.1: {}
 
   pngjs@5.0.0: {}
 

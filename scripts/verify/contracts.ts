@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { rpc } from "@stellar/stellar-sdk";
-import { c, CANNOT_RUN, REPO_ROOT } from "./bugs/core.js";
+import { c, CANNOT_RUN, REPO_ROOT } from "./adversarial/core.js";
 
 const CONTRACTS = join(REPO_ROOT, "contracts");
 const FACTORY = "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";

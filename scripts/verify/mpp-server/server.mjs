@@ -33,4 +33,4 @@ const server = createServer(async (req, res) => {
     res.writeHead(500).end(String(err));
   }
 });
-server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+server.listen(0, "127.0.0.1", () => process.stdout.write(`${server.address().port}\n`));

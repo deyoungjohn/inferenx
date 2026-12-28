@@ -396,6 +396,19 @@ function isAccountNotFound(err: unknown): boolean {
   return err instanceof Error && err.message.startsWith("Account not found");
 }
 
+/** The Stellar SDK throws JSON-RPC errors as plain `{ code, message }` objects. Makes a real Error of them. */
+function toRpcError(err: unknown): unknown {
+  if (err instanceof Error || typeof err !== "object" || err === null || !("message" in err)) return err;
+  const { code, message } = err as { code?: unknown; message: unknown };
+  return Object.assign(new Error(`Stellar RPC error${code === undefined ? "" : ` ${String(code)}`}: ${String(message)}`), { code });
+}
+
+/** JSON-RPC codes for a fault of the server (-32603, -32000 to -32099), and not of the request. */
+function isRpcServerError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "number" && (code === -32603 || (code <= -32000 && code >= -32099));
+}
+
 /** Runs `fn` against the configured RPC, then once against the fallback if the first one let us down. */
 export async function withRpcFallback<T>(
   net: RpcNetworkConfig,
@@ -405,9 +418,10 @@ export async function withRpcFallback<T>(
   const primary = new rpc.Server(net.rpcUrl);
   try {
     return await fn(primary);
-  } catch (err) {
+  } catch (thrown) {
+    const err = toRpcError(thrown);
     const fallback = net.fallbackRpcUrl?.trim();
-    if (!fallback || fallback === net.rpcUrl || !(isTransientRpcError(err) || isAccountNotFound(err))) {
+    if (!fallback || fallback === net.rpcUrl || !(isTransientRpcError(err) || isRpcServerError(err) || isAccountNotFound(err))) {
       throw err;
     }
     net.onRpcFallback?.({
@@ -417,7 +431,9 @@ export async function withRpcFallback<T>(
       reason: err instanceof Error ? err.message : String(err),
     });
     const secondary = new rpc.Server(fallback);
-    return await fn(secondary);
+    return await fn(secondary).catch((error: unknown) => {
+      throw toRpcError(error);
+    });
   }
 }
 

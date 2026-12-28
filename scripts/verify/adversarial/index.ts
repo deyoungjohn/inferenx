@@ -1,10 +1,10 @@
 /**
  * Reproduces every bug that was found in testing and shows that it is fixed. See README.md here.
  *
- *   pnpm run verify:bugs                 local checks only, no network
- *   pnpm run verify:bugs --testnet       also against live Testnet; funds itself
- *   INFERENX_FUNDER_SECRET=S... pnpm run verify:bugs --mainnet
- *   pnpm run verify:bugs --before        runs the local checks on the old code, to show the bugs
+ *   pnpm adversarial                 local checks only, no network
+ *   pnpm adversarial --testnet       also against live Testnet; funds itself
+ *   INFERENX_FUNDER_SECRET=S... pnpm adversarial --mainnet
+ *   pnpm adversarial --before        runs the local checks on the old code, to show the bugs
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -22,7 +22,7 @@ const OLD_CODE: Record<string, { commit: string; label: string }> = {
   "0.1.10": { commit: "39480f7", label: "release 0.1.10" },
 };
 
-const HELP = `Usage: pnpm run verify:bugs [options]
+const HELP = `Usage: pnpm adversarial [options]
 
   (no option)        Local checks only: about a minute, no network, no money
   --testnet          Also check the live Testnet gateway and contracts (funds itself, about 5 minutes)
@@ -90,7 +90,7 @@ function summarize(results: Result[], before: boolean, leftovers: string[]): num
     const bugs = results.filter((r) => r.bug);
     const shown = bugs.filter((r) => r.outcome === "fail").length;
     console.log(c.okBold(`${shown} of ${bugs.length} bugs shown in the old code.`));
-    console.log(c.label("Run `pnpm run verify:bugs` to see the same checks pass on the current code."));
+    console.log(c.label("Run `pnpm adversarial` to see the same checks pass on the current code."));
     return shown === bugs.length ? 0 : 1;
   }
   const failed = count("fail") + count("error");
@@ -142,11 +142,11 @@ async function main(): Promise<number> {
   if (flags.has("--mainnet") && flags.has("--testnet")) throw new Error("Choose --testnet or --mainnet.");
 
   if (flags.has("--before")) {
-    console.log(c.banner("=== Inferenx bug verification: the old code ==="));
+    console.log(c.banner("=== Inferenx adversarial verification: the old code ==="));
     return summarize(await runBefore(only), true, []);
   }
 
-  console.log(c.banner(`=== Inferenx bug verification${network ? ` (${network})` : ""} ===`));
+  console.log(c.banner(`=== Inferenx adversarial verification${network ? ` (${network})` : ""} ===`));
   const code = await loadCode(REPO_ROOT);
   const results: Result[] = [];
   const leftovers: string[] = [];
@@ -178,7 +178,7 @@ async function main(): Promise<number> {
   }
   const report = values.get("--report");
   if (report) {
-    writeFileSync(resolve(report), markdown(results, `Inferenx bug verification${network ? ` on ${network}` : ""}`));
+    writeFileSync(resolve(report), markdown(results, `Inferenx adversarial verification${network ? ` on ${network}` : ""}`));
     console.log(`\n${c.label("Report:")} ${c.value(resolve(report))}`);
   }
   return summarize(results, false, leftovers);

@@ -135,32 +135,54 @@ pnpm test
 ./contracts/scripts/build-agent-wallet.sh
 ```
 
-### Verify Every Fixed Bug
-We logged each bug we found in testing. One command repeats the steps that caused them and shows what happens now, for the gateway, SDK, CLI and MCP servers. Details are in [`scripts/verify-bugs`](scripts/verify-bugs/README.md), with a [recorded Testnet run](scripts/verify-bugs/RESULTS-testnet.md).
+### Start Here: Two Agents at Work
+Two agents get a wallet, do a real job with inference they pay for per token, stop when it is done, and get the rest of their money back. One repairs a broken code library until its tests pass. The other writes a briefing from live Stellar data, from a wallet contract that limits what it may spend. [More about them](scripts/agents/README.md).
 ```bash
-pnpm run verify:bugs             # 41 local checks, 1 minute, no network
-pnpm run verify:bugs --before    # the same checks on the old code: 37 bugs show up
-pnpm run verify:bugs --testnet   # plus 17 live checks, funds itself, 5 minutes
+pnpm run agents               # Testnet: funds itself, about 2 minutes
+pnpm run agents --mainnet     # prints an address, waits for 6 XLM, returns what is not spent
 ```
 
-### Live On-Chain E2E Verification
+### Run Every Test
 ```bash
-# 1. Full Testnet MPP E2E (auto-funds via Friendbot)
-pnpm run e2e:live
+pnpm run verify               # no account and no money needed
+pnpm run verify --testnet     # everything; funds itself
+```
 
-# 2. Full Mainnet Zero-XLM-Gas Fee-Bumped USDC E2E
-INFERENX_FUNDER_SECRET=S... pnpm run e2e:live -- --mainnet --asset USDC --deposit 0.05 --sponsored
+Recorded on Testnet on 27 December 2026, 339 checks in 15 minutes on a 2-CPU machine. [Full output with transaction links](scripts/verify/results/testnet.md).
 
-# 3. Single-command Multimodal Image + Unilateral Dispute Proof
-INFERENX_FUNDER_SECRET=S... pnpm run verify:dispute --mainnet --sponsored
+| Suite | What it covers | Passed | Time |
+| :--- | :--- | ---: | ---: |
+| `unit` | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 156 of 156 | 1m 27s |
+| `python-unit` | Python client tests | 20 of 20 | 3s |
+| `contracts` | Agent wallet and wallet factory contracts, tested with the deployed channel contract | 11 of 11 | 2s |
+| `bugs` | Every bug we fixed, repeated with injected faults | 41 of 41 | 44s |
+| `threats-code` | Attacks on the gateway code: forgery, replay, races, theft of fees, leaks | 38 of 38 | 7s |
+| `threats` | Attacks on the deployed gateway and on our client | 12 of 12 | 30s |
+| `agents` | Two agents do real work and pay for it | 12 of 12 | 2m 44s |
+| `e2e` | One small agent: open, work, settle, close | 1 of 1 | 30s |
+| `bugs-live` | Every bug that needs a real gateway and real contracts | 17 of 17 | 3m 00s |
+| `channel` | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 2m 00s |
+| `wallet` | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 24s |
+| `images` | Image generation, vision, and taking a deposit back without the gateway | 3 of 3 | 1m 20s |
+| `payments` | Real payments to x402 and MPP servers | 5 of 5 | 30s |
+| `python` | Python client on a real channel | 6 of 6 | 41s |
 
-# 4. 1-click Testnet AgentWallet deploy + live on-chain guardrail probes
+The first run of `contracts` takes about 2 minutes longer, to compile. `web` uses the live web app in a real browser and is not part of this recording yet.
+
+Each suite, the list of threats and how to run a single one are described in [`scripts/verify`](scripts/verify/README.md).
+
+### Single Checks
+```bash
+pnpm run e2e:live --testnet          # one small agent: open, work, settle, close (30 seconds)
+pnpm run verify:bugs                 # every bug we fixed, repeated
+pnpm run verify:bugs --before        # the same checks on the old code: 37 bugs show up
+pnpm run verify:threats --testnet    # attacks on the deployed gateway
+pnpm run verify:dispute --testnet    # images, and a refund without the gateway
+
+# Mainnet with your own key. Gas is sponsored, so USDC is enough
+INFERENX_FUNDER_SECRET=S... pnpm run e2e:live --mainnet --asset USDC --deposit 0.05 --sponsored
+
+# Deploy your own agent wallet
 stellar inferenx wallet deploy --network testnet --faucet --daily-budget 5.0 --max-tx 3.0 --fund 5.0
 stellar inferenx wallet verify-limits --network testnet
-
-# 5. Payments, parallel calls, cost limits and exact close, in any supported asset
-INFERENX_FUNDER_SECRET=S... pnpm exec tsx scripts/live-check.ts --mainnet --asset USDC
-
-# 6. Agent wallet: limits, inference, refund without the gateway, and withdrawal by the owner
-INFERENX_FUNDER_SECRET=S... pnpm exec tsx scripts/live-check-wallet.ts --mainnet
 ```

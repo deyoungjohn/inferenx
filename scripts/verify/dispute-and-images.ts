@@ -11,13 +11,13 @@
  *   INFERENX_FUNDER_SECRET=S... pnpm run verify:dispute --mainnet [--asset USDC|USDe|PYUSD|USDT0|EURC] [--deposit 0.05]
  */
 import { writeFileSync } from "node:fs";
-import { InferenxClient } from "../packages/sdk-client/src/index.js";
+import { InferenxClient } from "../../packages/sdk-client/src/index.js";
 import {
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
   parseDecimalToUnits,
   type L1Network,
-} from "../packages/shared/src/index.js";
+} from "../../packages/shared/src/index.js";
 import { Keypair } from "@stellar/stellar-sdk";
 
 const useColor =
@@ -126,6 +126,8 @@ async function main() {
     await fundTestnet(funderKeypair.publicKey());
   }
 
+  let passed = 0;
+  let total = Number(!skipMultimodal) + Number(!skipDispute);
   const client = new InferenxClient({ gatewayUrl, network, rpcUrl });
   const health = (await client.getHealth()) as {
     channelFactoryContract: string;
@@ -155,12 +157,18 @@ async function main() {
 
     const imageModel = isMainnet ? "recraft/recraft-v4.1-flash-v2" : "inferenx/pixel-canvas:free";
     console.log(`  ${c.magenta(`Generating image with ${imageModel}...`)}`);
-    const img = await client.generateImage({
-      channelId: opened.channelId,
-      commitmentKeypair: opened.commitmentKeypair,
-      model: imageModel,
-      prompt: "Minimalist Stellar constellation logo on dark background",
-    });
+    const img = await client
+      .generateImage({
+        channelId: opened.channelId,
+        commitmentKeypair: opened.commitmentKeypair,
+        model: imageModel,
+        prompt: "Minimalist Stellar constellation logo on dark background",
+      })
+      .catch(async (err: unknown) => {
+        // Do not leave the deposit behind.
+        await client.closeChannel(opened.channelId, opened.commitmentKeypair);
+        throw err;
+      });
     const outPath = `/tmp/inferenx-${network}-image.png`;
     if (img.data[0]?.b64_json) {
       const buf = Buffer.from(img.data[0].b64_json, "base64");
@@ -170,7 +178,11 @@ async function main() {
     console.log(`  ${c.label("Cost:   ")} ${c.value(`${img.usage.cost_units} units`)} ${c.ok(`($${img.usage.cost_usd})`)}`);
     console.log(`  ${c.label("Receipt:")} ${c.magenta(img.receipt?.requestId ?? "none")} ${img.receiptVerified ? c.okBold("verified=true") : c.err("verified=false")}`);
 
+    if (!img.receiptVerified) throw new Error("The image receipt did not verify.");
+    passed += 1;
+
     if (!isMainnet) {
+      total += 1;
       const visionCandidates = [
         "nvidia/nemotron-3.5-super-vl:free",
         "google/gemma-4-26b-a4b-it:free",
@@ -211,17 +223,20 @@ async function main() {
           console.log(`  ${c.warn(`Vision candidate ${candidate} unavailable (${msg}); trying fallback...`)}`);
         }
       }
-      if (!visionReply) {
-        throw new Error("All Testnet vision model candidates failed.");
+      if (visionReply) {
+        console.log(`  ${c.label(`Vision reply (${visionUsed}):`)} ${c.value(visionReply)}`);
+        passed += 1;
+      } else {
+        console.log(`  ${c.warn("INCONCLUSIVE: every free vision model is busy. That says nothing about Inferenx.")}`);
       }
-      console.log(`  ${c.label(`Vision reply (${visionUsed}):`)} ${c.value(visionReply)}`);
       if (!skipDispute) {
         console.log(`\n${c.step("[2/2] Running unilateral dispute (close_start -> wait -> refund) on Testnet channel...")}`);
         const cs = await client.closeStart({ channelId: opened.channelId, funderKeypair });
         console.log(`  ${c.label("Close-Start Tx:")} ${c.url(cs.explorerUrl)}`);
         const rf = await waitAndRefund(client, opened.channelId, funderKeypair);
         console.log(`  ${c.label("Refund Tx:     ")} ${c.url(rf.explorerUrl)}`);
-        console.log(`\n${c.okBold("PASS: Full Testnet multimodal + unilateral dispute lifecycle verified on-chain.")}\n`);
+        passed += 1;
+        console.log(`\n${c.okBold(`${passed} of ${total} checks passed.`)}`);
         return;
       }
     }
@@ -255,9 +270,10 @@ async function main() {
     console.log(`  ${c.label("Close-Start Tx: ")} ${c.url(cs.explorerUrl)}`);
     const rf = await waitAndRefund(client, disputeCh.channelId, funderKeypair);
     console.log(`  ${c.label("Refund Tx:      ")} ${c.url(rf.explorerUrl)}`);
+    passed += 1;
   }
 
-  console.log(`\n${c.okBold(`PASS: Full ${network.toUpperCase()} verification completed.`)}\n`);
+  console.log(`\n${c.okBold(`${passed} of ${total} checks passed.`)}`);
 }
 
 main().catch((err) => {

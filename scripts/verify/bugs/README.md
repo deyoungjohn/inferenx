@@ -11,7 +11,7 @@ pnpm run verify:bugs --before       # the same checks on the old code, where 37 
 pnpm run verify:bugs --testnet      # plus 17 live checks; funds itself, about 5 minutes
 ```
 
-Needs Node 22 or newer and git. On Mainnet, the live checks open two channels of 0.10 USDC each with sponsored gas, spend less than a cent, and refund the rest:
+A [recorded Testnet run](../results/bugs-testnet.md) lists every bug. Needs Node 22 or newer and git. On Mainnet, the live checks open two channels of 0.10 USDC each with sponsored gas, spend less than a cent, and refund the rest:
 
 ```bash
 INFERENX_FUNDER_SECRET=S... pnpm run verify:bugs --mainnet
@@ -53,11 +53,9 @@ The local part exists because a healthy gateway cannot be asked to crash, lie or
 
 Channel keys are kept on disk until each channel is closed: in the temporary folder on Testnet and in `~/.inferenx-verify` on Mainnet. If a channel cannot be closed, the suite prints the command that recovers the deposit. Your funder key is never written to disk.
 
-## Not covered here
+## Other suites
 
-- The Python client has its own tests in `python/tests`.
-- Payments to x402.org and to servers built with `@stellar/mpp` need those servers. S09 checks that their offers are understood.
-- The payment channel contract is experimental and unaudited. This suite tests our code around it.
+This is one part of [`pnpm run verify`](../README.md), which also covers the Python client, agent wallets, images, payments to other servers, attacks and the web app.
 
 ## Adding a check
 

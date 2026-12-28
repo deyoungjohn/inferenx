@@ -2,16 +2,16 @@
  * Spends a few thousandths of a dollar on a live gateway to check payments end to end, then closes
  * the channel. Run from the repository root:
  *
- *   INFERENX_FUNDER_SECRET=S... pnpm exec tsx scripts/live-check.ts --mainnet
- *   pnpm exec tsx scripts/live-check.ts --testnet        # funds itself
+ *   INFERENX_FUNDER_SECRET=S... pnpm exec tsx scripts/verify/channel.ts --mainnet
+ *   pnpm exec tsx scripts/verify/channel.ts --testnet        # funds itself
  *
  * Options: --deposit 0.20   --asset USDC   --model openai/gpt-4o-mini   --no-sponsor
  * The funder needs the deposit in the chosen asset. Gas is sponsored on Mainnet by default.
  */
 import { Keypair } from "@stellar/stellar-sdk";
-import { createPalette, sanitizeTerminalText } from "../packages/cli/src/colors.js";
-import { CostLimitError, InferenxClient } from "../packages/sdk-client/src/index.js";
-import { formatBaseUnitsToDecimal, parseDecimalToUnits } from "../packages/shared/src/index.js";
+import { createPalette, sanitizeTerminalText } from "../../packages/cli/src/colors.js";
+import { CostLimitError, InferenxClient } from "../../packages/sdk-client/src/index.js";
+import { formatBaseUnitsToDecimal, parseDecimalToUnits } from "../../packages/shared/src/index.js";
 
 const c = createPalette();
 const argv = process.argv.slice(2);
@@ -102,6 +102,7 @@ async function main(): Promise<void> {
   console.log(`${c.label("Channel:")} ${c.ok(channelId)}`);
   console.log(`${c.label("Opened: ")} ${c.url(explorerUrl)}\n`);
 
+  let deposited = deposit;
   let receiptTotal = 0n;
   let longCost = 0n;
   const essay = "Write a 600 word essay on payment channels.";
@@ -189,6 +190,18 @@ async function main(): Promise<void> {
       receiptTotal += BigInt(cost);
       return `finished with ${reason}, cost ${cost} units`;
     });
+    await check("top-up raises the deposit of an open channel", async () => {
+      const amountUnits = deposit / 4n;
+      const { explorerUrl: tx } = await client.topUpChannel({ channelId, funderKeypair: funder, amountUnits });
+      deposited += amountUnits;
+      let seen = 0n;
+      for (let i = 0; i < 10 && seen !== deposited; i += 1) {
+        if (i > 0) await new Promise((r) => setTimeout(r, 2_000));
+        seen = BigInt(String((await client.getChannelStatus(channelId)).depositedUnits));
+      }
+      expect(seen === deposited, `the gateway sees ${seen} units, expected ${deposited}`);
+      return `${formatBaseUnitsToDecimal(deposited)} ${asset.code}, ${tx}`;
+    });
     await check("ledger matches receipts", async () => {
       const status = await client.getChannelStatus(channelId);
       const billed = BigInt(String(status.billedUnits));
@@ -209,7 +222,7 @@ async function main(): Promise<void> {
       const status = await client.getChannelStatus(channelId);
       const paid = BigInt(String(closed.finalWithdrawnUnits));
       expect(paid === BigInt(String(status.billedUnits)), `paid ${paid}, billed ${status.billedUnits}`);
-      return `paid ${paid} units, refunded ${formatBaseUnitsToDecimal(deposit - paid)} ${asset.code}, ${closed.explorerUrl}`;
+      return `paid ${paid} units, refunded ${formatBaseUnitsToDecimal(deposited - paid)} ${asset.code}, ${closed.explorerUrl}`;
     });
   }
 

@@ -1,4 +1,5 @@
 import { Keypair } from "@stellar/stellar-sdk";
+import { sanitizeTerminalText } from "../packages/cli/src/colors.js";
 import { InferenxClient } from "../packages/sdk-client/src/index.js";
 import {
   formatBaseUnitsToDecimal,
@@ -39,6 +40,7 @@ function isTransientRpcError(err: unknown): boolean {
     msg.includes("(503)") ||
     msg.includes("(504)") ||
     msg.includes("(429)") ||
+    msg.includes("UPSTREAM") ||
     lower.includes("fetch failed") ||
     lower.includes("timeout") ||
     lower.includes("timed out") ||
@@ -111,8 +113,7 @@ function parseArgs(argv: string[]) {
   let asset: string | undefined;
   let deposit: string | undefined;
   let model: string | undefined;
-  let prompt =
-    "Reply in one concise sentence: how do Stellar payment channels enable pay-per-token AI?";
+  let prompt: string | undefined;
   let keepOpen = false;
   let sponsored = false;
   let help = false;
@@ -169,7 +170,7 @@ function printUsage(): void {
       c.banner("Inferenx Live End-to-End Verification Script"),
       "",
       c.step("Usage:"),
-      "  pnpm run e2e:live -- --mainnet [--asset USDC|PYUSD|USDT0|EURC|USDe] [--deposit 0.50] [--model openai/gpt-4o-mini] [--sponsored] [--keep-open]",
+      "  pnpm run e2e:live -- --mainnet [--asset USDC|PYUSD|USDT0|EURC|USDe] [--deposit 0.50] [--model openai/gpt-4o-mini] [--sponsored] [--keep-open] [--prompt <one question instead of the agent>]",
       "  pnpm run e2e:live -- --testnet [--asset XLM|USDC|EURC] [--deposit 1.00] [--model nvidia/nemotron-3.5-super-vl:free] [--sponsored]",
       "",
       c.step("Environment:"),
@@ -188,6 +189,54 @@ async function fundViaFriendbot(faucetUrl: string, publicKey: string): Promise<v
     }
     throw new Error(`Friendbot funding failed (${res.status}): ${body}`);
   }
+}
+
+/** A small agent: it has to look up two live numbers with tools before it can answer. */
+const TASK =
+  "Is Stellar busy right now? Answer in at most two sentences and give the latest ledger number and the typical (p50) fee in stroops.";
+const TOOLS: Record<string, () => Promise<string>> = {
+  latest_ledger: async () => {
+    const { _embedded } = (await horizon("/ledgers?order=desc&limit=1")) as { _embedded: { records: Array<Record<string, unknown>> } };
+    const { sequence, successful_transaction_count: count } = _embedded.records[0]!;
+    return `ledger ${String(sequence)} with ${String(count)} transactions`;
+  },
+  fee_stats: async () => {
+    const f = (await horizon("/fee_stats")) as { fee_charged: { p50: string }; ledger_capacity_usage: string };
+    return `p50 fee ${f.fee_charged.p50} stroops, ledgers are ${Math.round(Number(f.ledger_capacity_usage) * 100)}% full`;
+  },
+};
+const horizon = (path: string) =>
+  withRetry("Horizon", async () => {
+    const res = await fetch(`https://horizon.stellar.org${path}`, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`Horizon failed (${res.status})`);
+    return res.json() as Promise<unknown>;
+  });
+
+/** Lets the model call tools until its answer contains both numbers it was asked for. */
+async function runAgent(ask: (prompt: string) => Promise<string>): Promise<string> {
+  const seen = new Map<string, string>();
+  let note = "";
+  for (let step = 1; step <= 8; step += 1) {
+    const known = [...seen].map(([tool, result]) => `${tool}: ${result}`).join("\n");
+    const reply = await ask(
+      `Task: ${TASK}\n\nTools: ${Object.keys(TOOLS).join(", ")}. To use a tool, reply with only its name. When you have all the numbers, reply with the answer instead. Never guess a number.\n\nResults so far:\n${known || "none"}${note}`,
+    );
+    const tool = Object.keys(TOOLS).find((name) => reply.replace(/[^a-z_]/g, "") === name);
+    if (tool) {
+      const result = await TOOLS[tool]!();
+      seen.set(tool, result);
+      note = "";
+      console.log(`   ${c.value("›")} ${c.value(tool)} ${c.ok(result)}`);
+      continue;
+    }
+    const ledger = seen.get("latest_ledger")?.match(/\d+/)?.[0];
+    const fee = seen.get("fee_stats")?.match(/\d+(?= stroops)/)?.[0];
+    const plain = reply.replace(/,/g, "");
+    if (ledger && fee && plain.includes(ledger) && new RegExp(`\\b${fee}\\b`).test(plain)) return reply;
+    note = "\n\nYour last reply was not a tool name, and it did not contain both numbers from the tools.";
+    console.log(`   ${c.warn("The reply was neither a tool nor a complete answer. Asking again.")}`);
+  }
+  throw new Error("The agent did not finish its task in 8 steps.");
 }
 
 async function main(): Promise<void> {
@@ -362,48 +411,49 @@ async function main(): Promise<void> {
     );
   }
 
-  // 3. Stream metered Mode A completion
-  console.log(`\n${c.step("2. Streaming Mode A metered completion...")}`);
-  const checkpoints: Array<{ tokensEmitted: number; requiredCumulativeUnits: string }> = [];
-  const streamRes = await client.chatCompletionsStream({
-    channelId: opened.channelId,
-    commitmentKeypair: opened.commitmentKeypair,
-    model,
-    messages: [{ role: "user", content: args.prompt }],
-    maxTokens: 2048,
-    expectedGatewayPublicKey: health.gatewayRecipientPublicKey,
-    onCheckpoint: (cp) => {
-      checkpoints.push({
-        tokensEmitted: cp.tokensEmitted,
-        requiredCumulativeUnits: cp.requiredCumulativeUnits,
+  // 3. The agent works. Each step is a streamed answer, paid for while it is written.
+  console.log(`\n${c.step(args.prompt ? "2. Streaming a metered answer..." : "2. The agent works, paying for each answer as it streams...")}`);
+  if (!args.prompt) console.log(`   ${c.label("Task:       ")} ${c.value(TASK)}`);
+  let totalCost = 0n;
+  let answers = 0;
+  const ask = (prompt: string): Promise<string> =>
+    withRetry("inference", async () => {
+      const checkpoints: string[] = [];
+      const r = await client.chatCompletionsStream({
+        channelId: opened.channelId,
+        commitmentKeypair: opened.commitmentKeypair,
+        model,
+        messages: [{ role: "user", content: prompt }],
+        maxTokens: 2048,
+        expectedGatewayPublicKey: health.gatewayRecipientPublicKey,
+        onCheckpoint: (cp) => void checkpoints.push(cp.requiredCumulativeUnits),
       });
-    },
-  });
-
-  if (!streamRes.receipt || !streamRes.receiptVerified) {
-    throw new Error(
-      `Expected cryptographically verified mpp_receipt (verified=${String(streamRes.receiptVerified)}).`,
-    );
+      if (!r.receipt || !r.receiptVerified) {
+        throw new Error(`Expected a verified mpp_receipt (verified=${String(r.receiptVerified)}).`);
+      }
+      totalCost += BigInt(r.receipt.costUnits);
+      answers += 1;
+      console.log(
+        `   ${c.magenta(
+          `paid ${formatBaseUnitsToDecimal(BigInt(r.receipt.costUnits))} ${resolvedAssetCode} · ${r.receipt.promptTokens}+${r.receipt.completionTokens} tokens · ${checkpoints.length} mid-stream payments · receipt verified`,
+        )}`,
+      );
+      return r.content.trim();
+    });
+  const started = Date.now();
+  let failure: unknown;
+  try {
+    const answer = args.prompt ? await ask(args.prompt) : await runAgent(ask);
+    console.log(`\n${c.responseHdr("--- Model Response ---")}`);
+    console.log(c.responseBody(sanitizeTerminalText(answer) || "(empty visible content)"));
+    console.log(c.responseHdr("----------------------"));
+  } catch (err) {
+    // Close the channel first, so that the deposit is not left behind.
+    failure = err;
+    console.log(`   ${c.err(err instanceof Error ? err.message : String(err))}`);
   }
-
-  console.log(`\n${c.responseHdr("--- Model Response ---")}`);
-  console.log(c.responseBody(streamRes.content.trim() || "(empty visible content)"));
-  console.log(c.responseHdr("----------------------"));
   console.log(
-    `   ${c.label("Checkpoints:")} ${
-      checkpoints.length === 0
-        ? c.magenta("0 (covered by initial commitment)")
-        : c.magenta(
-            checkpoints
-              .map((cp) => `emitted=${cp.tokensEmitted} -> cumulative=${cp.requiredCumulativeUnits} units`)
-              .join(" | "),
-          )
-    }`,
-  );
-  console.log(
-    `   ${c.label("Receipt:    ")} ${c.ok(
-      `cost=${streamRes.receipt.costUnits} units (${formatBaseUnitsToDecimal(BigInt(streamRes.receipt.costUnits))} ${resolvedAssetCode}), tokens=${streamRes.receipt.promptTokens}+${streamRes.receipt.completionTokens}, verified=${streamRes.receiptVerified}`,
-    )}`,
+    `   ${c.label("Total:      ")} ${c.ok(`${answers} answers, ${formatBaseUnitsToDecimal(totalCost)} ${resolvedAssetCode}, ${((Date.now() - started) / 1000).toFixed(0)}s`)}`,
   );
 
   // 4. Inspect channel status
@@ -468,6 +518,7 @@ async function main(): Promise<void> {
     );
   }
 
+  if (failure) throw failure;
   console.log(`\n${c.okBold(`=== Live ${preset.network.toUpperCase()} E2E Complete ===`)}`);
 }
 

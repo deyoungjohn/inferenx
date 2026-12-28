@@ -4,9 +4,9 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Keypair as StellarKeypair } from "@stellar/stellar-sdk";
-import { createPalette, sanitizeTerminalText } from "../../packages/cli/src/colors.js";
+import { createPalette, sanitizeTerminalText } from "../../../packages/cli/src/colors.js";
 
-export const REPO_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+export const REPO_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 /** The repository root does not depend on the Stellar SDK, so take it from a package that does. */
 export const stellar = createRequire(join(REPO_ROOT, "packages/sdk-client/package.json"))(
   "@stellar/stellar-sdk",
@@ -17,7 +17,10 @@ export type Keypair = StellarKeypair;
 export const c = createPalette();
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-export type Area = "Gateway" | "SDK" | "CLI" | "MCP" | "CI";
+/** Exit code of a suite that needs a program this computer does not have. */
+export const CANNOT_RUN = 77;
+
+export type Area = "Gateway" | "SDK" | "CLI" | "MCP" | "CI" | "Payments" | "Python" | "Web";
 
 export interface Check<Ctx> {
   id: string;
@@ -131,15 +134,15 @@ export async function loadCode(root: string) {
   const dependency = (name: string) => import(pathToFileURL(requireFrom.resolve(name)).href);
   return {
     root,
-    gateway: (await load("gateway/dist/index.js")) as typeof import("../../packages/gateway/src/index.js"),
-    sweeper: (await load("gateway/dist/sweeper.js")) as typeof import("../../packages/gateway/src/sweeper.js"),
-    sdk: (await load("sdk-client/dist/index.js")) as typeof import("../../packages/sdk-client/src/index.js"),
-    rpc: (await load("sdk-client/dist/channel-rpc.js")) as typeof import("../../packages/sdk-client/src/channel-rpc.js"),
-    plugin: (await load("sdk-client/dist/agent-plugin.js")) as typeof import("../../packages/sdk-client/src/agent-plugin.js"),
-    shared: (await load("shared/dist/index.js")) as typeof import("../../packages/shared/src/index.js"),
-    cli: (await load("cli/dist/cli.js")) as typeof import("../../packages/cli/src/cli.js"),
-    proxy: (await load("cli/dist/proxy.js")) as typeof import("../../packages/cli/src/proxy.js"),
-    mcp: (await load("mcp-server/dist/server.js")) as typeof import("../../packages/mcp-server/src/server.js"),
+    gateway: (await load("gateway/dist/index.js")) as typeof import("../../../packages/gateway/src/index.js"),
+    sweeper: (await load("gateway/dist/sweeper.js")) as typeof import("../../../packages/gateway/src/sweeper.js"),
+    sdk: (await load("sdk-client/dist/index.js")) as typeof import("../../../packages/sdk-client/src/index.js"),
+    rpc: (await load("sdk-client/dist/channel-rpc.js")) as typeof import("../../../packages/sdk-client/src/channel-rpc.js"),
+    plugin: (await load("sdk-client/dist/agent-plugin.js")) as typeof import("../../../packages/sdk-client/src/agent-plugin.js"),
+    shared: (await load("shared/dist/index.js")) as typeof import("../../../packages/shared/src/index.js"),
+    cli: (await load("cli/dist/cli.js")) as typeof import("../../../packages/cli/src/cli.js"),
+    proxy: (await load("cli/dist/proxy.js")) as typeof import("../../../packages/cli/src/proxy.js"),
+    mcp: (await load("mcp-server/dist/server.js")) as typeof import("../../../packages/mcp-server/src/server.js"),
     mcpClient: await dependency("@modelcontextprotocol/sdk/client/index.js"),
     mcpMemory: await dependency("@modelcontextprotocol/sdk/inMemory.js"),
     mcpStdio: await dependency("@modelcontextprotocol/sdk/client/stdio.js"),

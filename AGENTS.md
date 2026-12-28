@@ -33,9 +33,9 @@ Inferenx is built for autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, headl
 - `packages/cli` — CLI (`open [--sponsored]`, `chat [--image-url]`, `image`, `image-models`, `proxy [--port 4020]` local OpenAI-compatible shim for Cline/Aider/OpenCode/n8n, `topup`, `status`, `settle`, `close`, `dispute`, `models`) with cross-platform OS-native session persistence (`INFERENX_SESSION_FILE`, `INFERENX_CONFIG_DIR`, Windows `%APPDATA%`, macOS `Application Support`, Linux XDG).
 - `packages/web` — React + Vite + Tailwind v4 web app (Landing, Docs, Public `/explorer`, Overview, Playground, Models, Channels with browser-native unilateral dispute exit, Settings, Stellar Wallets Kit + 1-click Testnet ephemeral session).
 - `contracts/scripts` — Reproducible build and deployment scripts for `stellar-experimental/one-way-channel` (`build-wasm.sh`, `deploy-factory.sh`).
-- `scripts/live-e2e.ts` — Full on-chain Testnet & Mainnet end-to-end verification script (`open [--sponsored]` → Mode A stream + receipt verification → `status` → `settle` → `close`).
-- `scripts/verify-bugs/` — Bug verification suite (`pnpm run verify:bugs [--testnet|--mainnet|--before]`): repeats every bug found in testing against the gateway, SDK, CLI and MCP servers, and can show each one in the old code. When you fix a bug, add a check there and confirm it with `--before`.
-- `scripts/verify-dispute-and-multimodal.ts` — Single-command judge verification script (`pnpm run verify:dispute --testnet|--mainnet [--sponsored]`) proving live multimodal image metering + unilateral `close_start()` / `refund()` dispute resolution.
+- `scripts/agents/` — Two agents that do real work and pay for it (`pnpm run agents [--mainnet]`). The first thing to show a judge.
+- `scripts/live-e2e.ts` — One small agent in under a minute (`pnpm run e2e:live --testnet|--mainnet [--sponsored]`): `open` → tool calls with streamed, paid answers → `status` → `settle` → `close`.
+- `scripts/verify/` — Every test behind one command (`pnpm run verify [--testnet|--mainnet] [--only <ids>] [--report]`). New suites are one entry in `index.ts`. When you fix a bug, add a check in `scripts/verify/bugs/` and confirm it with `pnpm run verify:bugs --before`. When you find an attack, add it to `threats.ts`.
 
 ## Toolchain & Verification Commands
 
@@ -50,14 +50,11 @@ pnpm build
 pnpm typecheck
 pnpm test
 
-# 2. Run the live on-chain Testnet E2E (auto-funds via Friendbot)
-pnpm run e2e:live
+# 2. Run every test suite (add --testnet for the live ones; they fund themselves)
+pnpm run verify
 
-# 3. Run the live on-chain Mainnet E2E (standard or zero-XLM-gas --sponsored)
-FUNDER_SECRET=S... pnpm run e2e:live -- --mainnet --asset USDC --deposit 0.05 --sponsored
-
-# 4. Run the single-command multimodal + unilateral dispute proof
-FUNDER_SECRET=S... pnpm run verify:dispute --mainnet --sponsored
+# 3. Watch two agents do real work on Testnet
+pnpm run agents
 ```
 
 ## External Integrations & Registry Manifests

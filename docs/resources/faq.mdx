@@ -1,0 +1,32 @@
+---
+title: FAQ
+description: Short answers.
+icon: circle-help
+---
+
+<AccordionGroup>
+  <Accordion title="Do I need to understand Stellar?">
+    No. On Testnet one command creates and funds an account. On Mainnet you need an account with a little USDC, which most Stellar wallets give you.
+  </Accordion>
+  <Accordion title="Do I need XLM on Mainnet?">
+    Not to open a channel with `--sponsored`. An account needs a small XLM reserve to exist and to hold USDC, which is a rule of Stellar.
+  </Accordion>
+  <Accordion title="Can Inferenx take my deposit?">
+    No. The contract pays out only totals signed by your channel's key, and you can leave without us. See [Refund without the gateway](/guides/disputes).
+  </Accordion>
+  <Accordion title="Can I use the same channel in several tools?">
+    Yes, also at the same time. Move it with an [agent token](/concepts/agent-tokens).
+  </Accordion>
+  <Accordion title="What happens if I lose the session file?">
+    The money is safe if you still have the funding key: the account that opened the channel can always get its deposit back. An account made with `--faucet` exists only in that file.
+  </Accordion>
+  <Accordion title="Why does Testnet say that the model is busy?">
+    Free models are shared. Wait a minute or choose another. If the message says that the day's free answers are used up, they come back at 00:00 UTC.
+  </Accordion>
+  <Accordion title="Do you store my prompts?">
+    The gateway keeps totals per channel, not prompts or answers. The request does go to OpenRouter and the model's provider, whose own policies apply.
+  </Accordion>
+  <Accordion title="Is it audited?">
+    No. The channel contract, the agent wallet and the gateway are experimental. Keep deposits small.
+  </Accordion>
+</AccordionGroup>

@@ -1,0 +1,35 @@
+---
+title: Pay other services
+description: One command for any Stellar endpoint that answers with HTTP 402.
+icon: shopping-cart
+---
+
+`checkout` works like `curl`. When the server asks for payment, it reads the offer, pays, and sends the request again.
+
+```bash Terminal
+npx -y @inferenx/cli checkout https://example.com/paid-endpoint \
+  --network testnet --faucet --max-amount 0.10
+```
+
+It understands three kinds of offers:
+
+| Offer | Payment |
+| :--- | :--- |
+| x402 (versions 1 and 2, `exact` on Stellar) | A signed transfer |
+| MPP charge | A signed transfer, checked by the server |
+| Inferenx channel | A payment channel |
+
+Before it signs, it checks that the offer has not expired, that the asset is a known one, and that the amount is within `--max-amount`.
+
+## In the Stellar CLI
+
+From a clone of the repository, `pnpm run plugin:install` adds `stellar checkout` and `stellar inferenx`, so that you can pay with an identity from the Stellar CLI:
+
+```bash Terminal
+stellar checkout https://example.com/paid-endpoint --network testnet --source my-identity
+```
+
+## Known limits
+
+- The public x402.org facilitator refuses payments from an agent wallet. Use an ordinary account there.
+- Standard MPP clients cannot pay the Inferenx gateway, because there is no standard offer for this channel contract yet.

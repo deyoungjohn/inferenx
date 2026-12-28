@@ -1,0 +1,79 @@
+---
+title: GitHub Action
+description: Pull request reviews that cannot cost more than you put in.
+icon: git-pull-request
+---
+
+<Steps>
+  <Step title="Save a channel as a secret">
+    ```bash Terminal
+    npx -y @inferenx/cli export-token | gh secret set INFERENX_AGENT_TOKEN
+    ```
+
+    The token holds the key of one channel. It cannot reach your account.
+  </Step>
+  <Step title="Add the workflow">
+    ```yaml .github/workflows/inferenx-review.yml
+    name: Inferenx review
+    on: pull_request
+    permissions:
+      contents: read
+      pull-requests: write
+    jobs:
+      review:
+        runs-on: ubuntu-latest
+        steps:
+          - uses: actions/checkout@v4
+            with:
+              fetch-depth: 0
+          - uses: deyoungjohn/inferenx/.github/actions/inferenx-run@v0.1.14
+            with:
+              agent-token: ${{ secrets.INFERENX_AGENT_TOKEN }}
+              mode: pr-review
+              model: openai/gpt-4o-mini
+              max-cost-usd: "0.05"
+              post-pr-comment: "true"
+    ```
+
+    On a Testnet channel, use a model that ends in `:free`.
+  </Step>
+  <Step title="Open a pull request">
+    The review appears as a comment.
+  </Step>
+</Steps>
+
+## Any prompt
+
+```yaml Workflow step
+- uses: deyoungjohn/inferenx/.github/actions/inferenx-run@v0.1.14
+  id: ask
+  with:
+    agent-token: ${{ secrets.INFERENX_AGENT_TOKEN }}
+    prompt: Write release notes for the last ten commits.
+- run: echo "$ANSWER"
+  env:
+    ANSWER: ${{ steps.ask.outputs.response }}
+```
+
+<Warning>
+  Never put `${{ steps.ask.outputs.response }}` straight into `run`. A model's answer is not trusted input, and the shell would execute it. Pass it through `env`, as above.
+</Warning>
+
+## Inputs
+
+| Input | Meaning | Default |
+| :--- | :--- | :--- |
+| `agent-token` | The channel. Or use `channel-id` with `commitment-secret` | |
+| `mode` | `chat` or `pr-review` | `chat` |
+| `prompt` | The question, or extra instructions for the review | |
+| `model` | Model ID | `openai/gpt-4o-mini` |
+| `max-cost-usd` | Most one run may cost | `0.25` |
+| `max-tokens` | Longest answer | `1200` |
+| `max-diff-chars` | How much of the diff is sent | `24000` |
+| `post-pr-comment` | Post the review on the pull request | `false` |
+
+GitHub does not pass secrets to pull requests from forks, so those are not reviewed.
+
+## Check it yourself
+
+`pnpm run verify --testnet --only action` runs the action's own script on a real Testnet channel: one question, one review of a pull request with a planted bug, and one run that must stop at its cost limit. The workflow **Test the Inferenx action** does the same on a GitHub runner. It opens a free Testnet channel by itself. If the repository has a secret `INFERENX_AGENT_TOKEN` with a Mainnet channel, it uses a paid model instead.

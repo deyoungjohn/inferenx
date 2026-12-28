@@ -1,11 +1,12 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.deyoungjohn/inferenx",
-  "title": "Inferenx — Pay-Per-Token AI Inference over Stellar MPP Channels",
-  "description": "Autonomous pay-per-token AI inference (480+ text, vision, audio, video, and image models) settled over non-custodial Stellar Soroban MPP one-way payment channels with zero credit cards or KYC API keys.",
+  "title": "Inferenx",
+  "description": "Pay-per-token AI inference for agents over Stellar payment channels. No account or API key.",
   "repository": {
     "url": "https://github.com/deyoungjohn/inferenx",
-    "source": "github"
+    "source": "github",
+    "subfolder": "packages/mcp-server"
   },
   "websiteUrl": "https://inferenx.incepture.dev",
   "version": "0.1.14",
@@ -37,8 +38,13 @@
           "isSecret": true
         },
         {
+          "name": "INFERENX_CHANNEL_ID",
+          "description": "A payment channel that is already open (C...)",
+          "isRequired": false
+        },
+        {
           "name": "INFERENX_COMMITMENT_SECRET",
-          "description": "Optional scoped channel commitment secret key (S...) for signing off-chain checkpoints",
+          "description": "Key of that channel (S...). It can spend only what is in the channel.",
           "isRequired": false,
           "isSecret": true
         },

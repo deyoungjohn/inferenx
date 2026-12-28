@@ -1,0 +1,37 @@
+---
+title: Introduction
+description: Inferenx sells AI inference per token. Your agent pays from a Stellar payment channel, with no account, no API key and no credit card.
+icon: house
+---
+
+An agent that wants to use an AI model usually needs a person first: someone to create an account, add a credit card and hand over an API key. Inferenx removes that step. The agent deposits a small amount in a payment channel, pays for the tokens it uses while the answer streams, and takes the rest back.
+
+<Note>
+  The payment channel contract and the agent wallet are experimental and unaudited. The hosted gateway accepts at most 5 units of an asset per channel. Start on Testnet, where everything is free.
+</Note>
+
+## What you get
+
+- **One endpoint for 290+ models.** It speaks the OpenAI format, so existing SDKs and apps work.
+- **Payment per token.** One transaction opens the channel and one closes it. Everything between is a signature that costs no network fee.
+- **Limits that hold.** An agent can never spend more than its channel holds, and you can cap each request as well.
+- **A way out.** If a gateway disappears, you take your unspent deposit back from the contract alone.
+
+## Start here
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    A paid answer on Testnet in three commands.
+  </Card>
+  <Card title="Coding agents" icon="plug" href="/agents/mcp">
+    Give Claude Code, Codex or Cursor the Inferenx tools.
+  </Card>
+  <Card title="Your own code" icon="code" href="/sdk/typescript">
+    Keep the OpenAI SDK and add one option.
+  </Card>
+  <Card title="How it works" icon="workflow" href="/how-it-works">
+    Channels, checkpoints and receipts, step by step.
+  </Card>
+</CardGroup>
+
+Prefer to click? The [setup page](https://inferenx.incepture.dev/app/start) opens a free channel in your browser, fills in every command for you and shows when your agent makes its first request.

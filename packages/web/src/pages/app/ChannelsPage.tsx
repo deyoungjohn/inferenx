@@ -1,7 +1,8 @@
 import { encodeAgentToken } from "@inferenx/shared/agent-token";
-import { Check, CheckCircle2, Copy, ExternalLink, KeyRound, ShieldAlert } from "lucide-react";
+import { Check, CheckCircle2, ExternalLink, KeyRound, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { Segmented, SetupInstructions } from "../../components/setup/SetupInstructions";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { KpiCard } from "../../components/shell/KpiCard";
 import { PageHeader } from "../../components/shell/PageHeader";
@@ -16,6 +17,7 @@ import {
   postChannelAction,
   shortenAddress,
 } from "../../lib/gateway";
+import { type MethodId, SETUP_METHODS } from "../../lib/setup";
 import {
   extractWalletErrorMessage,
   isWalletUserCancellation,
@@ -48,7 +50,8 @@ export function ChannelsPage() {
   const [actionBusy, setActionBusy] = useState<"settle" | "close" | "close_start" | "refund" | null>(
     null,
   );
-  const [copiedMode, setCopiedMode] = useState<"token" | "proxy" | null>(null);
+  const [copiedMode, setCopiedMode] = useState<"token" | null>(null);
+  const [setupMethod, setSetupMethod] = useState<MethodId>("mcp");
 
   const canExportAgentToken = Boolean(
     status &&
@@ -57,7 +60,7 @@ export function ChannelsPage() {
       session.channelId === status.channelId,
   );
 
-  async function handleCopyAgentToken(kind: "token" | "proxy") {
+  async function handleCopyAgentToken(kind: "token") {
     if (!status || !session?.commitmentSecret) return;
     try {
       const token = encodeAgentToken({
@@ -67,11 +70,7 @@ export function ChannelsPage() {
         assetCode: status.assetCode || (network === "mainnet" ? "USDC" : "XLM"),
         commitmentSecret: session.commitmentSecret,
       });
-      const text =
-        kind === "token"
-          ? token
-          : `INFERENX_AGENT_TOKEN="${token}" npx -y @inferenx/cli proxy --port 4020`;
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(token);
       setCopiedMode(kind);
       window.setTimeout(() => setCopiedMode((prev) => (prev === kind ? null : prev)), 2500);
     } catch {
@@ -444,6 +443,42 @@ export function ChannelsPage() {
             />
           </div>
 
+          {status.status === "OPEN" && (
+            <SectionCard
+              title="Use this channel"
+              subtitle="Commands for your agent. Their key can spend only what is in this channel."
+            >
+              {canExportAgentToken && session?.commitmentSecret ? (
+                <div className="space-y-5">
+                  <Segmented
+                    label="Connection method"
+                    options={SETUP_METHODS.map(({ id, label }) => ({ id, label }))}
+                    value={setupMethod}
+                    onChange={setSetupMethod}
+                  />
+                  <SetupInstructions
+                    method={setupMethod}
+                    context={{
+                      network,
+                      gatewayUrl,
+                      channel: {
+                        channelId: status.channelId,
+                        commitmentSecret: session.commitmentSecret,
+                        assetCode: status.assetCode || (network === "mainnet" ? "USDC" : "XLM"),
+                      },
+                    }}
+                  />
+                </div>
+              ) : (
+                <p className="text-[13px] leading-relaxed text-fg-secondary">
+                  This browser session does not hold the channel&apos;s spending key. Attach the channel with its
+                  key in the wallet panel, or open a new one on the{" "}
+                  <Link to="/app/start" className="font-medium text-fg underline underline-offset-4">setup page</Link>.
+                </p>
+              )}
+            </SectionCard>
+          )}
+
           <SectionCard
             title="Channel Lifecycle Controls"
             subtitle="Settle accrued commitments on-chain while keeping the channel open, or cooperatively close to refund unspent funds."
@@ -509,67 +544,6 @@ export function ChannelsPage() {
                 {actionBusy === "close" ? "Closing…" : "Close channel"}
               </button>
             </div>
-
-            {/* Scoped Agent Handoff (CLI, Local Proxy, Python & GitHub Actions) */}
-            <details className="mt-5 border-t border-line-subtle pt-4 text-[12px] text-fg-secondary">
-              <summary className="cursor-pointer font-medium text-fg-secondary hover:text-fg">
-                Agent handoff: CLI, local proxy &amp; GitHub Actions
-              </summary>
-              <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <p className="text-muted">
-                    Export a scoped <span className="font-medium text-fg">Agent Token</span> containing
-                    only this channel&apos;s commitment key. Paste it into{" "}
-                    <span className="font-medium text-fg">INFERENX_AGENT_TOKEN</span> for{" "}
-                    <span className="font-medium text-fg">inferenx proxy</span>, Python{" "}
-                    <span className="font-medium text-fg">InferenxTransport.from_agent_token()</span>,
-                    or GitHub Actions Secrets.
-                  </p>
-                  <p className="text-[11.5px] text-fg-secondary">
-                    Cryptographically spend-capped to this channel&apos;s deposit — it can never drain
-                    your parent wallet.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!canExportAgentToken}
-                    onClick={() => void handleCopyAgentToken("token")}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-4 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-40"
-                  >
-                    {copiedMode === "token" ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" />
-                        Token copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        Copy Agent Token
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canExportAgentToken}
-                    onClick={() => void handleCopyAgentToken("proxy")}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-40"
-                  >
-                    {copiedMode === "proxy" ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-success" />
-                        Command copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        Copy proxy command
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </details>
 
             {/* Collapsible Emergency Exit (auto-open when a dispute is active) */}
             <details

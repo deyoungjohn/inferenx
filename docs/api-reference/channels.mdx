@@ -1,0 +1,43 @@
+---
+title: Channels
+description: Register, read, pay, settle and close.
+icon: layers
+---
+
+| Request | What it does | Signed |
+| :--- | :--- | :--- |
+| `POST /v1/channels/register` | Tells the gateway about a new channel | No |
+| `POST /v1/channels/sponsor-open` | Opens a channel, with the network fee paid by the gateway | In the transaction |
+| `GET /v1/channels?from=G...` | Lists the channels of an account | No |
+| `GET /v1/channels/:id` | State of one channel, from the chain and the gateway | No |
+| `POST /v1/channels/:id/commit` | Delivers a payment signature | In the body |
+| `POST /v1/channels/:id/settle` | Pays out and stays open | Yes |
+| `POST /v1/channels/:id/close` | Pays out and returns the rest | Yes |
+
+## Register
+
+```json Body
+{
+  "channelId": "C...",
+  "commitmentKey": "G...",
+  "assetCode": "XLM",
+  "openTxHash": "2d99ab22..."
+}
+```
+
+`openTxHash` is optional. The gateway reads the channel from the chain. It checks the contract's code, the receiver, the asset, the deposit and the waiting period, and takes the key from the contract and not from you. A channel can be registered once.
+
+## Read
+
+```bash Terminal
+curl https://testnet-api.inferenx.incepture.dev/v1/channels/C...
+```
+
+| Field | Meaning |
+| :--- | :--- |
+| `status` | `OPEN`, `CLOSING` or `CLOSED` |
+| `depositedUnits` | Everything that was put in |
+| `withdrawnUnits` | What the contract has paid to the gateway |
+| `billedUnits` | What the gateway has charged |
+| `latestCommittedUnits` | The newest signed total |
+| `tokensMetered` | Tokens used so far |

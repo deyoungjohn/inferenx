@@ -21,6 +21,7 @@ import {
   DEFAULT_MAX_RESOURCE_FEE_STROOPS,
   submitContractOperation,
   type RpcNetworkConfig,
+  withRpcFallback,
 } from "./channel-rpc.js";
 import { ChannelRegistrationError, InferenxClient } from "./client.js";
 import {
@@ -619,7 +620,6 @@ export async function buildSignedStellarX402Tx(params: {
     throw new Error("x402 payment requires --funder-secret / --source (or --wallet + --agent-secret).");
   }
 
-  const server = new rpc.Server(params.net.rpcUrl);
   const token = new Contract(params.challenge.asset);
   const op = token.call(
     "transfer",
@@ -629,7 +629,7 @@ export async function buildSignedStellarX402Tx(params: {
   );
 
   const sourcePubKey = feePayer ?? params.funderKeypair.publicKey();
-  const account = await loadSourceAccount(server, sourcePubKey);
+  const account = await withRpcFallback(params.net, "x402:getAccount", (server) => loadSourceAccount(server, sourcePubKey));
   const baseFee = params.net.network === "mainnet" ? "100000" : "10000";
   const rawTx = new TransactionBuilder(account, {
     fee: baseFee,
@@ -639,7 +639,7 @@ export async function buildSignedStellarX402Tx(params: {
     .setTimeout(params.challenge.maxTimeoutSeconds)
     .build();
 
-  const sim = await server.simulateTransaction(rawTx);
+  const sim = await withRpcFallback(params.net, "x402:simulate", (server) => server.simulateTransaction(rawTx));
   if (rpc.Api.isSimulationError(sim)) {
     throw new Error(`x402 Soroban simulation failed: ${sim.error}`);
   }
@@ -674,7 +674,7 @@ export async function buildSignedStellarX402Tx(params: {
       )
       .setTimeout(params.challenge.maxTimeoutSeconds)
       .build();
-    const sim2 = await server.simulateTransaction(txWithAuth);
+    const sim2 = await withRpcFallback(params.net, "x402:simulateSigned", (server) => server.simulateTransaction(txWithAuth));
     if (rpc.Api.isSimulationError(sim2)) {
       throw new Error(`x402 signed auth simulation failed: ${sim2.error}`);
     }
@@ -1005,6 +1005,8 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     options.network ?? challenge.network,
     options.rpcUrl,
     options.networkPassphrase,
+    // The shop may not be an Inferenx gateway, so the second node is always our own.
+    `https://${challenge.network === "mainnet" ? "" : "testnet-"}api.inferenx.incepture.dev/v1/rpc`,
   );
 
   // =========================================================================

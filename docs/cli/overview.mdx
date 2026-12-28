@@ -1,0 +1,44 @@
+---
+title: CLI
+sidebarTitle: Overview
+description: Every feature from the terminal, for people and scripts.
+icon: square-terminal
+---
+
+```bash Terminal
+npx -y @inferenx/cli help
+```
+
+To type `inferenx` instead, install it with `npm install -g @inferenx/cli`. You need Node.js 22 or later.
+
+## Commands
+
+| Command | What it does |
+| :--- | :--- |
+| [`open`](/cli/channels#open), [`topup`](/cli/channels#top-up), [`status`](/cli/channels#status), [`close`](/cli/channels#close) | Manage a channel |
+| [`settle`](/cli/channels#settle), [`register`](/cli/channels#register), [`dispute`](/guides/disputes) | For special cases |
+| [`chat`](/cli/inference#chat), [`image`](/cli/inference#image), [`models`](/cli/inference#models) | Use models |
+| [`proxy`](/agents/local-proxy) | Serve apps that speak OpenAI |
+| [`agent run`](/agents/autonomous-agent) | Give a job to the ready-made agent |
+| [`wallet`](/guides/agent-wallet) | Manage an agent wallet |
+| [`checkout`](/guides/pay-other-services) | Pay any x402 or MPP endpoint on Stellar |
+| [`export-token`, `import-token`](/concepts/agent-tokens) | Move a channel |
+
+## Options for every command
+
+| Option | Meaning | Default |
+| :--- | :--- | :--- |
+| `--network <net>` | `testnet` or `mainnet` | The network of the saved channel, else `testnet` |
+| `--gateway <url>` | Another gateway | The hosted one |
+| `--session <path>` | Another session file | Your system's config folder |
+| `--token <token>` | Use this channel, without a file | `INFERENX_AGENT_TOKEN` |
+
+A misspelled option is an error, with a suggestion, and nothing is done.
+
+## Scripts
+
+Answers and data go to standard output. Progress and warnings go to standard error, so you can pipe safely. Colors turn off when the output is not a terminal, or with `NO_COLOR=1`. A command that fails exits with 1.
+
+```bash Terminal
+npx -y @inferenx/cli status | jq -r .billedUnits
+```

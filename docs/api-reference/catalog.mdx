@@ -1,0 +1,15 @@
+---
+title: Models and assets
+description: Public lists, no signature needed.
+icon: list
+---
+
+| Request | Returns |
+| :--- | :--- |
+| `GET /v1/models` | Models with prices and context size |
+| `GET /v1/images/models` | Image models with a price per image |
+| `GET /v1/assets` | Accepted assets with their contract and issuer |
+| `GET /health` | Network, factory, receiver, deposit cap and waiting period |
+| `GET /v1/stats?from=G...` | Requests, tokens and transactions of an account |
+
+Prices are strings in base units per million tokens (`inputPriceUnitsPer1M`), and also in dollars (`inputPriceUsdPer1M`). Use the units for math. Floating point numbers lose the last digits.

@@ -1,0 +1,19 @@
+---
+title: Contracts
+description: Addresses on Stellar, and what they run.
+icon: file-code
+---
+
+| Contract | Mainnet | Testnet |
+| :--- | :--- | :--- |
+| Channel factory | [`CB6EPALR…LFBJUO`](https://stellar.expert/explorer/public/contract/CB6EPALRD6YWCPQCY7DYP7VTTIHOH6ZT3E4OLZD3GD3XNLIUJ5LFBJUO) | [`CAOGIJSE…IFMUMN`](https://stellar.expert/explorer/testnet/contract/CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN) |
+| Agent wallet factory | [`CDFZVZWJ…LVF4L3D`](https://stellar.expert/explorer/public/contract/CDFZVZWJKGLRAGADKLCNUZ3ZMHQSYU6ZTKPBD2JL5HGNRMJQQLVF4L3D) | [`CBFHG6GV…KZ7RK36L`](https://stellar.expert/explorer/testnet/contract/CBFHG6GV3PQR3K5IL53WU5QXY7ZZJQEC27GUYW4CIDDAPIUNKZ7RK36L) |
+
+Both networks run the same code:
+
+```text WASM hashes
+Channel       3fa539813cd0aa12bf73b3fbb2013ab9e7249a0a7b82825fe7f3531350947b62
+Agent wallet  0749e331c3fc3a081b31254cc271ffaa5ffe6945e3a3bcee81485872ae03d7b8
+```
+
+The channel contract is written by Stellar and published as `stellar-experimental/one-way-channel`. The agent wallet and its factory are ours, in `contracts/` of the repository. None of them has been audited.

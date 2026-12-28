@@ -8,7 +8,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { Horizon, Keypair, Operation } from "@stellar/stellar-sdk";
+import { Keypair, Operation } from "@stellar/stellar-sdk";
 import { x402Facilitator } from "@x402/core/facilitator";
 import { HTTPFacilitatorClient, type FacilitatorClient } from "@x402/core/server";
 import { paymentMiddleware, x402ResourceServer } from "@x402/hono";
@@ -16,7 +16,7 @@ import { createEd25519Signer } from "@x402/stellar";
 import { ExactStellarScheme as FacilitatorScheme } from "@x402/stellar/exact/facilitator";
 import { ExactStellarScheme as ServerScheme } from "@x402/stellar/exact/server";
 import { Hono } from "hono";
-import { submitOperation } from "../lib/horizon.js";
+import { horizonServer, submitOperation } from "../lib/horizon.js";
 import { must, type Check } from "./adversarial/core.js";
 import type { Live } from "./adversarial/live.js";
 import { extraFactories } from "../lib/own-stack.js";
@@ -29,7 +29,7 @@ const xlmContract = (live: Live) => live.assets.find((a) => a.code === "XLM")!.c
 const close = (server: { close: (done: () => void) => unknown }) => new Promise<void>((r) => void server.close(() => r()));
 
 function horizon(live: Live) {
-  const server = new Horizon.Server(`https://horizon${live.mainnet ? "" : "-testnet"}.stellar.org`);
+  const server = horizonServer(live.mainnet ? "mainnet" : "testnet");
   const submit = (source: Keypair, operation: ReturnType<typeof Operation.payment>) =>
     submitOperation(server, live.options.network, source, operation);
   /** Looks up what one transaction moved, so that no payment is taken on a server's word. */

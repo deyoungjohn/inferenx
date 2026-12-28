@@ -151,6 +151,13 @@ function billableUnits(
 
 export function sanitizeUpstreamError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
+  // Limits of this gateway's own OpenRouter account, which all free models share.
+  if (raw.includes("free-models-per-day")) {
+    return "This gateway has used up today's free answers from OpenRouter, for every free model. They come back at 00:00 UTC. Nothing was billed.";
+  }
+  if (raw.includes("free-models-per-min")) {
+    return "This gateway has reached OpenRouter's limit of free answers per minute. Try again in a minute. Nothing was billed.";
+  }
   if (raw.includes("(429)") || raw.includes("429")) {
     return "Upstream provider is temporarily rate-limited (HTTP 429). Please retry shortly.";
   }

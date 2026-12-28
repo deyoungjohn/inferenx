@@ -1,0 +1,66 @@
+---
+title: Local proxy
+sidebarTitle: Apps you already use
+description: An OpenAI-compatible address on your computer that pays for every request.
+icon: blocks
+---
+
+Any app that lets you set an OpenAI base URL can use Inferenx. The proxy adds the payment, so the app needs no changes.
+
+<Steps>
+  <Step title="Have a channel">
+    ```bash Terminal
+    npx -y @inferenx/cli open --faucet --network testnet
+    ```
+  </Step>
+  <Step title="Start the proxy">
+    ```bash Terminal
+    npx -y @inferenx/cli proxy --port 4020 --api-key local-key
+    ```
+
+    Leave it running. Without `--api-key` it makes up a new key and prints it.
+  </Step>
+  <Step title="Point your app at it">
+    ```text App settings
+    Base URL:  http://127.0.0.1:4020/v1
+    API key:   local-key
+    Model:     nvidia/nemotron-3.5-super-vl:free
+    ```
+  </Step>
+</Steps>
+
+## App by app
+
+<AccordionGroup>
+  <Accordion title="Aider">
+    ```bash Terminal
+    aider --openai-api-base http://127.0.0.1:4020/v1 --openai-api-key local-key \
+      --model openai/nvidia/nemotron-3.5-super-vl:free
+    ```
+  </Accordion>
+  <Accordion title="Cline">
+    Choose **OpenAI Compatible** as the provider and enter the three values above.
+  </Accordion>
+  <Accordion title="n8n">
+    In the OpenAI credentials, set the base URL and key. In the model node, turn off **Use Responses API**. If n8n runs in Docker, use `http://host.docker.internal:4020/v1` and start the proxy with `--host 0.0.0.0 --allow-remote --api-key <a long random key>`.
+  </Accordion>
+  <Accordion title="CrewAI">
+    ```python agent.py
+    from crewai import LLM
+
+    llm = LLM(
+        model="nvidia/nemotron-3.5-super-vl:free",
+        provider="openai",
+        base_url="http://127.0.0.1:4020/v1",
+        api_key="local-key",
+    )
+    ```
+  </Accordion>
+  <Accordion title="Cursor">
+    Cursor sends requests from its own servers, which cannot reach your computer. Use the [MCP server](/agents/mcp) with Cursor instead.
+  </Accordion>
+</AccordionGroup>
+
+<Warning>
+  Anyone who can reach the proxy and knows its key can spend your channel. It listens only on your computer unless you pass `--allow-remote`.
+</Warning>

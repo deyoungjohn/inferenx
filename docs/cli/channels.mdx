@@ -1,0 +1,62 @@
+---
+title: Channel commands
+description: Open, watch, top up and close.
+icon: layers
+---
+
+## Open
+
+```bash Terminal
+npx -y @inferenx/cli open --faucet --network testnet
+npx -y @inferenx/cli open --network mainnet --asset USDC --deposit 0.50 --sponsored
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `--deposit <amount>` | How much to put in, in the asset. Default 1.0 |
+| `--asset <code>` | See [Assets](/concepts/pricing#limits-of-the-hosted-gateways) |
+| `--faucet` | Testnet: create and fund a new account |
+| `--sponsored` | The gateway pays the network fee |
+| `--wait-ledgers <n>` | Waiting period for a refund without the gateway |
+
+On Mainnet, set `INFERENX_FUNDER_SECRET` to the account that pays.
+
+The channel is saved as the active one. A channel that was saved before is kept in a backup file next to it, and the command prints where.
+
+## Status
+
+```bash Terminal
+npx -y @inferenx/cli status
+```
+
+Prints JSON with the deposit, the balance, what was billed and the state of the contract.
+
+## Top up
+
+```bash Terminal
+npx -y @inferenx/cli topup --amount 0.50
+```
+
+## Close
+
+```bash Terminal
+npx -y @inferenx/cli close
+```
+
+Pays the exact bill and returns the rest. If the gateway does not answer, use [`dispute`](/guides/disputes).
+
+## Settle
+
+```bash Terminal
+npx -y @inferenx/cli settle
+```
+
+Pays out what was billed and keeps the channel open. The gateway does this only when the bill is worth the network fee.
+
+## Register
+
+```bash Terminal
+npx -y @inferenx/cli register
+```
+
+Tells the gateway about a channel that it missed, for example because your connection broke after the deposit.

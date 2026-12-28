@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createGatewayApp } from "../src/app.js";
 import { loadGatewayConfig } from "../src/config.js";
 import type { ChainChannelService } from "../src/chain-channel.js";
+import { sanitizeUpstreamError } from "../src/sse-meter.js";
 import { InMemoryChannelStore } from "../src/store.js";
 import { MockUpstreamProvider } from "../src/upstream.js";
 
@@ -388,5 +389,15 @@ describe("Mode A SSE checkpoint metering & Mode B HTTP 402 flow", () => {
     const expectedBilled =
       BigInt(t1Json.inferenx_receipt.costUnits) + BigInt(t2Json.inferenx_receipt.costUnits);
     expect(ch?.billedUnits).toBe(expectedBilled.toString());
+  });
+});
+
+describe("sanitizeUpstreamError", () => {
+  const body = (limit: string) => new Error(`OpenRouter upstream error (429): {"error":{"message":"Rate limit exceeded: ${limit}. ","code":429}}`);
+
+  it("tells the daily and the per-minute limit of the gateway's account apart from a busy provider", () => {
+    expect(sanitizeUpstreamError(body("free-models-per-day"))).toContain("00:00 UTC");
+    expect(sanitizeUpstreamError(body("free-models-per-min"))).toContain("per minute");
+    expect(sanitizeUpstreamError(new Error("OpenRouter upstream error (429): busy"))).toContain("temporarily rate-limited");
   });
 });

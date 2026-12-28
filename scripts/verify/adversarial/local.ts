@@ -4,7 +4,7 @@
  * chain and the model are simulated, and the chain verifies every signature before it pays.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -306,6 +306,57 @@ async function withNodes<T>(healthy: Record<string, (method: string) => unknown>
   } finally {
     globalThis.fetch = realFetch;
   }
+}
+
+/** Runs the script of the PR review action on a small repository, with a stand-in for npx. */
+function runReviewAction(code: Code): { output: string; ranIn: string; checkout: string; log: string } {
+  const action = readFileSync(join(code.root, ".github/actions/inferenx-run/action.yml"), "utf8");
+  const script = /\n {6}run: \|\n([\s\S]*)$/.exec(action)?.[1]?.replace(/^ {8}/gm, "");
+  must(script, "the action has no script");
+  const dir = mkdtempSync(join(tmpdir(), "ifx-pr-"));
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "init.defaultBranch=main", ...args], {
+      cwd,
+      stdio: "ignore",
+    });
+  const work = join(dir, "work");
+  mkdirSync(work);
+  const commit = (file: string, text: string) => {
+    writeFileSync(join(work, file), text);
+    git(work, "add", ".");
+    git(work, "commit", "-m", file);
+  };
+  git(work, "init");
+  commit("a.js", "export const add = (a, b) => a + b;\n");
+  git(work, "checkout", "-b", "pr");
+  commit("a.js", "export const add = (a, b) => a - b;\n");
+  git(work, "checkout", "main");
+  commit("b.js", "unrelated\n");
+  git(dir, "clone", "--branch", "pr", `file://${work}`, "checkout");
+  // Stands in for the CLI: shows the prompt that would have been sent.
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "npx"), `#!/usr/bin/env bash\npwd > "${dir}/ran-in"\nprintf "%s\\n" "$@"\n`);
+  chmodSync(join(bin, "npx"), 0o755);
+  const output = join(dir, "output");
+  const run = spawnSync("bash", ["-c", script], {
+    cwd: join(dir, "checkout"),
+    encoding: "utf8",
+    env: {
+      PATH: `${bin}${delimiter}${process.env.PATH}`,
+      HOME: dir,
+      INFERENX_AGENT_TOKEN: "not-a-real-token",
+      INFERENX_MODE: "pr-review",
+      INFERENX_MODEL: MODEL,
+      INFERENX_MAX_TOKENS: "100",
+      INFERENX_MAX_COST_USD: "0.01",
+      INFERENX_CLI_VERSION: "0.0.0",
+      GITHUB_BASE_REF: "main",
+      GITHUB_OUTPUT: output,
+    },
+  });
+  const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+  return { output: read(output), ranIn: read(join(dir, "ran-in")).trim(), checkout: join(dir, "checkout"), log: run.stdout.trim() || run.stderr.trim() };
 }
 
 export const localChecks: Array<Check<Code>> = [
@@ -1439,6 +1490,31 @@ export const localChecks: Array<Check<Code>> = [
       return `refused: "${late}"`;
     },
   },
+  {
+    id: "S17",
+    area: "Payments",
+    title: "Paying a shop asks a second RPC node when the public one fails",
+    seenIn: "0.1.13",
+    bug: "one busy public node was enough to stop an x402 or MPP payment",
+    run: async (code) =>
+      withNodes({}, async (asked) => {
+        const request = Buffer.from(
+          JSON.stringify({ amount: "1000", currency: ASSET_ID, recipient: Keypair.random().publicKey(), methodDetails: { network: "stellar:testnet" } }),
+        ).toString("base64url");
+        await code.sdk
+          .executeStellarCheckout({
+            url: "https://shop.example/item",
+            network: "testnet",
+            funderKeypair: Keypair.random(),
+            fetchImpl: async () =>
+              new Response("", { status: 402, headers: { "www-authenticate": `Payment id="abc", realm="shop", method="stellar", intent="charge", request="${request}"` } }),
+          } as never)
+          .catch(() => undefined);
+        must(asked.length > 0, "no node was asked");
+        must(asked.includes("testnet-api.inferenx.incepture.dev"), `asked only ${[...new Set(asked)].join(", ")}`);
+        return `asked ${[...new Set(asked)].join(", then ")}`;
+      }),
+  },
   // ---------------------------------------------------------------- CLI
   {
     id: "C01",
@@ -1683,54 +1759,23 @@ export const localChecks: Array<Check<Code>> = [
     bug: "it said 'no diff to review' and skipped the review without an error",
     run: async (code) => {
       if (process.platform === "win32") throw new Inconclusive("needs bash");
-      const action = readFileSync(join(code.root, ".github/actions/inferenx-run/action.yml"), "utf8");
-      const script = /\n {6}run: \|\n([\s\S]*)$/.exec(action)?.[1]?.replace(/^ {8}/gm, "");
-      must(script, "the action has no script");
-      const dir = mkdtempSync(join(tmpdir(), "ifx-pr-"));
-      const git = (cwd: string, ...args: string[]) =>
-        execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "init.defaultBranch=main", ...args], {
-          cwd,
-          stdio: "ignore",
-        });
-      const work = join(dir, "work");
-      mkdirSync(work);
-      const commit = (file: string, text: string) => {
-        writeFileSync(join(work, file), text);
-        git(work, "add", ".");
-        git(work, "commit", "-m", file);
-      };
-      git(work, "init");
-      commit("a.js", "export const add = (a, b) => a + b;\n");
-      git(work, "checkout", "-b", "pr");
-      commit("a.js", "export const add = (a, b) => a - b;\n");
-      git(work, "checkout", "main");
-      commit("b.js", "unrelated\n");
-      git(dir, "clone", "--branch", "pr", `file://${work}`, "checkout");
-      // Stands in for the CLI: shows the prompt that would have been sent.
-      const bin = join(dir, "bin");
-      mkdirSync(bin);
-      writeFileSync(join(bin, "npx"), '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n');
-      chmodSync(join(bin, "npx"), 0o755);
-      const output = join(dir, "output");
-      const run = spawnSync("bash", ["-c", script], {
-        cwd: join(dir, "checkout"),
-        encoding: "utf8",
-        env: {
-          PATH: `${bin}${delimiter}${process.env.PATH}`,
-          HOME: dir,
-          INFERENX_AGENT_TOKEN: "not-a-real-token",
-          INFERENX_MODE: "pr-review",
-          INFERENX_MODEL: MODEL,
-          INFERENX_MAX_TOKENS: "100",
-          INFERENX_MAX_COST_USD: "0.01",
-          INFERENX_CLI_VERSION: "0.0.0",
-          GITHUB_BASE_REF: "main",
-          GITHUB_OUTPUT: output,
-        },
-      });
-      const sentPrompt = existsSync(output) ? readFileSync(output, "utf8") : "";
-      must(sentPrompt.includes("+export const add = (a, b) => a - b;"), run.stdout.trim() || run.stderr.trim());
+      const { output, log } = runReviewAction(code);
+      must(output.includes("+export const add = (a, b) => a - b;"), log);
       return "the changed line reached the model";
+    },
+  },
+  {
+    id: "A02",
+    area: "CI",
+    title: "The PR review action never runs code from the pull request",
+    seenIn: "0.1.13",
+    bug: "it started npx inside the pull request, whose own .npmrc or node_modules could replace our CLI and read the token",
+    run: async (code) => {
+      if (process.platform === "win32") throw new Inconclusive("needs bash");
+      const { ranIn, checkout, log } = runReviewAction(code);
+      must(ranIn, log);
+      must(realpathSync(checkout) !== ranIn && !ranIn.startsWith(realpathSync(checkout)), "npx ran inside the checked-out pull request");
+      return "npx ran in an empty folder";
     },
   },
 ];

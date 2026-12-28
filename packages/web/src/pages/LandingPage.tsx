@@ -15,6 +15,7 @@ import mcpPng from "../assets/logos/stack/mcp.png";
 import openrouterSvg from "../assets/logos/stack/openrouter.svg";
 import contractSvg from "../assets/logos/stack/contracts.svg";
 import chainSvg from "../assets/logos/stack/settlement.svg";
+import { QuickSetup } from "../components/setup/QuickSetup";
 import { InferenxLogo } from "../components/brand/InferenxLogo";
 import {
   AgentStackGraphic,
@@ -74,9 +75,9 @@ export function LandingPage() {
               </span>
             </Link>
             <nav className="hidden items-center gap-6 text-[14px] font-medium text-fg-secondary md:flex">
-              <Link to="/docs" className="transition-colors hover:text-fg">
+              <a href="/docs" className="transition-colors hover:text-fg">
                 Docs
-              </Link>
+              </a>
               <Link to="/explorer" className="transition-colors hover:text-fg">
                 Explorer
               </Link>
@@ -129,13 +130,13 @@ export function LandingPage() {
         {mobileMenuOpen && (
           <div className="border-t border-line-subtle bg-bg/98 px-4 py-4 md:hidden">
             <nav className="flex flex-col gap-2 text-[14px] font-medium text-fg-secondary">
-              <Link
-                to="/docs"
+              <a
+                href="/docs"
                 onClick={() => setMobileMenuOpen(false)}
                 className="rounded-control px-3 py-2 transition-colors hover:bg-surface-2 hover:text-fg"
               >
                 Docs
-              </Link>
+              </a>
               <Link
                 to="/explorer"
                 onClick={() => setMobileMenuOpen(false)}
@@ -198,17 +199,17 @@ export function LandingPage() {
               </h1>
               <div className="mt-8 flex flex-wrap items-center gap-3.5">
                 <Link
-                  to="/app/playground"
+                  to="/app/start"
                   className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-[14px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
                 >
-                  Launch Playground
+                  Set up your first agent
                 </Link>
-                <Link
-                  to="/docs"
+                <a
+                  href="/docs"
                   className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-6 py-3 text-[14px] font-medium text-fg transition-colors hover:bg-surface-2"
                 >
                   Read Docs
-                </Link>
+                </a>
               </div>
             </div>
 
@@ -235,6 +236,8 @@ export function LandingPage() {
             </div>
           </div>
         </section>
+
+        <QuickSetup />
 
         {/* 2. Temper TrustShowcase Section (ported from ui.incepture.dev/features/temper-trust-showcase) */}
         <TrustShowcase />
@@ -289,12 +292,12 @@ export function LandingPage() {
                       1 on-chain open funds hundreds of zero-gas mid-stream checkpoints via hosted
                       MCP, CLI, or SDK—with channel deposit as a hard spend cap.
                     </p>
-                    <Link
-                      to="/docs#agents"
+                    <a
+                      href="/docs/agents/overview"
                       className="mt-3 inline-flex items-center rounded-full bg-[#26282d]/90 px-4 py-1.5 text-[13.5px] font-medium text-fg transition-colors hover:bg-[#31343b]"
                     >
                       Connect MCP or CLI
-                    </Link>
+                    </a>
                   </div>
                 </div>
               </div>
@@ -355,12 +358,12 @@ export function LandingPage() {
               </span>
             ))}
           </div>
-          <Link
-            to="/docs"
+          <a
+            href="/docs"
             className="mt-8 inline-flex items-center gap-2 rounded-full bg-white px-6 py-2.5 text-[14px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
           >
             Read Architecture Docs
-          </Link>
+          </a>
         </section>
 
         {/* 4b. Standard x402 vs Inferenx Comparison (flat monochrome cards, no gradient) */}
@@ -377,12 +380,12 @@ export function LandingPage() {
           </div>
 
           <div className="mt-12 grid grid-cols-1 gap-6 md:grid-cols-2">
-            {/* Left: Standard x402 */}
+            {/* Left: Standard x402. Both cards have the same fixed height. */}
             <div>
-              <h3 className="mb-4 text-center text-[20px] font-semibold tracking-[-0.01em] text-muted">
-                Per-Request x402 (Exact &amp; Upto)
+              <h3 className="mb-4 flex h-[30px] items-center justify-center text-center text-[20px] font-semibold tracking-[-0.01em] text-muted">
+                Per-Request x402 Exact &amp; Upto
               </h3>
-              <div className="rounded-[16px] border border-line-subtle bg-[#111214] p-7 sm:p-8">
+              <div className="flex h-[408px] items-center rounded-[16px] border border-line-subtle bg-[#111214] p-7 sm:p-8 md:h-[440px] lg:h-[400px]">
                 <ul className="space-y-5 text-[15px] text-muted">
                   {[
                     "On-chain or facilitator settlement on every API call",
@@ -402,17 +405,17 @@ export function LandingPage() {
 
             {/* Right: Inferenx (no gradient) */}
             <div>
-              <div className="mb-4 flex items-center justify-center gap-2.5">
+              <div className="mb-4 flex h-[30px] items-center justify-center gap-2.5">
                 <InferenxLogo size={24} />
                 <h3 className="text-[20px] font-semibold tracking-[-0.01em] text-fg">
                   Inferenx
                 </h3>
               </div>
-              <div className="rounded-[16px] border border-line bg-[#141517] p-7 sm:p-8">
+              <div className="flex h-[408px] items-center rounded-[16px] border border-line bg-[#141517] p-7 sm:p-8 md:h-[440px] lg:h-[400px]">
                 <ul className="space-y-5 text-[15px] font-medium text-fg">
                   {[
                     "1 channel open funds hundreds of calls with zero per-request settlement",
-                    "Live mid-stream Ed25519 checkpoints meter exact 7-decimal token cost",
+                    "Live mid-stream Ed25519 checkpoints meter the exact token cost",
                     "Hard channel deposit cap halts runaway streams mid-generation",
                     "5 Stellar SEP-41 stablecoins (USDC, PYUSD, EURC, USDT0, USDe)",
                     "Non-custodial Soroban channel with trustless close_start() + refund()",
@@ -465,12 +468,12 @@ export function LandingPage() {
                 Claim accrued vouchers incrementally on Stellar while keeping live AI
                 sessions open and uninterrupted.
               </p>
-              <Link
-                to="/docs#protocol"
+              <a
+                href="/docs/concepts/payment-channels"
                 className="mt-5 inline-flex items-center gap-1 text-[14px] font-medium text-fg underline-offset-4 hover:underline"
               >
                 View Settlement Protocol <ChevronRight className="h-4 w-4" />
-              </Link>
+              </a>
             </div>
           </div>
         </section>
@@ -545,8 +548,8 @@ export function LandingPage() {
                 </div>
                 <div className="mt-3.5 rounded-[10px] border border-line-subtle bg-surface p-4">
                   <p className="text-[13.5px] leading-[1.6] text-fg-secondary">
-                    Soroban payment channels meter AI streams down to a single 7-decimal unit—settling
-                    on-chain only when needed.
+                    Soroban payment channels meter AI streams token by token, and settle on-chain only
+                    when needed.
                   </p>
                 </div>
                 <div className="mt-4 space-y-2">
@@ -714,13 +717,6 @@ export function LandingPage() {
               Multi-stablecoin SEP-41 support
             </p>
             <p className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
-              7-decimal{" "}
-              <span className="inline-flex rounded-xl bg-[#0d2847] px-3 py-0.5 align-middle text-[22px] text-link sm:text-[28px]">
-                unit
-              </span>{" "}
-              precision
-            </p>
-            <p className="text-[34px] font-bold tracking-[-0.015em] text-fg sm:text-[50px]">
               100% verifiable on Stellar
             </p>
           </div>
@@ -742,12 +738,12 @@ export function LandingPage() {
             >
               Open App
             </Link>
-            <Link
-              to="/docs"
+            <a
+              href="/docs"
               className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-7 py-3 text-[14.5px] font-medium text-fg transition-colors hover:bg-surface-2"
             >
               Read Quickstart
-            </Link>
+            </a>
           </div>
         </section>
       </main>
@@ -796,9 +792,9 @@ export function LandingPage() {
             <p className="text-[13px] font-semibold text-fg">Developers</p>
             <ul className="mt-3 space-y-2.5 text-[13px] font-medium text-fg-secondary">
               <li>
-                <Link to="/docs" className="hover:text-fg">
+                <a href="/docs" className="hover:text-fg">
                   Documentation
-                </Link>
+                </a>
               </li>
               <li>
                 <a

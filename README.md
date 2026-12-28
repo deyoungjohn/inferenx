@@ -98,7 +98,7 @@ stellar checkout agent run "Audit contracts/agent-wallet for auth and budget inv
 ### 5. Ecosystem Integrations
 - **Hosted & Stdio MCP:** `npx -y @inferenx/mcp-server` signs payments locally, so an agent can open a channel, chat and close it (`server.json`, `gemini-extension.json`). The hosted `https://api.inferenx.incepture.dev/mcp` never sees your keys, so clients must sign its paid calls themselves.
 - **Local OpenAI-Compatible Proxy:** `inferenx proxy --port 4020` bridges Cline, Aider, OpenCode, n8n, Open WebUI and CrewAI with zero per-call signing boilerplate. In n8n, turn off "Use Responses API". Cursor sends requests from its own servers and cannot reach `localhost`, so it needs the proxy behind a public HTTPS address (`--allow-remote --api-key <token>`).
-- **Scoped Agent Token & GitHub Action:** `ifx_tok_v1.<base64url>` channel-scoped tokens + reusable `.github/actions/inferenx-run/action.yml`.
+- **Scoped Agent Token & GitHub Action:** `ifx_tok_v1.<base64url>` channel-scoped tokens + reusable `.github/actions/inferenx-run/action.yml`. Check it with `pnpm run verify --testnet --only action`, or run the workflow [Test the Inferenx action](.github/workflows/action-test.yml) in a fork. It needs no secret.
 - **SDK Adapters:** `@inferenx/sdk-client/ai-sdk` (Vercel AI SDK), `@inferenx/sdk-client/agent-plugin` (ElizaOS / Daydreams / Mastra / LangChain JS), and Python `httpx` transport (`python/`).
 
 ---
@@ -115,12 +115,23 @@ stellar checkout agent run "Audit contracts/agent-wallet for auth and budget inv
 | `packages/sdk-client` | TypeScript SDK (`InferenxClient`, universal x402/MPP checkout engine, Smart Account client, AI SDK & agent framework adapters) |
 | `packages/cli` | `inferenx` CLI + `stellar-checkout` / `stellar-inferenx` Stellar CLI plugins + `wallet` + autonomous `agent` + local `proxy` |
 | `packages/mcp-server` | Stdio & Streamable HTTP MCP server |
-| `packages/web` | React + Vite + Tailwind v4 web console (Landing, Docs, Explorer, Playground, Channels, 1-Click Agent Wallet UI, Models, Settings) |
+| `packages/web` | React + Vite + Tailwind v4 web console (Landing, First-agent setup, Explorer, Playground, Channels, 1-Click Agent Wallet UI, Models, Settings) |
+| `docs` | The documentation site (Mintlify) |
 | `python/` | Standalone Python `httpx` transport (`InferenxTransport` / `AsyncInferenxTransport`) |
 
 ---
 
 ## Quickstart & Verification
+
+Your first paid answer, on Testnet and without a clone:
+
+```bash
+npx -y @inferenx/cli open --faucet --network testnet
+npx -y @inferenx/cli chat "Explain payment channels in one sentence."
+npx -y @inferenx/cli close
+```
+
+The [setup page](https://inferenx.incepture.dev/app/start) does the same for Claude Code, Codex, Cursor, your own code and more, with commands and a prompt to copy. The [documentation](https://inferenx.incepture.dev/docs) has the details. Its source is in [`docs`](docs).
 
 ### Prerequisites
 - Node.js `>= 22.12.0` & `pnpm 10.x`
@@ -148,29 +159,33 @@ pnpm run verify --testnet                    # everything, on our hosted gateway
 pnpm run verify --testnet --local-gateway    # everything, on a gateway built from this code
 ```
 
-Recorded on 28 December 2026 on a 2-CPU machine, from a fresh clone. Every suite passed:
+Recorded on 28 December 2026, from a fresh clone:
 
-- Testnet, own stack: a new gateway key and freshly deployed contracts, on a gateway built from the clone. 362 checks in 22 minutes. [Full output with transaction links](scripts/verify/results/testnet-own-stack.md)
-- Testnet, on our hosted gateway: 359 checks in 25 minutes. [Full output](scripts/verify/results/testnet.md)
-- Mainnet, on our hosted gateway: 13 suites and 326 checks in 11 minutes, on version 0.1.12. [Full output](scripts/verify/results/mainnet.md). The two agents were [recorded separately](scripts/verify/results/mainnet-agents.md), and so was [a dispute with its refund a day later](scripts/verify/results/mainnet-dispute.md), and `features` has not passed on Mainnet yet.
+- Testnet, own stack: a new gateway key and freshly deployed contracts, on a gateway built from the clone. 362 checks in 22 minutes, all passed. [Full output with transaction links](scripts/verify/results/testnet-own-stack.md)
+- Testnet, on our hosted gateway: 359 checks in 25 minutes, all passed. [Full output](scripts/verify/results/testnet.md)
+- Mainnet, on a gateway built from the clone, version 0.1.14: 372 of 373 checks in 26 minutes. [Full output](scripts/verify/results/mainnet-local-gateway.md). The one that failed asks about a sound: the provider of that model returned an error, and the check did not try a second model. Now it does.
+- Also on Mainnet: [version 0.1.12 on our hosted gateway](scripts/verify/results/mainnet.md), [the two agents there](scripts/verify/results/mainnet-agents.md), and [a dispute with its refund a day later](scripts/verify/results/mainnet-dispute.md).
 
 | Suite | What it covers | Testnet, own stack | Time | Testnet, hosted | Time | Mainnet | Time |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `agents` | Two agents do real work and pay for it | 12 of 12 | 1m 58s | 12 of 12 | 3m 18s | 12 of 12 | 2m 51s |
-| `features` | Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio | 15 of 15 | 5m 03s | 15 of 15 | 8m 55s | - | - |
-| `e2e` | One small agent: open, work, settle, close | 1 of 1 | 42s | 1 of 1 | 32s | 1 of 1 | 33s |
-| `channel` | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 2m 01s | 10 of 10 | 1m 50s | 10 of 10 | 56s |
-| `wallet` | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 31s | 7 of 7 | 1m 25s | 7 of 7 | 1m 55s |
-| `images` | Image generation, vision, and taking a deposit back without the gateway | 3 of 3 | 1m 20s | 3 of 3 | 2m 14s | 2 of 2 | 1m 14s |
-| `payments` | Real payments to x402 and MPP servers | 5 of 5 | 25s | 5 of 5 | 26s | 5 of 5 | 1m 14s |
-| `python` | Python client on a real channel | 6 of 6 | 42s | 6 of 6 | 40s | 6 of 6 | 32s |
-| `unit` | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 158 of 158 | 1m 23s | 158 of 158 | 1m 30s | 156 of 156 | 1m 20s |
-| `python-unit` | Python client tests | 21 of 21 | 3s | 21 of 21 | 3s | 20 of 20 | 3s |
-| `contracts` | Agent wallet and wallet factory contracts, tested with the deployed channel contract | 11 of 11 | 2m 37s | 11 of 11 | 2s | 11 of 11 | 3s |
-| `adversarial` | Adversarial suite: every bug we fixed, repeated with injected faults | 45 of 45 | 52s | 43 of 43 | 49s | 42 of 42 | 44s |
-| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | 17 of 17 | 3m 20s | 17 of 17 | 2m 55s | 16 of 16 | 1m 46s |
-| `threats-code` | Attacks on the gateway code: forgery, replay, races, theft of fees, leaks | 39 of 39 | 7s | 38 of 38 | 7s | 38 of 38 | 5s |
-| `threats` | Attacks on the deployed gateway and on our client | 12 of 12 | 27s | 12 of 12 | 31s | 12 of 12 | 42s |
+| `agents` | Two agents do real work and pay for it | 12 of 12 | 1m 58s | 12 of 12 | 3m 18s | 12 of 12 | 3m 11s |
+| `features` | Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio | 15 of 15 | 5m 03s | 15 of 15 | 8m 55s | 14 of 15 | 8m 20s |
+| `e2e` | One small agent: open, work, settle, close | 1 of 1 | 42s | 1 of 1 | 32s | 1 of 1 | 27s |
+| `channel` | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 2m 01s | 10 of 10 | 1m 50s | 10 of 10 | 1m 03s |
+| `wallet` | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 31s | 7 of 7 | 1m 25s | 7 of 7 | 1m 42s |
+| `images` | Image generation, vision, and taking a deposit back without the gateway | 3 of 3 | 1m 20s | 3 of 3 | 2m 14s | 2 of 2 | 1m 20s |
+| `payments` | Real payments to x402 and MPP servers | 5 of 5 | 25s | 5 of 5 | 26s | 5 of 5 | 60s |
+| `python` | Python client on a real channel | 6 of 6 | 42s | 6 of 6 | 40s | 6 of 6 | 42s |
+| `action` | GitHub Action: a question, a pull request review and a cost limit | - | - | - | - | - | - |
+| `unit` | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 158 of 158 | 1m 23s | 158 of 158 | 1m 30s | 160 of 160 | 1m 29s |
+| `python-unit` | Python client tests | 21 of 21 | 3s | 21 of 21 | 3s | 22 of 22 | 4s |
+| `contracts` | Agent wallet and wallet factory contracts, tested with the deployed channel contract | 11 of 11 | 2m 37s | 11 of 11 | 2s | 11 of 11 | 3m 00s |
+| `adversarial` | Adversarial suite: every bug we fixed, repeated with injected faults | 45 of 45 | 52s | 43 of 43 | 49s | 55 of 55 | 1m 01s |
+| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | 17 of 17 | 3m 20s | 17 of 17 | 2m 55s | 16 of 16 | 2m 02s |
+| `threats-code` | Attacks on the gateway code: forgery, replay, races, theft of fees, leaks | 39 of 39 | 7s | 38 of 38 | 7s | 39 of 39 | 6s |
+| `threats` | Attacks on the deployed gateway and on our client | 12 of 12 | 27s | 12 of 12 | 31s | 12 of 12 | 32s |
+
+`action` is newer than the runs marked `-`.
 
 The first run of `contracts` takes about 3 minutes longer, to compile.
 
@@ -183,7 +198,7 @@ A public Stellar RPC node is sometimes busy. When that stops a check, the check 
 pnpm run reproduce                       # your OpenRouter key and a new gateway key
 pnpm run reproduce --deploy-contracts    # also deploys your own copy of all four contracts (needs Rust)
 ```
-On Testnet, with nothing of ours but the code. It asks for your OpenRouter key without showing it, creates a new Stellar key for the gateway with a trustline for every asset, starts the gateway on your computer and runs all 15 suites on it. The report lists every deployment and is written to `scripts/verify/results/testnet-own-stack.md`. Add `--no-tests` to keep the gateway running and try things yourself.
+On Testnet, with nothing of ours but the code. It asks for your OpenRouter key without showing it, creates a new Stellar key for the gateway with a trustline for every asset, starts the gateway on your computer and runs all 16 suites on it. The report lists every deployment and is written to `scripts/verify/results/testnet-own-stack.md`. Add `--no-tests` to keep the gateway running and try things yourself.
 
 OpenRouter allows 50 free requests a day, or 1,000 once an account has bought 10 credits. The script checks this first, and a full run needs 75 to 100. With fewer, run a part: `--only agents,e2e`.
 
@@ -197,7 +212,7 @@ It creates its own Stellar account and accepts every asset. If `OPENROUTER_API_K
 ```bash
 pnpm run e2e:live --testnet          # one small agent: open, work, settle, close (30 seconds)
 pnpm adversarial                     # adversarial suite: every bug we fixed, repeated
-pnpm adversarial --before            # the same checks on the old code: 50 bugs show up
+pnpm adversarial --before            # the same checks on the old code: 52 bugs show up
 pnpm run verify:threats --testnet    # attacks on the deployed gateway
 pnpm run verify --testnet --only features    # every CLI command, every asset, AI SDK, OpenAI, A2A
 pnpm run verify:dispute --testnet    # images, and a refund without the gateway

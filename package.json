@@ -23,6 +23,7 @@
     }
   },
   "scripts": {
+    "release:bump": "node scripts/release/bump.mjs",
     "clean": "pnpm -r --if-present run clean",
     "build": "pnpm -r --if-present run build",
     "typecheck": "pnpm -r --if-present run typecheck",

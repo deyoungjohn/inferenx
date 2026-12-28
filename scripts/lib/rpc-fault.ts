@@ -5,8 +5,8 @@
  */
 import { createPalette } from "../../packages/cli/src/colors.js";
 
-const NODE_FAULT = /CHAIN_UNAVAILABLE|RPC_UNAVAILABLE|Stellar RPC is (temporarily )?unavailable|Stellar RPC error:? -32(603|0\d\d)|preflight queue full|TRY_AGAIN_LATER/;
-export const RPC_NOTE = "A Stellar RPC node failed. This is not a fault of Inferenx, so run it again.";
+const NODE_FAULT = /CHAIN_UNAVAILABLE|RPC_UNAVAILABLE|Stellar RPC is (temporarily )?unavailable|Stellar RPC error:? -32(603|0\d\d)|preflight queue full|TRY_AGAIN_LATER|public Horizon server failed/;
+export const RPC_NOTE = "A public Stellar server failed. This is not a fault of Inferenx, so run it again.";
 
 export async function isRpcFault(text: string): Promise<boolean> {
   if (NODE_FAULT.test(text)) return true;

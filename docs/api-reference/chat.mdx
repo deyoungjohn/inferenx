@@ -1,0 +1,38 @@
+---
+title: Chat completions
+description: "POST /v1/chat/completions"
+icon: message-square
+---
+
+Accepts OpenAI's request with these fields: `model`, `messages`, `stream`, `temperature`, `top_p`, `max_tokens` or `max_completion_tokens`, `stop`, `seed`, `frequency_penalty`, `presence_penalty`, `tools`, `tool_choice`, `parallel_tool_calls`, `response_format` and `stream_options`.
+
+One field is ours:
+
+| Field | Meaning |
+| :--- | :--- |
+| `max_cost_units` | Most this request may cost, as a string in the asset's base units |
+
+`messages` can hold up to four images, one audio file and one video. Links must be `https`.
+
+## Without a channel
+
+```bash Terminal
+curl -i https://testnet-api.inferenx.incepture.dev/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model": "nvidia/nemotron-3.5-super-vl:free", "messages": [{"role": "user", "content": "Hi"}]}'
+```
+
+The answer is status 402. It says what a channel needs: the factory, the asset, the receiver and the first amount.
+
+## Streaming
+
+With `stream: true` you get OpenAI's chunks, and in checkpoint mode these named events between them:
+
+| Event | Meaning |
+| :--- | :--- |
+| `mpp_checkpoint` | The total that must be signed for the answer to go on |
+| `mpp_receipt` | The signed receipt, before `[DONE]` |
+
+An answer that reached its cost limit ends with `finish_reason: "cost_limit"`, and the same chunk holds `inferenx_cost_limit`.
+
+If the model's provider fails, you get an error event. You pay only for text that was already written.

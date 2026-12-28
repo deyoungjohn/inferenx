@@ -1,0 +1,75 @@
+---
+title: Python
+description: A transport for httpx, so the OpenAI SDK, LangChain and LangGraph pay by themselves.
+icon: code
+---
+
+<Steps>
+  <Step title="Install">
+    ```bash Terminal
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install "inferenx[openai]"
+    ```
+  </Step>
+  <Step title="Write the agent">
+    ```python agent.py
+    import os
+
+    import httpx
+    from openai import OpenAI
+    from inferenx import InferenxTransport, decode_agent_token
+
+    token = os.environ["INFERENX_AGENT_TOKEN"]
+
+    client = OpenAI(
+        base_url=decode_agent_token(token)["gateway_url"] + "/v1",
+        api_key="not-needed",
+        http_client=httpx.Client(transport=InferenxTransport.from_agent_token(token)),
+    )
+
+    answer = client.chat.completions.create(
+        model="nvidia/nemotron-3.5-super-vl:free",
+        messages=[{"role": "user", "content": "Explain payment channels in one sentence."}],
+    )
+    print(answer.choices[0].message.content)
+    ```
+  </Step>
+  <Step title="Run it with a channel">
+    ```bash Terminal
+    npx -y @inferenx/cli open --faucet --network testnet
+    INFERENX_AGENT_TOKEN="$(npx -y @inferenx/cli export-token)" python agent.py
+    ```
+  </Step>
+</Steps>
+
+The package pays from a channel. Opening and closing it is done with the CLI, the web app or the TypeScript SDK.
+
+## Async, LangChain and LangGraph
+
+Use `AsyncInferenxTransport` with `httpx.AsyncClient`. For LangChain, pass the same client to `ChatOpenAI`:
+
+```python langchain_agent.py
+from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(
+    model="nvidia/nemotron-3.5-super-vl:free",
+    base_url="https://testnet-api.inferenx.incepture.dev/v1",
+    api_key="not-needed",
+    http_client=httpx.Client(transport=InferenxTransport.from_agent_token(token)),
+)
+```
+
+CrewAI does not accept a custom HTTP client. Use the [local proxy](/agents/local-proxy).
+
+## Limits
+
+```python agent.py
+transport = InferenxTransport.from_agent_token(
+    token,
+    max_cost_units_per_request=20_000,  # 0.002 USDC
+    on_cost_limit=lambda notice: print(notice["message"], notice["options"]),
+)
+```
+
+An answer that reaches the limit ends with `finish_reason="cost_limit"`. That is not an error.

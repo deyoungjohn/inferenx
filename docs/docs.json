@@ -1,0 +1,177 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Inferenx",
+  "colors": {
+    "primary": "#EDEEF0",
+    "light": "#EDEEF0",
+    "dark": "#2B2D31"
+  },
+  "appearance": {
+    "default": "dark",
+    "strict": true
+  },
+  "background": {
+    "color": {
+      "light": "#0B0C0D",
+      "dark": "#0B0C0D"
+    }
+  },
+  "logo": {
+    "light": "/logo.svg",
+    "dark": "/logo.svg",
+    "href": "https://inferenx.incepture.dev"
+  },
+  "favicon": "/favicon.svg",
+  "fonts": {
+    "family": "Inter"
+  },
+  "icons": {
+    "library": "lucide"
+  },
+  "styling": {
+    "codeblocks": "dark",
+    "eyebrows": "section"
+  },
+  "navbar": {
+    "links": [
+      {
+        "type": "github",
+        "href": "https://github.com/deyoungjohn/inferenx"
+      }
+    ],
+    "primary": {
+      "type": "button",
+      "label": "Set up an agent",
+      "href": "https://inferenx.incepture.dev/app/start"
+    }
+  },
+  "contextual": {
+    "options": [
+      "copy",
+      "view",
+      "claude",
+      "chatgpt",
+      "cursor"
+    ]
+  },
+  "navigation": {
+    "global": {
+      "anchors": [
+        {
+          "anchor": "Website",
+          "icon": "globe",
+          "href": "https://inferenx.incepture.dev"
+        },
+        {
+          "anchor": "GitHub",
+          "icon": "github",
+          "href": "https://github.com/deyoungjohn/inferenx"
+        },
+        {
+          "anchor": "Set up your first agent",
+          "icon": "rocket",
+          "href": "https://inferenx.incepture.dev/app/start"
+        }
+      ]
+    },
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "icon": "book-open",
+        "groups": [
+          {
+            "group": "Get started",
+            "pages": [
+              "index",
+              "quickstart",
+              "how-it-works"
+            ]
+          },
+          {
+            "group": "Connect an agent",
+            "pages": [
+              "agents/overview",
+              "agents/mcp",
+              "agents/local-proxy",
+              "agents/autonomous-agent",
+              "sdk/typescript",
+              "sdk/python"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/two-agents",
+              "guides/github-action",
+              "guides/limit-spending",
+              "guides/agent-wallet",
+              "guides/pay-other-services",
+              "guides/images-and-files",
+              "guides/disputes",
+              "guides/run-a-gateway"
+            ]
+          },
+          {
+            "group": "Concepts",
+            "pages": [
+              "concepts/payment-channels",
+              "concepts/agent-tokens",
+              "concepts/receipts",
+              "concepts/pricing"
+            ]
+          },
+          {
+            "group": "Resources",
+            "pages": [
+              "resources/verification",
+              "resources/contracts",
+              "resources/faq"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "CLI reference",
+        "icon": "square-terminal",
+        "groups": [
+          {
+            "group": "CLI",
+            "pages": [
+              "cli/overview",
+              "cli/channels",
+              "cli/inference"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API reference",
+        "icon": "braces",
+        "groups": [
+          {
+            "group": "HTTP API",
+            "pages": [
+              "api-reference/introduction",
+              "api-reference/chat",
+              "api-reference/images",
+              "api-reference/channels",
+              "api-reference/catalog",
+              "api-reference/errors"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/deyoungjohn/inferenx"
+    }
+  },
+  "seo": {
+    "metatags": {
+      "og:site_name": "Inferenx Docs"
+    }
+  }
+}

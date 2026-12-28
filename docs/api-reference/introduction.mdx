@@ -1,0 +1,58 @@
+---
+title: HTTP API
+sidebarTitle: Introduction
+description: For languages without a package, and for anyone who wants to know what the packages do.
+icon: globe
+---
+
+| Network | Base URL |
+| :--- | :--- |
+| Testnet | `https://testnet-api.inferenx.incepture.dev` |
+| Mainnet | `https://api.inferenx.incepture.dev` |
+
+The chat endpoint has OpenAI's format. What is different is how you pay: with a channel, not a key.
+
+## Sign a request
+
+Requests that spend from a channel carry these headers:
+
+| Header | Value |
+| :--- | :--- |
+| `X-Inferenx-Channel-Id` | The channel's contract ID (`C...`) |
+| `X-MPP-Mode` | `stream-checkpoint`, or leave it out for turn-based |
+| `X-Inferenx-Auth-Ts` | The time in milliseconds. Must be within 60 seconds of the gateway's clock |
+| `X-Inferenx-Auth-Sig` | Ed25519 signature in hex, made with the channel's key |
+
+The signature covers this text, joined by colons:
+
+```text Text to sign
+inferenx:auth:v2:<METHOD>:<path>:<channel ID>:<timestamp>:<SHA-256 of the body, in hex>
+```
+
+A signed request works once. Send the exact bytes that you hashed.
+
+## Pay
+
+When more payment is needed, the gateway names the total that the channel must have signed. Outside a stream it answers with status 402. In a stream it sends an `mpp_checkpoint` event, waits, and goes on when the payment arrives.
+
+Get the bytes to sign from the contract (`prepare_commitment` with the new total, simulated on any Stellar RPC node), sign them with the channel's key, and send:
+
+```bash Terminal
+curl -X POST https://testnet-api.inferenx.incepture.dev/v1/channels/C.../commit \
+  -H "Content-Type: application/json" \
+  -d '{"cumulativeAmountUnits": "1500", "signatureHex": "..."}'
+```
+
+<Warning>
+  Compare the total with the tokens you received before you sign, and sign no more than asked. Our packages do this for you.
+</Warning>
+
+## For agents
+
+| Path | What it is |
+| :--- | :--- |
+| `/llms.txt` | This API, written for a model |
+| `/.well-known/agent.json` | A2A agent card |
+| `/.well-known/mpp.json` | Accepted payments and assets |
+| `/mcp` | MCP over HTTP |
+| `/a2a` | A2A 0.3, JSON-RPC |

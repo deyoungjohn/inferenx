@@ -1,0 +1,32 @@
+---
+title: Limit what an agent spends
+description: Three limits, from the softest to the hardest.
+icon: shield
+---
+
+## Per request
+
+There is no limit unless you set one. Amounts are in base units: 10,000,000 units are 1 USDC or 1 XLM.
+
+| Client | Setting |
+| :--- | :--- |
+| HTTP API, or any OpenAI SDK | `max_cost_units` in the body |
+| TypeScript | `maxCostUnitsPerRequest` |
+| Python | `max_cost_units_per_request` |
+| MCP server | `maxCostUnits` on a call, or `INFERENX_MAX_COST_UNITS` for all |
+| CLI and proxy | `--max-cost-units` |
+| GitHub Action | `max-cost-usd` |
+
+An answer that reaches the limit stops with `finish_reason: "cost_limit"`. The response also holds `inferenx_cost_limit`, which says why and what you can do: raise the limit, continue from the partial answer, or use a cheaper model. A limit too low for the prompt is refused with `COST_LIMIT_TOO_LOW`, and nothing is billed.
+
+<Note>
+  The gateway has to estimate the length of the prompt before the model counts it. If the estimate was too low, the cost can pass the limit slightly, and the response says so with `COST_LIMIT_EXCEEDED`.
+</Note>
+
+## Per channel
+
+The deposit. No signature can pay more than the channel holds, whatever the agent, the gateway or a thief does. Deposit what one job should cost, and top up if it was worth it.
+
+## Per day
+
+An [agent wallet](/guides/agent-wallet) is a contract with a daily budget and a list of allowed receivers. It limits an agent that opens channels by itself.

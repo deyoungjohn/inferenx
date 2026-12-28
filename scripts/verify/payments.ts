@@ -8,7 +8,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { Asset, Horizon, Keypair, Networks, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Horizon, Keypair, Operation } from "@stellar/stellar-sdk";
 import { x402Facilitator } from "@x402/core/facilitator";
 import { HTTPFacilitatorClient, type FacilitatorClient } from "@x402/core/server";
 import { paymentMiddleware, x402ResourceServer } from "@x402/hono";
@@ -16,8 +16,9 @@ import { createEd25519Signer } from "@x402/stellar";
 import { ExactStellarScheme as FacilitatorScheme } from "@x402/stellar/exact/facilitator";
 import { ExactStellarScheme as ServerScheme } from "@x402/stellar/exact/server";
 import { Hono } from "hono";
-import { must, type Check } from "./bugs/core.js";
-import type { Live } from "./bugs/live.js";
+import { submitOperation } from "../lib/horizon.js";
+import { must, type Check } from "./adversarial/core.js";
+import type { Live } from "./adversarial/live.js";
 import { runSuite } from "./suite.js";
 
 /** 0.01 XLM */
@@ -28,17 +29,8 @@ const close = (server: { close: (done: () => void) => unknown }) => new Promise<
 
 function horizon(live: Live) {
   const server = new Horizon.Server(`https://horizon${live.mainnet ? "" : "-testnet"}.stellar.org`);
-  const submit = async (source: Keypair, operation: ReturnType<typeof Operation.payment>) => {
-    const tx = new TransactionBuilder(await server.loadAccount(source.publicKey()), {
-      fee: "10000",
-      networkPassphrase: live.mainnet ? Networks.PUBLIC : Networks.TESTNET,
-    })
-      .addOperation(operation)
-      .setTimeout(90)
-      .build();
-    tx.sign(source);
-    return server.submitTransaction(tx);
-  };
+  const submit = (source: Keypair, operation: ReturnType<typeof Operation.payment>) =>
+    submitOperation(server, live.options.network, source, operation);
   /** Looks up what one transaction moved, so that no payment is taken on a server's word. */
   const received = async (hash: string, to: string, from: string) => {
     for (let attempt = 1; ; attempt += 1) {
@@ -59,11 +51,10 @@ function horizon(live: Live) {
   return { submit, received };
 }
 
-async function withX402Server<T>(live: Live, use: (url: string) => Promise<T>): Promise<T> {
+async function withX402Server<T>(live: Live, runHere: boolean, use: (url: string) => Promise<T>): Promise<T> {
   let facilitator: FacilitatorClient;
   let returnMoney = async () => {};
-  // X402_OWN_FACILITATOR=1 runs it here on Testnet too, for when x402.org is down.
-  if (live.mainnet || process.env.X402_OWN_FACILITATOR === "1") {
+  if (runHere) {
     const account = Keypair.random();
     const { submit } = horizon(live);
     await submit(live.funder, Operation.createAccount({ destination: account.publicKey(), startingBalance: "2" }));
@@ -152,7 +143,17 @@ const checks: Array<Check<Live>> = [
     id: "P01",
     area: "Payments",
     title: "An x402 server is paid on chain and hands over its content",
-    run: (live) => withX402Server(live, async (url) => mustHavePaid(live, await checkout(live, url))),
+    run: async (live) => {
+      let note = "";
+      if (!live.mainnet) {
+        const first = await withX402Server(live, false, (url) => checkout(live, url)).catch((err: Error) => err);
+        if (!(first instanceof Error) && first.status === 200) return `settled by x402.org: ${await mustHavePaid(live, first)}`;
+        // Its own code decides whether our payment was wrong or the public service had a bad moment.
+        const reason = first instanceof Error ? first.message : (first.paymentResponse?.errorReason ?? `status ${first.status}`);
+        note = `x402.org did not settle it (${String(reason).slice(0, 120)}), so its official code ran here: `;
+      }
+      return note + (await withX402Server(live, true, async (url) => mustHavePaid(live, await checkout(live, url))));
+    },
   },
   {
     id: "P02",
@@ -171,6 +172,7 @@ const checks: Array<Check<Live>> = [
           (err: Error) => err.message,
         );
         must(error !== undefined, "it paid more than the limit");
+        must(/limit|exceed|max/i.test(error), `it failed for another reason: ${error}`);
         return error;
       }),
   },

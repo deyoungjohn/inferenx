@@ -16,7 +16,7 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const HELP = `Usage: pnpm run agents [options]
 
   --testnet          The default. The agents get a free account from the faucet.
-  --mainnet          Prints an address and waits until you send 6 XLM. What is not spent goes
+  --mainnet          Prints an address and waits until you send 5 XLM. What is not spent goes
                      back. Set INFERENX_FUNDER_SECRET to fund it from your own key instead.
   --ask-for-funds    On Testnet, wait for money as on Mainnet, to rehearse a Mainnet run
   --only <name>      Run only "engineer" or "analyst"

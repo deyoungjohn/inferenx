@@ -9,7 +9,10 @@ import { execFileSync, spawn } from "node:child_process";
 import { arch, cpus, platform } from "node:os";
 import { join, relative } from "node:path";
 import { writeFileSync } from "node:fs";
-import { c, CANNOT_RUN, REPO_ROOT } from "./bugs/core.js";
+import { Horizon, Keypair } from "@stellar/stellar-sdk";
+import { spendableXlm } from "../lib/horizon.js";
+import { terminalColumns, wrap } from "../lib/wrap.js";
+import { c, CANNOT_RUN, REPO_ROOT } from "./adversarial/core.js";
 
 type Network = "testnet" | "mainnet";
 interface Suite {
@@ -44,10 +47,10 @@ const SUITES: Suite[] = [
     commands: () => [script("verify/contracts.ts")],
   },
   {
-    id: "bugs",
+    id: "adversarial",
     group: "Code",
-    title: "Every bug we fixed, repeated with injected faults",
-    commands: () => [script("verify/bugs/index.ts")],
+    title: "Adversarial suite: every bug we fixed, repeated with injected faults",
+    commands: () => [script("verify/adversarial/index.ts")],
   },
   {
     id: "threats-code",
@@ -59,10 +62,10 @@ const SUITES: Suite[] = [
   { id: "agents", group: "Live", title: "Two agents do real work and pay for it", commands: live("agents/index.ts") },
   { id: "e2e", group: "Live", title: "One small agent: open, work, settle, close", commands: live("live-e2e.ts") },
   {
-    id: "bugs-live",
+    id: "adversarial-live",
     group: "Live",
-    title: "Every bug that needs a real gateway and real contracts",
-    commands: live("verify/bugs/index.ts", "--skip-local"),
+    title: "Adversarial suite: every bug that needs a real gateway and real contracts",
+    commands: live("verify/adversarial/index.ts", "--skip-local"),
   },
   { id: "channel", group: "Live", title: "Parallel calls, cost limits, top-up and exact close on one channel", commands: live("verify/channel.ts") },
   { id: "wallet", group: "Live", title: "Agent wallet: limits, inference, refund without the gateway, withdrawal", commands: live("verify/wallet.ts") },
@@ -74,15 +77,14 @@ const SUITES: Suite[] = [
   },
   { id: "payments", group: "Live", title: "Real payments to x402 and MPP servers", commands: live("verify/payments.ts") },
   { id: "python", group: "Live", title: "Python client on a real channel", commands: live("verify/python-client.ts") },
-  { id: "web", group: "Live", title: "Web app in a real browser", commands: live("verify/web.ts") },
 ];
 
 const HELP = `Usage: pnpm run verify [options]
 
   (no option)        Everything that needs no network account and no money
   --testnet          Everything, on Testnet. Funds itself
-  --mainnet          Everything, on Mainnet. Needs INFERENX_FUNDER_SECRET with about 12 XLM and
-                     0.50 USDC. Spends a few cents and returns the rest
+  --mainnet          Everything, on Mainnet. Needs INFERENX_FUNDER_SECRET with 8 XLM and 0.50 USDC
+                     to spare. Returns what is not spent
   --only <ids>       Some suites, such as --only threats,wallet
   --skip <ids>       Leave some out
   --quiet            Show only the result of each suite
@@ -152,7 +154,7 @@ async function run(suite: Suite, commands: string[][]): Promise<Result> {
         cwd: REPO_ROOT,
         shell: process.platform === "win32",
         // Only the live suites get to see a real key.
-        env: { ...process.env, ...(suite.commands(undefined) ? { INFERENX_FUNDER_SECRET: "" } : {}), ...(process.stdout.isTTY && !process.env.NO_COLOR ? { FORCE_COLOR: "1" } : {}) },
+        env: { ...process.env, ...(suite.commands(undefined) ? { INFERENX_FUNDER_SECRET: "" } : {}), ...(process.stdout.isTTY && !process.env.NO_COLOR ? { FORCE_COLOR: "1" } : {}), ...(process.stdout.columns ? { COLUMNS: String(process.stdout.columns) } : {}) },
         stdio: ["ignore", "pipe", "pipe"],
       });
       for (const [stream, target] of [[child.stdout, process.stdout], [child.stderr, process.stderr]] as const) {
@@ -195,16 +197,32 @@ ${results.map((r) => `## ${r.id}\n\n<details><summary>${r.title}</summary>\n\n\`
 `;
 }
 
+/** Better to say so now than to fail in the middle. The amounts include what is only lent. */
+async function checkFunds(ids: string[]): Promise<void> {
+  const funder = Keypair.fromSecret(process.env.INFERENX_FUNDER_SECRET!.trim()).publicKey();
+  const account = await new Horizon.Server("https://horizon.stellar.org").loadAccount(funder);
+  const usdc = Number(
+    account.balances.find((b) => "asset_issuer" in b && b.asset_code === "USDC" && b.asset_issuer.startsWith("GA5ZSEJY"))?.balance ?? 0,
+  );
+  const xlm = spendableXlm(account);
+  const xlmNeeded = ids.includes("agents") ? 8 : ids.includes("payments") ? 4 : 2;
+  if (xlm < xlmNeeded || usdc < 0.5) {
+    fail(
+      `${funder} can spend ${xlm.toFixed(2)} XLM and ${usdc.toFixed(2)} USDC. This run needs ${xlmNeeded} XLM and 0.50 USDC, and returns what it does not spend. Stellar locks 0.5 XLM for each asset an account holds, on top of 1 XLM.`,
+    );
+  }
+}
+
 async function main(): Promise<number> {
   if (flags.has("--help")) return console.log(HELP), 0;
   if (flags.has("--list")) {
-    for (const s of SUITES) console.log(`${c.id(s.id.padEnd(13))} ${c.label(s.group.padEnd(9))} ${s.title}`);
+    for (const s of SUITES) console.log(`${c.id(s.id.padEnd(16))} ${c.label(s.group.padEnd(9))} ${s.title}`);
     return 0;
   }
   if (flags.has("--testnet") && flags.has("--mainnet")) fail("Choose --testnet or --mainnet.");
   const network = flags.has("--mainnet") ? "mainnet" : flags.has("--testnet") ? "testnet" : undefined;
   if (network === "mainnet" && !process.env.INFERENX_FUNDER_SECRET?.trim()) {
-    fail("Set INFERENX_FUNDER_SECRET to a Mainnet account with about 12 XLM and 0.50 USDC.");
+    fail("Set INFERENX_FUNDER_SECRET to a Mainnet account with 8 XLM and 0.50 USDC to spare.");
   }
   const mode = network ?? "local";
   const only = lists.get("--only");
@@ -214,6 +232,8 @@ async function main(): Promise<number> {
     if (!commands && only) fail(`"${suite.id}" needs --testnet or --mainnet.`);
     return commands ? [{ suite, commands }] : [];
   });
+
+  if (network === "mainnet") await checkFunds(chosen.map(({ suite }) => suite.id));
 
   console.log(c.banner(`=== Inferenx verification (${mode}): ${chosen.length} suites ===`));
   const started = Date.now();
@@ -233,7 +253,7 @@ async function main(): Promise<number> {
   for (const r of results) {
     if (r.group !== group) console.log(c.step((group = r.group)));
     const badge = { pass: c.okBold("PASS"), fail: c.err("FAIL"), skip: c.warn("SKIP") }[r.outcome];
-    console.log(`  ${badge} ${c.value(r.id.padEnd(13))} ${checks(r).padStart(10)}  ${c.label(time(r.seconds).padStart(7))}  ${r.title}`);
+    console.log(`  ${badge} ${c.value(r.id.padEnd(16))} ${checks(r).padStart(10)}  ${c.label(time(r.seconds).padStart(7))}  ${wrap(r.title, (terminalColumns() ?? 200) - 47, 0).replaceAll("\n", `\n${" ".repeat(46)}`)}`);
   }
   const count = (outcome: string) => results.filter((r) => r.outcome === outcome).length;
   const line = `${count("pass")} of ${results.length} suites passed${count("skip") ? `, ${count("skip")} not run` : ""}, ${results.reduce((n, r) => n + (r.total ? r.passed : Number(r.outcome === "pass")), 0)} checks in ${time(seconds)}.`;

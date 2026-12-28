@@ -9,6 +9,7 @@
  * Options: --asset USDC   --amount 0.15   --model openai/gpt-4o-mini
  * The funder owns the wallet. It needs the amount in the chosen asset, plus XLM for network fees.
  */
+import "../lib/wrap.js";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
 import { createPalette, sanitizeTerminalText } from "../../packages/cli/src/colors.js";
 import {

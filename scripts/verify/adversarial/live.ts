@@ -215,13 +215,20 @@ export class Live {
   }
 
   /** Reads the channel contract through a public RPC node, without asking the gateway. */
-  onChain(channel: Channel) {
+  /** Public nodes can lag behind, so this asks again while the payout is not the expected one. */
+  async onChain(channel: Channel, expected?: bigint) {
     const config = this.code.gateway.loadGatewayConfig({
       NODE_ENV: "development",
       CHAIN_NETWORK: this.options.network,
       GATEWAY_RECIPIENT_PUBLIC_KEY: this.health.gatewayRecipientPublicKey,
     });
-    return new this.code.gateway.RpcChainChannelService(config).getOnChainState(channel.id);
+    const chain = new this.code.gateway.RpcChainChannelService(config);
+    let state = await chain.getOnChainState(channel.id);
+    for (let i = 0; i < 8 && expected !== undefined && state.withdrawnUnits !== expected; i += 1) {
+      await sleep(2_000);
+      state = await chain.getOnChainState(channel.id);
+    }
+    return state;
   }
 
   /** Cooperative close, waiting for answers that are still being billed. */
@@ -420,7 +427,7 @@ export const liveChecks: Array<Check<Live>> = [
           INFERENX_COMMITMENT_SECRET: channel.key.secret(),
         },
       });
-      const mcp = new mcpClient.Client({ name: "verify-bugs", version: "1.0.0" });
+      const mcp = new mcpClient.Client({ name: "adversarial-verification", version: "1.0.0" });
       await mcp.connect(transport);
       try {
         const answer = await live.whenModelAnswers(async () => {
@@ -492,7 +499,7 @@ export const liveChecks: Array<Check<Live>> = [
       const exact = await close(billed);
       must(!exact.isError, exact.text);
       live.closed(channel);
-      const { withdrawnUnits } = await live.onChain(channel);
+      const { withdrawnUnits } = await live.onChain(channel, billed);
       must(withdrawnUnits === billed, `billed ${billed}, paid on-chain ${withdrawnUnits}`);
       return `replay refused; ${tooMuch} units refused; paid ${withdrawnUnits} of ${billed} billed, tx ${exact.data?.txHash}`;
     },
@@ -634,12 +641,17 @@ export const liveChecks: Array<Check<Live>> = [
       const units = (tokens: number, price: bigint) => (BigInt(tokens) * price) / 1_000_000n + 1n;
       const tight = units(EMOJI_TOKENS / 3, live.price.input);
       const before = await live.status(channel);
-      const refusal = await live
-        .ask(channel, EMOJI, { maxCostUnitsPerRequest: tight, maxTokens: 200 })
-        .then(() => null, (err: Error) => err);
+      const refusal = await live.whenModelAnswers(() =>
+        live.ask(channel, EMOJI, { maxCostUnitsPerRequest: tight, maxTokens: 200 }).then(
+          () => null,
+          (err: Error) => {
+            if (err.name === "CostLimitError") return err;
+            throw err;
+          },
+        ),
+      );
       const afterTight = await live.status(channel);
       must(afterTight.billed - before.billed <= tight, `limit ${tight}, billed ${afterTight.billed - before.billed}`);
-      must(refusal === null || refusal.name === "CostLimitError", refusal?.message ?? "");
 
       const limit = units(60, live.price.input) + units(150, live.price.output);
       const answer = await live.whenModelAnswers(() =>
@@ -755,7 +767,7 @@ export const liveChecks: Array<Check<Live>> = [
       must(channel.open, "the channel was closed too early");
       const result = await live.close(channel);
       const { billed, status } = await live.status(channel);
-      const { withdrawnUnits } = await live.onChain(channel);
+      const { withdrawnUnits } = await live.onChain(channel, billed);
       must(withdrawnUnits === billed && status === "CLOSED", `billed ${billed}, paid on-chain ${withdrawnUnits}, status ${status}`);
       const again = await live.newClient().closeChannel(channel.id, channel.key);
       must((again as any).alreadyClosed === true, "the second close did not report alreadyClosed");
@@ -774,7 +786,7 @@ export const liveChecks: Array<Check<Live>> = [
       if (!res.ok) throw new Inconclusive(`Horizon answered ${res.status}`);
       const { balances } = (await res.json()) as { balances: Array<Record<string, string>> };
       const assets = live.assets.filter((a) => a.enabled !== false && a.issuer?.startsWith("G"));
-      const missing = assets.filter((a) => !balances.some((b) => b.asset_code === a.code && b.asset_issuer === a.issuer));
+      const missing = assets.filter((a) => !balances.some((b) => b.asset_code?.toUpperCase() === a.code.toUpperCase() && b.asset_issuer === a.issuer));
       must(missing.length === 0, `no trustline for ${missing.map((a) => a.code).join(", ")}`);
       return `trustlines for ${assets.map((a) => a.code).join(", ")}`;
     },

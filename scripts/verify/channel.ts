@@ -8,6 +8,7 @@
  * Options: --deposit 0.20   --asset USDC   --model openai/gpt-4o-mini   --no-sponsor
  * The funder needs the deposit in the chosen asset. Gas is sponsored on Mainnet by default.
  */
+import "../lib/wrap.js";
 import { Keypair } from "@stellar/stellar-sdk";
 import { createPalette, sanitizeTerminalText } from "../../packages/cli/src/colors.js";
 import { CostLimitError, InferenxClient } from "../../packages/sdk-client/src/index.js";

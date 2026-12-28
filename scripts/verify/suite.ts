@@ -1,6 +1,6 @@
 /** Runs one list of live checks from the command line. Used by the threat, payment and Python suites. */
-import { c, loadCode, REPO_ROOT, runChecks, type Check } from "./bugs/core.js";
-import { Live } from "./bugs/live.js";
+import { c, loadCode, REPO_ROOT, runChecks, type Check } from "./adversarial/core.js";
+import { Live } from "./adversarial/live.js";
 
 export async function runSuite(title: string, checks: Array<Check<Live>>, channels = 1): Promise<never> {
   const argv = process.argv.slice(2).filter((a) => a !== "--");

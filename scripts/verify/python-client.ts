@@ -1,8 +1,8 @@
 /** Checks the Python client against the live gateway, on a channel that is opened and closed here. */
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { must, type Check } from "./bugs/core.js";
-import type { Live } from "./bugs/live.js";
+import { must, type Check } from "./adversarial/core.js";
+import type { Live } from "./adversarial/live.js";
 import { findPython } from "./python-env.js";
 import { runSuite } from "./suite.js";
 
@@ -50,7 +50,7 @@ await runSuite("Inferenx: Python client", [
       const { billed } = await live.status(channel);
       must(billed > 0n, "nothing was billed");
       const closed = await live.close(channel);
-      const { withdrawnUnits } = await live.onChain(channel);
+      const { withdrawnUnits } = await live.onChain(channel, billed);
       must(withdrawnUnits - billed <= 1_000n && billed - withdrawnUnits <= 1_000n, `billed ${billed}, paid ${withdrawnUnits}`);
       return `billed ${billed} units, paid ${withdrawnUnits}, ${closed.explorerUrl}`;
     },

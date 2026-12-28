@@ -1,23 +1,23 @@
 # Verification results: testnet
 
-Written by `pnpm run verify --testnet --report` at commit `15258cb`, 2026-12-27T21:50:52.291Z. linux x64, 2 CPUs, Node 22.24.0. Total time: 15m 01s.
+Written by `pnpm run verify --testnet --report` at the commit that added this file, 2026-12-28T04:33:27.063Z. linux x64, 2 CPUs, Node 22.24.0. Total time: 15m 11s.
 
 | Suite | What it covers | Passed | Time | Result |
 | :--- | :--- | ---: | ---: | :--- |
-| [`unit`](#unit) | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 156 of 156 | 1m 27s | Pass |
+| [`unit`](#unit) | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 156 of 156 | 1m 25s | Pass |
 | [`python-unit`](#python-unit) | Python client tests | 20 of 20 | 3s | Pass |
 | [`contracts`](#contracts) | Agent wallet and wallet factory contracts, tested with the deployed channel contract | 11 of 11 | 2s | Pass |
-| [`bugs`](#bugs) | Every bug we fixed, repeated with injected faults | 41 of 41 | 44s | Pass |
+| [`adversarial`](#adversarial) | Adversarial suite: every bug we fixed, repeated with injected faults | 42 of 42 | 43s | Pass |
 | [`threats-code`](#threats-code) | Attacks on the gateway code: forgery, replay, races, theft of fees, leaks | 38 of 38 | 7s | Pass |
-| [`threats`](#threats) | Attacks on the deployed gateway and on our client | 12 of 12 | 30s | Pass |
-| [`agents`](#agents) | Two agents do real work and pay for it | 12 of 12 | 2m 44s | Pass |
+| [`threats`](#threats) | Attacks on the deployed gateway and on our client | 12 of 12 | 31s | Pass |
+| [`agents`](#agents) | Two agents do real work and pay for it | 12 of 12 | 2m 20s | Pass |
 | [`e2e`](#e2e) | One small agent: open, work, settle, close | 1 of 1 | 30s | Pass |
-| [`bugs-live`](#bugs-live) | Every bug that needs a real gateway and real contracts | 17 of 17 | 3m 00s | Pass |
-| [`channel`](#channel) | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 2m 00s | Pass |
-| [`wallet`](#wallet) | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 24s | Pass |
+| [`adversarial-live`](#adversarial-live) | Adversarial suite: every bug that needs a real gateway and real contracts | 17 of 17 | 3m 17s | Pass |
+| [`channel`](#channel) | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 1m 59s | Pass |
+| [`wallet`](#wallet) | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 34s | Pass |
 | [`images`](#images) | Image generation, vision, and taking a deposit back without the gateway | 3 of 3 | 1m 20s | Pass |
-| [`payments`](#payments) | Real payments to x402 and MPP servers | 5 of 5 | 30s | Pass |
-| [`python`](#python) | Python client on a real channel | 6 of 6 | 41s | Pass |
+| [`payments`](#payments) | Real payments to x402 and MPP servers | 5 of 5 | 39s | Pass |
+| [`python`](#python) | Python client on a real channel | 6 of 6 | 40s | Pass |
 
 ## unit
 
@@ -26,63 +26,63 @@ Written by `pnpm run verify --testnet --report` at commit `15258cb`, 2026-12-27T
 ```text
 RUN  v3.2.7 ./packages/shared
 
- ✓ test/receipt.test.ts (3 tests) 32ms
- ✓ test/schemas.test.ts (4 tests) 29ms
- ✓ test/agent-token.test.ts (2 tests) 30ms
- ✓ test/commitment.test.ts (2 tests) 7ms
+ ✓ test/receipt.test.ts (3 tests) 36ms
+ ✓ test/agent-token.test.ts (2 tests) 25ms
+ ✓ test/schemas.test.ts (4 tests) 27ms
+ ✓ test/commitment.test.ts (2 tests) 6ms
  ✓ test/pricing.test.ts (5 tests) 3ms
- ✓ test/assets.test.ts (4 tests) 4ms
+ ✓ test/assets.test.ts (4 tests) 3ms
 
  Test Files  6 passed (6)
       Tests  20 passed (20)
-   Start at  22:35:51
-   Duration  2.23s (transform 185ms, setup 0ms, collect 1.20s, tests 104ms, environment 1ms, prepare 309ms)
+   Start at  05:18:16
+   Duration  2.30s (transform 183ms, setup 0ms, collect 1.26s, tests 100ms, environment 1ms, prepare 297ms)
 
  RUN  v3.2.7 ./packages/sdk-client
 
- ✓ test/regressions.test.ts (23 tests) 66647ms
-   ✓ parallel calls under realistic latency: stream API > one signer: every call completes  5917ms
-   ✓ parallel calls under realistic latency: stream API > separate signers: every call completes  8454ms
-   ✓ parallel calls under realistic latency: metered fetch > one signer: every call completes  5989ms
-   ✓ parallel calls under realistic latency: metered fetch > separate signers: every call completes  9350ms
-   ✓ parallel calls under realistic latency: stream API, expensive model > one signer: every call completes  5894ms
-   ✓ parallel calls under realistic latency: stream API, expensive model > separate signers: every call completes  7193ms
-   ✓ parallel calls under realistic latency: metered fetch, expensive model > one signer: every call completes  5971ms
-   ✓ parallel calls under realistic latency: metered fetch, expensive model > separate signers: every call completes  8559ms
-   ✓ ten separate signers on an expensive model stay within their default caps  5784ms
-   ✓ commit retries > retries transient failures, signing without any RPC call  1198ms
-   ✓ commit retries > does not retry a rejected signature, and gives up on a lasting outage  2307ms
- ✓ test/sdk-client.test.ts (4 tests) 172ms
- ✓ test/integrations.test.ts (2 tests) 150ms
- ✓ test/checkout-and-wallet.test.ts (16 tests) 75ms
+ ✓ test/regressions.test.ts (23 tests) 64877ms
+   ✓ parallel calls under realistic latency: stream API > one signer: every call completes  5956ms
+   ✓ parallel calls under realistic latency: stream API > separate signers: every call completes  7685ms
+   ✓ parallel calls under realistic latency: metered fetch > one signer: every call completes  6261ms
+   ✓ parallel calls under realistic latency: metered fetch > separate signers: every call completes  8322ms
+   ✓ parallel calls under realistic latency: stream API, expensive model > one signer: every call completes  5812ms
+   ✓ parallel calls under realistic latency: stream API, expensive model > separate signers: every call completes  7546ms
+   ✓ parallel calls under realistic latency: metered fetch, expensive model > one signer: every call completes  5510ms
+   ✓ parallel calls under realistic latency: metered fetch, expensive model > separate signers: every call completes  7817ms
+   ✓ ten separate signers on an expensive model stay within their default caps  6379ms
+   ✓ commit retries > retries transient failures, signing without any RPC call  1027ms
+   ✓ commit retries > does not retry a rejected signature, and gives up on a lasting outage  2532ms
+ ✓ test/sdk-client.test.ts (4 tests) 177ms
+ ✓ test/integrations.test.ts (2 tests) 167ms
+ ✓ test/checkout-and-wallet.test.ts (16 tests) 74ms
 
  Test Files  4 passed (4)
       Tests  45 passed (45)
-   Start at  22:35:54
-   Duration  69.47s (transform 465ms, setup 0ms, collect 1.81s, tests 67.04s, environment 0ms, prepare 195ms)
+   Start at  05:18:19
+   Duration  67.82s (transform 460ms, setup 0ms, collect 1.91s, tests 65.30s, environment 1ms, prepare 193ms)
 
  RUN  v3.2.7 ./packages/mcp-server
 
- ✓ test/mcp-server.test.ts (1 test) 184ms
+ ✓ test/mcp-server.test.ts (1 test) 187ms
 
  Test Files  1 passed (1)
       Tests  1 passed (1)
-   Start at  22:37:04
-   Duration  1.13s (transform 334ms, setup 0ms, collect 765ms, tests 184ms, environment 0ms, prepare 65ms)
+   Start at  05:19:27
+   Duration  1.11s (transform 312ms, setup 0ms, collect 757ms, tests 187ms, environment 0ms, prepare 56ms)
 
  RUN  v3.2.7 ./packages/cli
 
- ✓ test/cost-limit.test.ts (12 tests) 305ms
- ✓ test/proxy.test.ts (3 tests) 145ms
- ✓ test/plugin-and-agent.test.ts (6 tests) 141ms
- ✓ test/cli.test.ts (3 tests) 104ms
- ✓ test/output.test.ts (10 tests) 31ms
- ✓ test/agent-token-cli.test.ts (1 test) 26ms
+ ✓ test/cost-limit.test.ts (12 tests) 294ms
+ ✓ test/proxy.test.ts (3 tests) 132ms
+ ✓ test/plugin-and-agent.test.ts (6 tests) 153ms
+ ✓ test/cli.test.ts (3 tests) 92ms
+ ✓ test/output.test.ts (10 tests) 27ms
+ ✓ test/agent-token-cli.test.ts (1 test) 21ms
 
  Test Files  6 passed (6)
       Tests  35 passed (35)
-   Start at  22:37:06
-   Duration  4.25s (transform 471ms, setup 0ms, collect 2.59s, tests 752ms, environment 1ms, prepare 269ms)
+   Start at  05:19:29
+   Duration  4.21s (transform 493ms, setup 0ms, collect 2.62s, tests 721ms, environment 1ms, prepare 253ms)
 
  RUN  v3.2.7 ./packages/gateway
 
@@ -111,35 +111,37 @@ stderr | test/payouts.test.ts > chat requests > answers an upstream failure with
     at cors (file://./node_modules/.pnpm/hono@4.13.27/node_modules/hono/dist/middleware/cors/index.js:103:3)
     at dispatch (file://./node_modules/.pnpm/hono@4.13.27/node_modules/hono/dist/compose.js:35:11)
 
- ✓ test/payouts.test.ts (20 tests) 429ms
+ ✓ test/payouts.test.ts (20 tests) 439ms
 stderr | test/reservations.test.ts > shutdown > does not bill a non-streaming request that never got its answer
 [inferenx-gateway] Upstream request failed: DOMException [AbortError]: This operation was aborted
     at new DOMException (node:internal/per_context/domexception:76:18)
     at AbortController.abort (node:internal/abort_controller:504:18)
     at GatewayDrain.drain (./packages/gateway/src/drain.ts:35:54)
+    at runNextTicks (node:internal/process/task_queues:64:5)
+    at processTimers (node:internal/timers:518:9)
     at ./packages/gateway/test/reservations.test.ts:247:5
     at file://./node_modules/.pnpm/@vitest+runner@3.2.7/node_modules/@vitest/runner/dist/chunk-hooks.js:752:20
 
  ✓ test/reservations.test.ts (10 tests) 403ms
- ✓ test/sse-meter.test.ts (3 tests) 200ms
+ ✓ test/sse-meter.test.ts (3 tests) 193ms
+ ✓ test/images.test.ts (5 tests) 79ms
  ✓ test/sponsor-open.test.ts (4 tests) 76ms
- ✓ test/images.test.ts (5 tests) 70ms
- ✓ test/discovery.test.ts (3 tests) 40ms
+ ✓ test/discovery.test.ts (3 tests) 41ms
 stdout | test/sweeper.test.ts > Automated Channel Settlement & Dispute Sweeper > sweeps channels above autoSettleThresholdUnits, immediately settles close_start disputes, and skips below-threshold channels
 [inferenx-sweeper] Threshold auto-settle on CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA: 25000000 units (tx=tx_CAAAAA)
 
 stdout | test/sweeper.test.ts > Automated Channel Settlement & Dispute Sweeper > sweeps channels above autoSettleThresholdUnits, immediately settles close_start disputes, and skips below-threshold channels
 [inferenx-sweeper] Dispute-triggered settle on CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB: 500000 units (tx=tx_CBBBBB)
 
- ✓ test/sweeper.test.ts (1 test) 32ms
- ✓ test/store.test.ts (2 tests) 24ms
- ✓ test/config.test.ts (4 tests) 22ms
- ✓ test/models.test.ts (3 tests) 4ms
+ ✓ test/sweeper.test.ts (1 test) 31ms
+ ✓ test/store.test.ts (2 tests) 28ms
+ ✓ test/config.test.ts (4 tests) 23ms
+ ✓ test/models.test.ts (3 tests) 5ms
 
  Test Files  10 passed (10)
       Tests  55 passed (55)
-   Start at  22:37:11
-   Duration  6.46s (transform 404ms, setup 0ms, collect 3.68s, tests 1.30s, environment 1ms, prepare 469ms)
+   Start at  05:19:34
+   Duration  6.73s (transform 481ms, setup 0ms, collect 3.84s, tests 1.32s, environment 1ms, prepare 482ms)
 ```
 
 </details>
@@ -151,7 +153,7 @@ stdout | test/sweeper.test.ts > Automated Channel Settlement & Dispute Sweeper >
 ```text
 ....................
 ----------------------------------------------------------------------
-Ran 20 tests in 1.839s
+Ran 20 tests in 1.734s
 
 OK
 ```
@@ -174,10 +176,10 @@ PASS test agent cannot self escalate or bypass when paused or revoked
 PASS test high1 refund waiting period ceiling and ctor matching
 PASS test med2 constructor rejects owner eq agent
 PASS test med2 constructor rejects zero key
-PASS test med2 set agent and 2step owner transfer
 PASS test high4 per token budget isolation
-PASS test mpp factory open tracks channel and allows topup and dispute exit
+PASS test med2 set agent and 2step owner transfer
 PASS test x402 transfer enforces merchant and daily budget
+PASS test mpp factory open tracks channel and allows topup and dispute exit
 
 agent-wallet-factory
 PASS test factory creates isolated agent wallets and updates wasm
@@ -187,12 +189,12 @@ PASS test factory creates isolated agent wallets and updates wasm
 
 </details>
 
-## bugs
+## adversarial
 
-<details><summary>Every bug we fixed, repeated with injected faults</summary>
+<details><summary>Adversarial suite: every bug we fixed, repeated with injected faults</summary>
 
 ```text
-=== Inferenx bug verification ===
+=== Inferenx adversarial verification ===
 
 Local checks: real gateway, SDK, CLI and MCP code with injected faults
 PASS G01 A dispute is claimed even if nobody asks for the channel's status (10.1s)
@@ -211,11 +213,14 @@ PASS G05 A request never costs more than its limit, even if the prompt was under
        was:  the limit was checked against an estimate, and the bill could be several times higher
        now:  limit 2000 units, billed 2000; the gateway pays the difference
 PASS G06 Prompts in any script or in emoji are covered by what was signed (0.1s)
-       was:  they were counted at 4 characters per token, so the bill passed the signed amount and the channel could not be closed
-       now:  Chinese, emoji, symbols, Hindi, digits: billed within the signed amount, closed for the exact bill
+       was:  they were counted at 4 characters per token, so the bill passed the signed amount and the channel
+             could not be closed
+       now:  Chinese, emoji, symbols, Hindi, digits: billed within the signed amount, closed for the exact
+             bill
 PASS G07 When the caller leaves, the model stops and billing stops (1.5s)
        was:  non-streaming answers ran to the end and were billed in full
-       now:  left after 0.15 s: stream billed 250 units of about 1,240; plain request billed 250 units of about 1,240
+       now:  left after 0.15 s: stream billed 242 units of about 1,240; plain request billed 250 units of
+             about 1,240
 PASS G08 Budget held by a crashed request is released, so the channel can close (0.0s)
        was:  a gateway crash during a request left the budget reserved forever and closing was refused
        now:  closed 20 minutes after the crash; an active request keeps renewing its hold
@@ -231,7 +236,7 @@ PASS G11 max_completion_tokens, stop and top_p are honoured (0.0s)
 PASS G12 A failing model provider gives a clear JSON error without internals (0.0s)
        was:  clients got a bare 'Internal Server Error' as text
        now:  502 UPSTREAM_ERROR, nothing billed
-PASS G13 An RPC outage gives a retryable 503, and the SDK retries (1.1s)
+PASS G13 An RPC outage gives a retryable 503, and the SDK retries (0.5s)
        was:  one failed RPC call became a 500 and cut the answer off
        now:  503 during the outage; the SDK's payment went through once RPC was back
 PASS G14 Payments have their own rate limit (0.0s)
@@ -241,7 +246,8 @@ PASS G15 A2A replies are valid for the official SDK (0.0s)
        was:  the required contextId was missing, so Google's A2A client rejected every reply
        now:  every task has a contextId, and the caller's own is kept
 PASS G16 Forged, lowered and unaffordable payments are refused (0.0s)
-       now:  refused: signed by someone else, signature for another amount, more than the deposit; an older, lower signature changes nothing
+       now:  refused: signed by someone else, signature for another amount, more than the deposit; an older,
+             lower signature changes nothing
 PASS G17 Tampered, stale and unsigned requests are refused (0.0s)
        now:  401 for: changed body, 2 minutes old, signed for another path, another channel's key, unsigned
 PASS M01 Hosted close pays the exact bill or refuses (0.0s)
@@ -259,7 +265,7 @@ PASS M04 The local server reports its real version (0.0s)
 PASS M05 An empty INFERENX_GATEWAY_URL means the default gateway (0.0s)
        was:  MCP hosts that pass unset variables as empty text got 'Failed to parse URL'
        now:  requested https://testnet-api.inferenx.incepture.dev/v1/models
-PASS S01 Five calls at once on one channel all finish (25.9s)
+PASS S01 Five calls at once on one channel all finish (26.0s)
        was:  parallel calls overtook each other's payments, and some were cut off or refused
        now:  40 of 40 finished: one or separate signers, stream API or metered fetch, cheap or expensive model
 PASS S02 A lying gateway cannot make the SDK sign more than the user spent (0.0s)
@@ -291,6 +297,10 @@ PASS S10 An out-of-sync RPC node is replaced by the fallback (0.0s)
        now:  the first node does not know the account, so the second one is asked
 PASS S11 A receipt signed by anyone but the gateway is reported as unverified (0.0s)
        now:  another key: unverified; the gateway's key: verified
+PASS S12 An RPC node with an internal fault is replaced, and its error can be read (0.0s)
+       was:  a Mainnet top-up failed with '[object Object]', and the fallback was never asked
+       now:  asked the second node too; when both fail: "Error: Stellar RPC error -32603: could not load the
+             ledger"
 PASS C01 If registration fails after the deposit, the channel's keys are kept (0.0s)
        was:  the command printed an error and the keys were gone, together with the way to the deposit
        now:  keys saved before registering; the error says how to retry or take the deposit back
@@ -302,7 +312,8 @@ PASS C03 A model cannot control the terminal (0.0s)
        now:  clear-screen and title codes removed, with and without colours
 PASS C04 An empty answer is explained (0.0s)
        was:  the CLI printed a blank line and reported success
-       now:  [empty answer] nvidia/nemotron-3.5-super-vl:free returned no visible text (finish reason: stop). It may have used all its tokens on reasoning: raise --max-tokens or choose another model.
+       now:  [empty answer] nvidia/nemotron-3.5-super-vl:free returned no visible text (finish reason: stop).
+             It may have used all its tokens on reasoning: raise --max-tokens or choose another model.
 PASS C05 Output sent to a file has no colour codes (0.0s)
        was:  `inferenx agent run ... > file` filled the file with escape codes
        now:  plain text in the file while the terminal stays coloured
@@ -315,7 +326,7 @@ PASS A01 The PR review action finds the diff after the base branch moved on (0.5
        was:  it said 'no diff to review' and skipped the review without an error
        now:  the changed line reached the model
 
-41 of 41 checks passed.
+42 of 42 checks passed.
 ```
 
 </details>
@@ -327,23 +338,23 @@ PASS A01 The PR review action finds the diff after the base branch moved on (0.5
 ```text
 RUN  v3.2.7 ./packages/gateway
 
- ✓ test/commitment-verification.test.ts (5 tests) 1931ms
+ ✓ test/commitment-verification.test.ts (5 tests) 1933ms
    ✓ commitment verification > does not cache an RPC failure  907ms
-   ✓ POST /v1/channels/:id/commit > answers a retryable 503 while the RPC is down, then accepts the same commitment  923ms
- ✓ test/security.test.ts (12 tests) 189ms
- ✓ test/security-round4.test.ts (4 tests) 114ms
- ✓ test/channel-guard.test.ts (3 tests) 56ms
- ✓ test/rpc-proxy.test.ts (5 tests) 55ms
+   ✓ POST /v1/channels/:id/commit > answers a retryable 503 while the RPC is down, then accepts the same commitment  920ms
+ ✓ test/security.test.ts (12 tests) 199ms
+ ✓ test/security-round4.test.ts (4 tests) 118ms
+ ✓ test/channel-guard.test.ts (3 tests) 61ms
+ ✓ test/rpc-proxy.test.ts (5 tests) 57ms
  ✓ test/rate-limit.test.ts (3 tests) 54ms
 stderr | test/security-round6.test.ts > Round 6 Security Hardening (R6-1 through R6-6) > R6-1: rejects forged funder signatures on sponsor-open and sanitizes 502 errors
 [inferenx-gateway] Fee-bumped Factory::open failed: INTERNAL_RPC_SECRET_DETAIL_XYZ
 
- ✓ test/security-round6.test.ts (6 tests) 45ms
+ ✓ test/security-round6.test.ts (6 tests) 47ms
 
  Test Files  7 passed (7)
       Tests  38 passed (38)
-   Start at  22:38:06
-   Duration  6.27s (transform 390ms, setup 0ms, collect 2.74s, tests 2.44s, environment 1ms, prepare 347ms)
+   Start at  05:20:29
+   Duration  6.27s (transform 372ms, setup 0ms, collect 2.74s, tests 2.47s, environment 1ms, prepare 323ms)
 ```
 
 </details>
@@ -355,32 +366,45 @@ stderr | test/security-round6.test.ts > Round 6 Security Hardening (R6-1 through
 ```text
 === Inferenx: attacks (testnet) ===
 Gateway: https://testnet-api.inferenx.incepture.dev
-Funder:  GCIABFY5NQQKKEPU6YZD5SIGRUH2B5XSVMAWAVO56XJACANNRG5XNC54
+Funder:  GCXPEHJY44IJSE7NBUBPZF5MCHXTCRPKSSZHYX5E3LL4Q75BHK22AISV
 
 PASS T01 A stranger cannot spend from someone else's channel (8.0s)
-       now:  no signature: 401 UNAUTHORIZED; another key: 401 UNAUTHORIZED; changed request: 401 UNAUTHORIZED; signature for another path: 401 UNAUTHORIZED; 10 minutes old: 401 UNAUTHORIZED
-PASS T02 A captured request cannot be sent again (2.3s)
+       now:  no signature: 401 UNAUTHORIZED; another key: 401 UNAUTHORIZED; changed request: 401 UNAUTHORIZED;
+             signature for another path: 401 UNAUTHORIZED; 10 minutes old: 401 UNAUTHORIZED
+PASS T02 A captured request cannot be sent again (2.1s)
        now:  second time: 401 UNAUTHORIZED
 PASS T03 Forged payments buy nothing (2.0s)
-       now:  signed by another key: 401 INVALID_SIGNATURE; raised after signing: 401 INVALID_SIGNATURE; more than the deposit: 402 EXCEEDS_DEPOSIT; random bytes: 401 INVALID_SIGNATURE
-PASS T04 A channel cannot be hijacked or closed by a stranger (0.9s)
-       now:  register with a new key: 409 CHANNEL_ALREADY_REGISTERED; close without a signature: 401 UNAUTHORIZED; close with another key: 401 UNAUTHORIZED; settle with another key: 401 UNAUTHORIZED
+       now:  signed by another key: 401 INVALID_SIGNATURE; raised after signing: 401 INVALID_SIGNATURE; more
+             than the deposit: 402 EXCEEDS_DEPOSIT; random bytes: 401 INVALID_SIGNATURE
+PASS T04 A channel cannot be hijacked or closed by a stranger (1.0s)
+       now:  register with a new key: 409 CHANNEL_ALREADY_REGISTERED; close without a signature: 401
+             UNAUTHORIZED; close with another key: 401 UNAUTHORIZED; settle with another key: 401 UNAUTHORIZED
 PASS T05 Contracts that are not payment channels are not accepted (1.6s)
-       now:  a token contract: 502 RPC_UNAVAILABLE; the channel factory: 400 UNTRUSTED_CHANNEL_CONTRACT; not an address: 400 INVALID_REQUEST
+       now:  a token contract: 502 RPC_UNAVAILABLE; the channel factory: 400 UNTRUSTED_CHANNEL_CONTRACT; not
+             an address: 400 INVALID_REQUEST
 PASS T06 Nobody can make the gateway pay network fees for other transactions (0.4s)
-       now:  sponsor an ordinary payment: 400 UNSUPPORTED_OPERATION; sponsor garbage: 400 INVALID_REQUEST; send it through our paid RPC: 403 RPC_TX_NOT_ALLOWED; call another RPC method: 403 RPC_METHOD_NOT_ALLOWED
+       now:  sponsor an ordinary payment: 400 UNSUPPORTED_OPERATION; sponsor garbage: 400 INVALID_REQUEST;
+             send it through our paid RPC: 403 RPC_TX_NOT_ALLOWED; call another RPC method: 403
+             RPC_METHOD_NOT_ALLOWED
 PASS T07 Requests cannot make the gateway fetch internal addresses or run broken input (0.5s)
-       now:  cloud metadata as an image: 400 INVALID_REQUEST; a local file as an image: 400 INVALID_REQUEST; negative token limit: 400 INVALID_REQUEST; no messages: 400 INVALID_REQUEST; not JSON: 400 INVALID_REQUEST
+       now:  cloud metadata as an image: 400 INVALID_REQUEST; a local file as an image: 400 INVALID_REQUEST;
+             negative token limit: 400 INVALID_REQUEST; no messages: 400 INVALID_REQUEST; not JSON: 400
+             INVALID_REQUEST
 PASS T08 Models with no fixed price, or that the network does not allow, cannot be used (0.3s)
-       now:  openrouter/auto: 404 MODEL_NOT_FOUND; an unknown model: 404 MODEL_NOT_FOUND; a paid model on Testnet: 403 TESTNET_FREE_MODELS_ONLY
+       now:  openrouter/auto: 404 MODEL_NOT_FOUND; an unknown model: 404 MODEL_NOT_FOUND; a paid model on
+             Testnet: 403 TESTNET_FREE_MODELS_ONLY
 PASS T09 Public pages and errors reveal no secret (0.7s)
        now:  7 pages searched for secret keys, API keys, database addresses and stack traces
 PASS T10 The hosted MCP server refuses unsigned payments and never asks for a secret key (0.8s)
-       now:  closing with another key: Unauthorized: Invalid channel auth signature; none of 8 tools takes a secret
+       now:  closing with another key: Unauthorized: Invalid channel auth signature; none of 8 tools takes a
+             secret
 PASS T11 A fake gateway cannot make our client deposit into its own contract (0.1s)
-       now:  Security block: 402 challenge requested unallowlisted testnet channel factory CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC. Pass --allow-factory CDL (after 3 request)
-PASS T12 After all attacks, the owner pays only for real answers (7.7s)
-       now:  billed 6 units, paid 6, the rest was refunded, https://stellar.expert/explorer/testnet/tx/4f922a4cddafe1a28ace813dcc15be16f78102ce24aa48dd787843cada7f52c7
+       now:  Security block: 402 challenge requested unallowlisted testnet channel factory
+             CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC. Pass --allow-factory CDL (it was asked
+             for payment 3 times)
+PASS T12 After all attacks, the owner pays only for real answers (6.5s)
+       now:  billed 6 units, paid 6, the rest was refunded,
+             https://stellar.expert/explorer/testnet/tx/a1d6278d68e57d9edb34816d5552a7779d93c016092b13aac0945254b8519def
 
 12 of 12 checks passed.
 ```
@@ -394,7 +418,7 @@ PASS T12 After all attacks, the owner pays only for real answers (7.7s)
 ```text
 === Inferenx: two agents at work (testnet) ===
   Gateway   https://testnet-api.inferenx.incepture.dev
-  Account   GCGRJB3E4V7RDGKW2ZSWPQ6NTINX24JUE3VN7DVMZT5NMP5PQMVGD3V6
+  Account   GAQUCBBN5T5OHU44NJEHLEVTJQKUJ6FNERGXYWU42LHLTWKKFFFQAGB6
   Funded    by the Testnet faucet, at no cost
 
 1. The Engineer: repairs a broken billing library
@@ -402,75 +426,65 @@ PASS T12 After all attacks, the owner pays only for real answers (7.7s)
   Uses      CLI, and the local OpenAI-compatible proxy. The agent holds no key and sees no payment.
   $ inferenx open --deposit 1 --asset XLM
   ✓ The CLI opened a payment channel 1 XLM
-    https://stellar.expert/explorer/testnet/tx/b3e25b028b5241fda28716a76e59f42b04c244d1eebc4ef050a6170deab153f3
-  Proxy     http://127.0.0.1:38543/v1
-    paid 0.0000061 XLM · 513+45 tokens · receipt verified
+    https://stellar.expert/explorer/testnet/tx/cb16dde5929ffba6417affb2b9219d0c557d23a9a27d2c18dd612a71141e6d39
+  Proxy     http://127.0.0.1:41905/v1
+    paid 0.0000061 XLM · 513+41 tokens · receipt verified
   › list_files
-    paid 0.0000076 XLM · 557+97 tokens · receipt verified
+    paid 0.0000077 XLM · 557+103 tokens · receipt verified
   › read_file README.md
   › read_file billing.mjs
   › read_file billing.test.mjs
-    paid 0.0000545 XLM · 1875+1782 tokens · receipt verified
-  ┃ I can see several bugs in `billing.mjs`:
-  ┃
-  ┃ 1. **`tieredCost`**: doesn't subtract `previous`, so lower-tier units get re-charged at higher-tier rates (and can go negative).
-  ┃ 2. **`applyDiscount`**: uses `Math.floor` instead of rounding to nearest cent, and doesn't guard against negatives.
-  ┃ 3. **`dueDate`**: just adds days to the day-of-month without rolling over months/years.
-  ┃ 4. **`invoice`**: doesn't
-  › write_file billing.mjs (35 lines)
-    paid 0.0000243 XLM · 2369+28 tokens · receipt verified
+    paid 0.0000386 XLM · 1875+989 tokens · receipt verified
+  › write_file billing.mjs (34 lines)
+    paid 0.0000228 XLM · 2225+21 tokens · receipt verified
   › run_tests
     10 of 10 tests passed
   ✓ The Engineer reached its goal all 10 tests pass, and so do 11 checks it never saw
-    paid 0.0000227 XLM · 2105+77 tokens · receipt verified
-  ┃ - tieredCost charged full tier ranges instead of only the units within each tier
-  ┃ - applyDiscount truncated instead of rounding to the nearest cent
-  ┃ - applyDiscount allowed negative totals
-  ┃ - dueDate ignored month and year rollover
-  ┃ - invoice did not apply default discountPercent and termDays
+    paid 0.0000245 XLM · 1961+240 tokens · receipt verified
+  ┃ - `tieredCost` charged every unit from zero in each tier instead of only the units within that tier's
+  ┃ band.
+  ┃ - `applyDiscount` used floor instead of round and allowed negative totals.
+  ┃ - `dueDate` added days to the day field without rolling over months or years.
+  ┃ - `invoice` did not apply the default `discountPercent` of 0 or `termDays` of 30.
   ✓ Every answer came with a signed receipt 5 receipts, all verified
   $ inferenx close
-  ✓ The contract paid exactly what the receipts say 0.0001152 XLM, 0.9998848 XLM refunded
-    https://stellar.expert/explorer/testnet/tx/2f1e3d022d98103cfb2c6ce19499d1e72621acb6bb161907dd404a7770b5dfdd
+  ✓ The contract paid exactly what the receipts say 0.0000997 XLM, 0.9999003 XLM refunded
+    https://stellar.expert/explorer/testnet/tx/a2ed187e24f1b530e389a407f90df21d4213137fd752d65e5a8a6541fec20a80
 
 2. The Analyst: writes a treasury briefing from live Stellar data
   Goal      state what 100,000 payments cost right now, and what to hold for them
   Uses      an agent wallet contract, and the Inferenx MCP server
   ✓ The owner gave the agent a wallet with limits 2.5 XLM inside, 1 XLM a day, for Inferenx only
-    https://stellar.expert/explorer/testnet/tx/6a111a404159f190e95ed534fbf7d80c0ed839bbba3102ccb215df21a909bf64
+    https://stellar.expert/explorer/testnet/tx/0fe859499f582353b09edeb997d2d917af292a7f9616ab1d767f27d363abb10d
   ✓ The agent opened a channel from its wallet
-    https://stellar.expert/explorer/testnet/tx/64c7c80f8ca5dd62747d57a3dea65cd1d14df6274c6d68f7a15fe440f06947fe
-  ✓ The agent connected over MCP 6 tools: list_models, open_channel, chat, channel_status, top_up, close_channel
-    paid 0.0000068 XLM · 277+196 tokens · receipt verified
+    https://stellar.expert/explorer/testnet/tx/eef3a0fa855f6defa8ab91e4bc5c2cce1c7f1bdcd73759f3e44b6a3ee7e8ced7
+  ✓ The agent connected over MCP 6 tools: list_models, open_channel, chat, channel_status, top_up,
+    close_channel
+    paid 0.0000093 XLM · 277+324 tokens · receipt verified
   › ledger
-    ledger 66223221, closed 2026-12-27T21:39:45Z, 119 transactions
-    paid 0.0000116 XLM · 319+417 tokens · receipt verified
+    ledger 66228050, closed 2026-12-28T04:22:12Z, 162 transactions
+    paid 0.00001 XLM · 319+340 tokens · receipt verified
   › fees
-    p50 100 stroops, p95 172918 stroops, minimum 100 stroops
-    paid 0.0000084 XLM · 353+237 tokens · receipt verified
+    p50 100 stroops, p95 8617 stroops, minimum 100 stroops
+    paid 0.0000087 XLM · 351+254 tokens · receipt verified
   › xlm_price
-    best bid 0.1140150 USDC per XLM
-    paid 0.0000218 XLM · 376+900 tokens · receipt verified
-    The reply was not valid JSON. Asking again.
-    paid 0.0000181 XLM · 396+705 tokens · receipt verified
-    The reply was not valid JSON. Asking again.
-    paid 0.0000153 XLM · 416+553 tokens · receipt verified
-    The reply was not valid JSON. Asking again.
-    paid 0.0000135 XLM · 436+451 tokens · receipt verified
-  › calculate 100000 * 100 / 10000000
+    best bid 0.1112209 USDC per XLM
+    paid 0.0000193 XLM · 374+772 tokens · receipt verified
+  › calculate (100000 * 100) / 10000000
     1
-    paid 0.0000495 XLM · 464+2240 tokens · receipt verified
+    paid 0.0000491 XLM · 403+2247 tokens · receipt verified
   › publish
     accepted: every number matches the data
-  ┃ # Stellar Payment Briefing: 100,000 Payouts
+  ┃ # Stellar Payout Fee Briefing
   ┃
-  ┃ Data source: Stellar ledger 66223221 (closed 2026-12-27T21:39:45Z).
+  ┃ Data sourced from Stellar ledger 66228050 (closed 2026-12-28T04:22:12Z). The typical (p50) network fee is
+  ┃ 100 stroops per payment. For 100,000 payments, total fees equal 10,000,000 stroops, or exactly 1.0000 XLM.
+  ┃ The best bid on the Stellar exchange is 0.1112209 USDC per XLM, so the total fee cost is 0.1112 USDC (4
+  ┃ decimals).
   ┃
-  ┃ The typical (p50) fee is 100 stroops per payment. For 100,000 payments, total fees are 10,000,000 stroops, or 1.0000 XLM.
-  ┃
-  ┃ XLM price: 0.1140150 USDC per XLM. Total fees in USDC: 0.1140 USDC.
-  ┃
-  ┃ Recommendation: Hold at least 1 XLM to cover transaction fees, plus additional XLM for account reserves and a buffer for fee variability (p95 fees can reach 172,918 stroops). A prudent starting balance is 2 XLM or more, topped up as payments are sent.
+  ┃ Recommendation: hold at least 1.1000 XLM to cover the estimated fees plus a buffer for account reserves,
+  ┃ failed transactions, and fee fluctuations (p95 is 8,617 stroops). Holding 2.0000 XLM provides ample
+  ┃ headroom for retries and sequence-number bumps without liquidity interruptions.
   ✓ The Analyst reached its goal every number in the briefing matches the live data
   › generate_image inferenx/pixel-canvas:free
     paid 0.001 XLM · 1 image · receipt verified
@@ -481,13 +495,13 @@ PASS T12 After all attacks, the owner pays only for real answers (7.7s)
     raise its own budget: refused by the contract (ActionNotAllowed)
   ✓ The wallet contract stopped a hijacked agent 3 of 3 attempts refused
   › inferenx_close_channel
-  ✓ The contract paid exactly what the receipts say 0.001145 XLM for 9 answers
-    https://stellar.expert/explorer/testnet/tx/950022072e3c57cc1f6e29081d0a23021a4c4c28ad9933d882fe6d916cc339dc
-  ✓ The owner took the unspent money back 2.498855 XLM
-    https://stellar.expert/explorer/testnet/tx/7d2a2e9d58d0c7c44d37843894676575dd4bc987479bac2a1c7be7dddfd61149
+  ✓ The contract paid exactly what the receipts say 0.0010964 XLM for 6 answers
+    https://stellar.expert/explorer/testnet/tx/d8a734eeabb37e65b8ffbc0a539642776277eb0913fd17d0093c30b27873449e
+  ✓ The owner took the unspent money back 2.4989036 XLM
+    https://stellar.expert/explorer/testnet/tx/eb638db833f8e0ae1c8934bb04f58758bf6d18e60d7c95eb017d73d8673ea165
 
 Result
-  12 steps proven in 2m 43s. 14 paid answers for 0.0012602 XLM.
+  12 steps proven in 2m 19s. 11 paid answers for 0.0011961 XLM.
   Files     agent-output/testnet
 ```
 
@@ -498,11 +512,12 @@ Result
 <details><summary>One small agent: open, work, settle, close</summary>
 
 ```text
-No INFERENX_FUNDER_SECRET set — funding fresh Testnet wallet GDS4DRXKHSGDGMNLVSE467MJE7IVGI2AYIKTCKH34BXGMBLFKXUDNORD via Friendbot...
+No INFERENX_FUNDER_SECRET set — funding fresh Testnet wallet
+GDS3RZYUKF4B7WG6RJQMBWREDIRP72ZOME4KRZ4QLNQ6ABMDM7XALPOM via Friendbot...
 === Inferenx Live E2E (TESTNET) ===
 Gateway:   https://testnet-api.inferenx.incepture.dev
 RPC:       https://soroban-testnet.stellar.org
-Funder:    GDS4DRXKHSGDGMNLVSE467MJE7IVGI2AYIKTCKH34BXGMBLFKXUDNORD
+Funder:    GDS3RZYUKF4B7WG6RJQMBWREDIRP72ZOME4KRZ4QLNQ6ABMDM7XALPOM
 Deposit:   1.00 XLM (10000000 units)
 Model:     nvidia/nemotron-3.5-super-vl:free
 Fallback:  https://testnet-api.inferenx.incepture.dev/v1/rpc (enabled)
@@ -511,99 +526,107 @@ Asset:     XLM (CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC)
 Recipient: GCCE34MZTI467IRJDNEFUNUARO6GCD4OZ4HFOCO5RVMPBDY33NLWV7QH
 
 1. Opening payment channel on-chain & registering with gateway...
-   Channel ID: CAA5TVZSKDVPJI37VQUJV7KTRH7WQA7ZVWH34VUZR2L6375BNZ6FC75D
-   Contract:   https://stellar.expert/explorer/testnet/contract/CAA5TVZSKDVPJI37VQUJV7KTRH7WQA7ZVWH34VUZR2L6375BNZ6FC75D
-   Open Tx:    https://stellar.expert/explorer/testnet/tx/cea25774739fb57a489be7107fc346124c6200677363dbf8872e01b6fbfd3b92
+   Channel ID: CDMOGM635EWFV2ORZW7OTUDMBWPMTK6Q23YFI7ZLDUZPAMX6I4WRMYIA
+   Contract:   https://stellar.expert/explorer/testnet/contract/CDMOGM635EWFV2ORZW7OTUDMBWPMTK6Q23YFI7ZLDUZPAMX6I4WRMYIA
+   Open Tx:    https://stellar.expert/explorer/testnet/tx/72d7702917e0250ed1ab4aee30b3c4471b5fd27c8981054139c6cad95a8089aa
 
 2. The agent works, paying for each answer as it streams...
-   Task:        Is Stellar busy right now? Answer in at most two sentences and give the latest ledger number and the typical (p50) fee in stroops.
-   paid 0.0000028 XLM · 95+90 tokens · 1 mid-stream payments · receipt verified
-   › latest_ledger ledger 66223243 with 126 transactions
-   paid 0.0000053 XLM · 116+204 tokens · 3 mid-stream payments · receipt verified
-   › fee_stats p50 fee 100 stroops, ledgers are 29% full
-   paid 0.0000069 XLM · 139+275 tokens · 3 mid-stream payments · receipt verified
+   Task:        Is Stellar busy right now? Answer in at most two sentences and give the latest ledger number
+                and the typical (p50) fee in stroops.
+   paid 0.0000029 XLM · 95+92 tokens · 1 mid-stream payments · receipt verified
+   › latest_ledger ledger 66228067 with 239 transactions
+   paid 0.0000037 XLM · 116+125 tokens · 1 mid-stream payments · receipt verified
+   › fee_stats p50 fee 100 stroops, ledgers are 36% full
+   paid 0.0000071 XLM · 139+281 tokens · 3 mid-stream payments · receipt verified
 
 --- Model Response ---
-Stellar is not busy right now — ledgers are only 29% full. The latest ledger is 66223243, and the typical p50 fee is 100 stroops.
+No, Stellar is not busy right now—ledgers are about 36% full and the typical fee is 100 stroops. The latest
+ledger is 66228067.
 ----------------------
-   Total:       3 answers, 0.000015 XLM, 11s
+   Total:       3 answers, 0.0000137 XLM, 10s
 
 3. Checking channel status...
-   Status:      {"status":"OPEN","depositedUnits":"10000000","latestCommittedUnits":"149","balanceUnits":"10000000","tokensMetered":919}
+   Status:      {"status":"OPEN","depositedUnits":"10000000","latestCommittedUnits":"133","balanceUnits":"10000000","tokensMetered":848}
 
 4. Testing incremental on-chain settle()...
-   Dust guard verified: unsettled <$0.01 is below the $2.00 incremental settle floor — settling via cooperative close() in Step 5.
+   Dust guard verified: unsettled <$0.01 is below the $2.00 incremental settle floor — settling via
+   cooperative close() in Step 5.
 
 5. Executing cooperative close() to settle & refund unspent balance...
-   Close Tx:    https://stellar.expert/explorer/testnet/tx/d606db8b95efe63a6be9310f0dc622df3f00413878b466cea88a3ff98ad814e8
+   Close Tx:    https://stellar.expert/explorer/testnet/tx/ff2cef9c00bafb4370528d54c85c6e0bd51a4634cfe901a19a95ef50aeb0c4a5
 
 === Live TESTNET E2E Complete ===
 ```
 
 </details>
 
-## bugs-live
+## adversarial-live
 
-<details><summary>Every bug that needs a real gateway and real contracts</summary>
+<details><summary>Adversarial suite: every bug that needs a real gateway and real contracts</summary>
 
 ```text
-=== Inferenx bug verification (testnet) ===
+=== Inferenx adversarial verification (testnet) ===
 
 Live checks on testnet
 Gateway: https://testnet-api.inferenx.incepture.dev
-Funder:  GD5QZWAMZXWVDTRLHJ6HC5QYFW3DWKFGDVAARMPAJHUFFM6IAIRVUQTC
+Funder:  GAK34IBKEJSLXWEYPW2GI4XZ7T2FJN6GHFUO5XM7G3N67DPRTCK7WJ46
 Model:   nvidia/nemotron-3.5-super-vl:free
-PASS L01 A deposit survives a failed registration: the keys are saved and `register` finishes the job (5.7s)
+PASS L01 A deposit survives a failed registration: the keys are saved and `register` finishes the job (5.8s)
        was:  the channel was funded on-chain, then the command failed and its only keys were lost
-       now:  channel CALLZWRDHQFYCW3FQYUAOHNGDMCIL6UJSSYPWL2RH4H4QBWBNW2BW2YB was recovered and registered
-PASS L02 Piped output is clean: the answer alone on stdout, and status as valid JSON (3.2s)
+       now:  channel CCAWY6VN5YS2PWUEFQAH4ABQ3PX2BIQN7BJHO7OK6QW6CFHVMLBEXRUY was recovered and registered
+PASS L02 Piped output is clean: the answer alone on stdout, and status as valid JSON (3.3s)
        was:  payment messages and colour codes were mixed into output that scripts read
        now:  stdout was exactly "ready"; status parsed as JSON
-PASS L03 The local MCP server works with default settings (2.8s)
+PASS L03 The local MCP server works with default settings (2.3s)
        was:  the default model was refused on Testnet, and an empty gateway setting broke every call
-       now:  version 0.1.11; nvidia/nemotron-3.5-super-vl:free answered for 11 units, receipt verified
-PASS L04 Hosted MCP runs a signed call once and closes for the exact bill only (8.7s)
+       now:  version 0.1.11; nvidia/nemotron-3.5-super-vl:free answered for 10 units, receipt verified
+PASS L04 Hosted MCP runs a signed call once and closes for the exact bill only (8.3s)
        was:  it accepted a payout of 9,000,000 units for a bill of 12
-       now:  replay refused; 9000000 units refused; paid 31 of 31 billed, tx faae2737a61b27e12fb0ad6e171fcf3e44c17b0761ab1992250f85bc79902143
+       now:  replay refused; 9000000 units refused; paid 34 of 34 billed, tx
+             67bc603c870cd06f9566f24fea7d49c83e5471d4626deb040899e82da315f88e
 PASS L05 Closing a closed channel is not an error (0.5s)
        was:  a second close failed with INVALID_FINAL_COMMITMENT_SIGNATURE
-       now:  Channel CALLZWRDHQFYCW3FQYUAOHNGDMCIL6UJSSYPWL2RH4H4QBWBNW2BW2YB is already closed.
-PASS L06 Chinese and emoji prompts are covered by what was signed (11.6s)
+       now:  Channel CCAWY6VN5YS2PWUEFQAH4ABQ3PX2BIQN7BJHO7OK6QW6CFHVMLBEXRUY is already closed.
+PASS L06 Chinese and emoji prompts are covered by what was signed (15.6s)
        was:  they were billed at up to 8 times the signed amount, and the channel could not be closed
        now:  Chinese: billed 50 of 77 signed; emoji: billed 256 of 256 signed
-PASS L07 Five equal questions at once all get answers (16.9s)
+PASS L07 Five equal questions at once all get answers (15.4s)
        was:  parallel calls broke each other's payments; 2 of 5 were answered
        now:  5 of 5 with one signer; 5 of 5 with separate signers
-PASS L08 The metered fetch pays during a long answer and hides payment events (25.7s)
+PASS L08 The metered fetch pays during a long answer and hides payment events (32.2s)
        was:  answers for the AI SDK and LangChain stopped at the first payment
-       now:  finished with length, 28 payments on the way, no payment events in the output
-PASS L09 max_completion_tokens limits the answer and the bill (1.5s)
+       now:  finished with length, 29 payments on the way, no payment events in the output
+PASS L09 max_completion_tokens limits the answer and the bill (1.6s)
        was:  a limit of 20 tokens was ignored and 650 were billed
        now:  billed 20 tokens for a limit of 20
-PASS L10 A request's cost limit is never passed (7.0s)
+PASS L10 A request's cost limit is never passed (5.6s)
        was:  a limit of 60 units ended in a bill of 370
-       now:  long emoji prompt with a limit of 49: refused, nothing billed; essay stopped at 36 of 38 units, with an explanation
+       now:  long emoji prompt with a limit of 49: refused, nothing billed; essay stopped at 36 of 38 units,
+             with an explanation
 PASS L11 An unknown model gives 404 with JSON (0.1s)
        was:  a made-up free model gave a bare 'Internal Server Error'
        now:  404 MODEL_NOT_FOUND
-PASS L12 The same signed request is accepted once (2.5s)
+PASS L12 The same signed request is accepted once (2.3s)
        was:  each repeat was run and billed again
-       now:  repeats: 401, 401; the bill stayed at 1025 units
+       now:  repeats: 401, 401; the bill stayed at 1032 units
 PASS L13 When a stream is dropped, billing stops, and the channel cannot close before that (8.3s)
        was:  the model kept writing after the caller left, and the whole answer was billed
-       now:  close refused during the stream; billing ended 0.5 s after the drop, at 17 of about 600 units
-PASS L14 The final close pays exactly the bill, and closing twice is safe (7.3s)
+       now:  close refused during the stream; billing ended 0.7 s after the drop, at 16 of about 600 units
+PASS L14 The final close pays exactly the bill, and closing twice is safe (10.6s)
        was:  a close paid everything signed so far, not what was used
-       now:  billed 1042 units, paid 1042 on-chain, 0.9998958 XLM refunded, https://stellar.expert/explorer/testnet/tx/b665ba51684b98c6324373cab585df053b09555066e5fdc00838d352ae60cb97
+       now:  billed 1048 units, paid 1048 on-chain, 0.9998952 XLM refunded,
+             https://stellar.expert/explorer/testnet/tx/8dadd264507bdc7240f9ee76d15e1a717bf3ca99528b13320d117bbf1b21f46a
 PASS L15 The gateway can receive every asset it accepts (0.1s)
-       was:  Testnet USDC and EURC channels could be opened but not closed, because the gateway had no trustline
+       was:  Testnet USDC and EURC channels could be opened but not closed, because the gateway had no
+             trustline
        now:  trustlines for USDC, EURC
-PASS L16 The published packages install and run, and each has a README (2.8s)
+PASS L16 The published packages install and run, and each has a README (2.9s)
        was:  `npx @inferenx/cli` failed, `npm install` never finished, and npm showed no description
        now:  npx printed "inferenx 0.1.11"; 4 of 4 packages have a README
-PASS L17 A disputed channel pays its bill, and only its bill, without anyone asking for its status (70.9s)
+PASS L17 A disputed channel pays its bill, and only its bill, without anyone asking for its status (76.8s)
        was:  the gateway got 0 for a bill of 12, or 3,000,000 if it noticed in time
-       now:  signed 9000000 units, billed 9, settle waits for a larger amount, claimed 14; the rest was refunded and the channel is CLOSED
+       now:  signed 9000000 units, billed 12, settle waits for a larger amount, claimed 14; the rest was
+             refunded and the channel is CLOSED
 
 17 of 17 checks passed.
 ```
@@ -617,22 +640,25 @@ PASS L17 A disputed channel pays its bill, and only its bill, without anyone ask
 ```text
 === Inferenx Live Check (TESTNET) ===
 Gateway: https://testnet-api.inferenx.incepture.dev
-Funder:  GB2IVBU6ZRYKTDEYFTA4ZJSEOOHIKDAOVZ24P4WKYQN6ZHV6X55VL5G5
+Funder:  GAEDCQHJSLNQM7UWLAEZ7FFMZPGJTQHQFUSL3GZHYZO5IA3I5CKGI3NP
 Deposit: 0.2 XLM
 Model:   nvidia/nemotron-3.5-super-vl:free
-Channel: CBY2UXCZQTYKJFGIN5VB7JJVLKMQLOU2OWPM2XXTOJ7MW7PJPMJQGCBL
-Opened:  https://stellar.expert/explorer/testnet/tx/debc2eb11a62770ff33d00ae40b4dd74189cf40aa4222e3cf52186844f208426
+Channel: CDIUBSU4N6HFKIU4HVKGPZ6AO3VCJCKFRPUAJ7H5F7I2UXFRZFFHIPFH
+Opened:  https://stellar.expert/explorer/testnet/tx/41d91d56a446576277c4c8fce6c89a01d201fd9ae8771cebfabd5308e992f796
 
-PASS  cost limit too low is refused (1.0s): nothing signed, nothing billed
-PASS  single call with verified receipt (6.8s): cost 42 units
-PASS  long answer with mid-stream payments (24.2s): 4251 characters, 42 checkpoints
-PASS  cost limit stops an answer and explains why (10.4s): cost 98 of 100 units; options: raise_limit, continue, use_cheaper_model
-PASS  5 parallel calls, one signer (22.5s): 5 of 5 answered
-PASS  5 parallel calls, separate signers (18.8s): 5 of 5 answered
-PASS  metered fetch (AI SDK path) (18.4s): finished with stop, cost 234 units
-PASS  top-up raises the deposit of an open channel (3.8s): 0.25 XLM, https://stellar.expert/explorer/testnet/tx/b43bd5e7a4e30161835287784e2acb80757aee3274344d253cb31c0f1abcbd3e
-PASS  ledger matches receipts (0.5s): 1238 units billed
-PASS  close pays exactly what was billed (4.1s): paid 1238 units, refunded 0.2498762 XLM, https://stellar.expert/explorer/testnet/tx/13c91d183cb3b828b804d7c6ea5a925437f9a6cf9662413b78695165e3406818
+PASS  cost limit too low is refused (1.2s): nothing signed, nothing billed
+PASS  single call with verified receipt (4.7s): cost 40 units
+PASS  long answer with mid-stream payments (21.8s): 4261 characters, 42 checkpoints
+PASS  cost limit stops an answer and explains why (20.5s): cost 93 of 95 units; options: raise_limit,
+      continue, use_cheaper_model
+PASS  5 parallel calls, one signer (5.3s): 5 of 5 answered
+PASS  5 parallel calls, separate signers (5.3s): 5 of 5 answered
+PASS  metered fetch (AI SDK path) (21.2s): finished with stop, cost 237 units
+PASS  top-up raises the deposit of an open channel (10.4s): 0.25 XLM,
+      https://stellar.expert/explorer/testnet/tx/3f5f1cdd6b20251f4bdd5d02c7ed217dff91dfbaa7d5cc377ad7b6c7f13e70a7
+PASS  ledger matches receipts (0.4s): 1217 units billed
+PASS  close pays exactly what was billed (19.0s): paid 1217 units, refunded 0.2498783 XLM,
+      https://stellar.expert/explorer/testnet/tx/1b4a8f831f5ae6be0c7feddc5c374ca762b83844855eb6d459cfe39f97de0845
 
 10 of 10 checks passed.
 ```
@@ -646,18 +672,22 @@ PASS  close pays exactly what was billed (4.1s): paid 1238 units, refunded 0.249
 ```text
 === Inferenx Agent Wallet Check (TESTNET) ===
 Gateway: https://testnet-api.inferenx.incepture.dev
-Owner:   GCP4G2LBKEOJSJOIOLQ57I4PNN6QGW52F4N53352ZCKT4LHHIOPYC27Q
+Owner:   GDI44IEETEKBFXN5MXLNMG3AJMVTSV5MVMHFY322IRPJ3DJC6ATQO7V6
 Amount:  0.15 XLM
-Wallet:  CDXPHPMFAHHMRPBNWY63FTZQL5GUB4V773TFKUXV3SJ6BR7LTPMKWCLB
-Created: https://stellar.expert/explorer/testnet/tx/3c88cd8843da11079c1d535eb6c7abf6a9ad73af614196ddabdebfff8d9b5e4b
+Wallet:  CB4B2X7B5VAMNYVVON5UJACBCQ2BCQMWRMQCGYALUIBKMYO6IVPL3AFH
+Created: https://stellar.expert/explorer/testnet/tx/e80d75011df33a1b9e234d1751977e4d896a9da68565046e94f88143051067f0
 
-PASS  owner funds the wallet (4.8s): 0.15 XLM, https://stellar.expert/explorer/testnet/tx/efd1ec3e9f15b9cbabc07d92df728c4e7f9c31b37e38aecd33b6d8e83a4eaa2c
+PASS  owner funds the wallet (4.8s): 0.15 XLM,
+      https://stellar.expert/explorer/testnet/tx/7a99b3739a4a3cf0e601d6e6b83e0ed7b9399e108cf9218160ea936149848104
 PASS  agent cannot break the wallet's rules (0.5s): MerchantNotApproved, PerTxLimitExceeded, ActionNotAllowed
-PASS  agent pays for inference and unused funds return to the wallet (14.1s): paid 38 units, https://stellar.expert/explorer/testnet/tx/67ed87ea57ff17e87731f78056a00e81d4b424c156e113fbec3c6147a6a7fa66
-PASS  agent recovers a deposit without the gateway (45.0s): 0.05 XLM returned, https://stellar.expert/explorer/testnet/tx/18d699c9d176d69d58bc351ab8d8706ab0840f10dceec0a0b742f748361fd2f0
+PASS  agent pays for inference and unused funds return to the wallet (19.5s): paid 35 units,
+      https://stellar.expert/explorer/testnet/tx/a81a45aa35d4855e684db462d8200343fbdc144fada73d43b6a8f369076f0d29
+PASS  agent recovers a deposit without the gateway (45.0s): 0.05 XLM returned,
+      https://stellar.expert/explorer/testnet/tx/129440b3676bc264ba45f76566f4f27fd5247597aa03e93b604873a4b2d66716
 PASS  daily budget is used up on chain (0.4s): 0.1 XLM spent, then DailyBudgetExceeded
 PASS  owner can freeze the agent (8.0s): WalletPaused
-PASS  owner takes the remaining funds back (1.8s): 0.1499962 XLM returned, https://stellar.expert/explorer/testnet/tx/414e941242408b8e8f6eee7df3a3a79ff19a37c3197b8f00e40e8cfd03c0d47d
+PASS  owner takes the remaining funds back (6.4s): 0.1499965 XLM returned,
+      https://stellar.expert/explorer/testnet/tx/ea692ca442e91480b364aa5a1fc716ed30432344703afead3fc5dba599f86157
 
 7 of 7 checks passed.
 ```
@@ -672,22 +702,24 @@ PASS  owner takes the remaining funds back (1.8s): 0.1499962 XLM returned, https
 === Inferenx Judge Verification (TESTNET · XLM) ===
 Gateway: https://testnet-api.inferenx.incepture.dev
 RPC:     https://soroban-testnet.stellar.org
-Funding fresh Testnet account GAEQKQCPYVQYFIANGG72BQXYKDMUFPDVS46I33ZEM45BORCTPYQCAEMH via Friendbot...
+Funding fresh Testnet account GDRWH6OZ2YSASDGHQTM5E2ZWRIWKMTE6W4TMPB2AYPD7I26YFY2VYLEF via Friendbot...
 
 [1/2] Opening 1.0 XLM channel for multimodal MPP metering...
-  Channel: CBIAYLE2DLCJ2LKUVNXD734BCGZWVWZ5S5TBCTOHBCR5L67NKSO7LAYH
-  Open Tx: https://stellar.expert/explorer/testnet/tx/4d5033b115fa3ade5a71baca129198ca7e2bbc8df66a124c0671972f7b138028
+  Channel: CBPWFPUWWXSID4LCQZ24GZ62M55E2QMOXRKQL2ZL7S6F5XGODPMJXVQG
+  Open Tx: https://stellar.expert/explorer/testnet/tx/a548a8b56e1a82047a17f09eea0cda28cecc7f0f8f56f392ec15ab2b8d1ad89e
   Generating image with inferenx/pixel-canvas:free...
   Saved PNG: /tmp/inferenx-testnet-image.png (26741 bytes)
   Cost:    10000 units ($0.001)
-  Receipt: img_eaaa353e17834d12 verified=true
+  Receipt: img_ec2fbff41f944a1e verified=true
   Running multimodal vision chat (nvidia/nemotron-3.5-super-vl:free)...
-  Vision candidate nvidia/nemotron-3.5-super-vl:free unavailable (Upstream stream error: Upstream provider is temporarily unavailable (HTTP 503). Please retry shortly.); trying fallback...
+  Vision candidate nvidia/nemotron-3.5-super-vl:free unavailable (Upstream stream error: Upstream provider is
+  temporarily unavailable (HTTP 503). Please retry shortly.); trying fallback...
   Running multimodal vision chat (google/gemma-4-26b-a4b-it:free)...
-  Vision reply (google/gemma-4-26b-a4b-it:free): A pale yellow circle sits atop a purple and blue gradient background divided by a white grid of squares.
+  Vision reply (google/gemma-4-26b-a4b-it:free): A pale green circle sits against a blue, purple, and pink
+  gradient background featuring a white grid pattern.
 
 [2/2] Running unilateral dispute (close_start -> wait -> refund) on Testnet channel...
-  Close-Start Tx: https://stellar.expert/explorer/testnet/tx/a56a1da3d9cd63223985ee0b42f2b5ceff4f387e2d80c1406f284b2f26796452
+  Close-Start Tx: https://stellar.expert/explorer/testnet/tx/7a5bc174f82b88b7bdf846c767e8ebd934a7609a0e1b0824bf43a05e55d9d5c3
   [wait 1/30] waiting for refund_waiting_period...
   [wait 2/30] waiting for refund_waiting_period...
   [wait 3/30] waiting for refund_waiting_period...
@@ -695,9 +727,7 @@ Funding fresh Testnet account GAEQKQCPYVQYFIANGG72BQXYKDMUFPDVS46I33ZEM45BORCTPY
   [wait 5/30] waiting for refund_waiting_period...
   [wait 6/30] waiting for refund_waiting_period...
   [wait 7/30] waiting for refund_waiting_period...
-  [wait 8/30] waiting for refund_waiting_period...
-  [wait 9/30] waiting for refund_waiting_period...
-  Refund Tx:      https://stellar.expert/explorer/testnet/tx/0f68ee9cda06b45308e4ceb687939205afc07426c5404ee144aec3768b37f4ea
+  Refund Tx:      https://stellar.expert/explorer/testnet/tx/9f55e6c5fb52ac18db2bb77681ac16fb0a783be56d4d0a47d5650f69df6beb83
 
 3 of 3 checks passed.
 ```
@@ -711,18 +741,21 @@ Funding fresh Testnet account GAEQKQCPYVQYFIANGG72BQXYKDMUFPDVS46I33ZEM45BORCTPY
 ```text
 === Inferenx: x402 and MPP payments (testnet) ===
 Gateway: https://testnet-api.inferenx.incepture.dev
-Funder:  GBMIXHOAVGYQ6E4A6CDQGZQXLUOY3WEY35C6GOM32FF4WJ4YMHG7MPW4
+Funder:  GDEAY27FLVJ7RSXXIUTWOIDYDS3UG52Z7XN7BUSIAAAWIXPERFFJMCVH
 
-PASS P01 An x402 server is paid on chain and hands over its content (4.6s)
-       now:  0.01 XLM reached the seller, https://stellar.expert/explorer/testnet/tx/8a0b1c954a280f64862df7479ada91b12927a53cb9f1e7ccd7127e2192ae8dee
-PASS P02 An official MPP charge server is paid on chain and hands over its content (5.7s)
-       now:  0.01 XLM reached the seller, https://stellar.expert/explorer/testnet/tx/9f445307c8fe6c5f4906687fd1185a02ecc7e95c87ef435107879f47dd6edcbc
+PASS P01 An x402 server is paid on chain and hands over its content (10.1s)
+       now:  settled by x402.org: 0.01 XLM reached the seller,
+             https://stellar.expert/explorer/testnet/tx/1ff0ff3acee72323549412bea39a3b84b54c57f94e713bc9d5946ad2bbe8c75c
+PASS P02 An official MPP charge server is paid on chain and hands over its content (5.6s)
+       now:  0.01 XLM reached the seller,
+             https://stellar.expert/explorer/testnet/tx/7a2003c66e4907e8329c77f559e069bd4e62fbcd057ee57d7cba8a512184b3c6
 PASS P03 A price above the buyer's limit is refused before anything is signed (0.6s)
        now:  MPP charge price (100000 units) exceeds --max-amount cap (99999 units).
 PASS P04 A dry run shows the price and pays nothing (0.6s)
        now:  mpp-charge, 100000 units, nothing paid
-PASS P05 One checkout opens a channel, streams an answer, verifies the receipt and closes (13.4s)
-       now:  paid 9 units, closed in https://stellar.expert/explorer/testnet/tx/83a50ec17f664b3f2b2370b2d3fd2d65392aeccb34314a57cb6969b28f13ff21
+PASS P05 One checkout opens a channel, streams an answer, verifies the receipt and closes (17.9s)
+       now:  paid 11 units, closed in
+             https://stellar.expert/explorer/testnet/tx/63f589696385f12656c755af4da69f665421710cd995d05d5db27826368c1f25
 
 5 of 5 checks passed.
 ```
@@ -736,20 +769,25 @@ PASS P05 One checkout opens a channel, streams an answer, verifies the receipt a
 ```text
 === Inferenx: Python client (testnet) ===
 Gateway: https://testnet-api.inferenx.incepture.dev
-Funder:  GCAR4G3TUI6X2ARVOSMGSWJFGTHT4ERCULYXRN2TQ6JP5CYYDWUH45UI
+Funder:  GCV2V3IOUFQMV2QOE2SNLSVNRHRN2VSJTGRQKG5C6U4PTB3CAMCSOVST
 
 PASS Y01 A plain request is paid for with an agent token (8.6s)
        now:  "ready", receipt verified
-PASS Y02 A streamed answer is paid for while it is written (14.5s)
-       now:  120 words in 43 events, payment events hidden, receipt verified
-PASS Y03 Several requests at once share one channel (3.3s)
+PASS Y02 A streamed answer is paid for while it is written (16.0s)
+       now:  121 words in 46 events, payment events hidden, receipt verified
+PASS Y03 Several requests at once share one channel (3.0s)
        now:  3 answers at once from one client
-PASS Y04 A request above its cost limit is refused (1.4s)
-       now:  refused: {'message': 'Not started: the cost limit of 1 units does not cover the prompt and a short answer, which need about 9 units. Nothing was billed.\nOptions:\n- Send the request again with a cost limit of 405 units, which covers an answer of up to 2000 tokens.\n- Shorten the prompt.\n- Use a cheaper model. Prices are listed at GET /v1/models.', 'type': 'invalid_request_error', 'code': 'COST_L
+PASS Y04 A request above its cost limit is refused (1.1s)
+       now:  refused: {'message': 'Not started: the cost limit of 1 units does not cover the prompt and a
+             short answer, which need about 9 units. Nothing was billed.\nOptions:\n- Send the request again
+             with a cost limit of 405 units, which covers an answer of up to 2000 tokens.\n- Shorten the
+             prompt.\n- Use a cheaper model. Prices are listed at GET /v1/models.', 'type':
+             'invalid_request_error', 'code': 'COST_L
 PASS Y05 The channel's key never signs for another host (0.2s)
        now:  refused: InferenxOriginMismatchError
-PASS Y06 The contract pays exactly what Python was billed (7.8s)
-       now:  billed 289 units, paid 289, https://stellar.expert/explorer/testnet/tx/ebcabfd7506849be2f4254ede622079660ca31a8d386ecce7e1aab3fc7bfdfd5
+PASS Y06 The contract pays exactly what Python was billed (6.0s)
+       now:  billed 300 units, paid 300,
+             https://stellar.expert/explorer/testnet/tx/11ca51e03fcf709ea33efe2e20168f72f13dd28f4c6df11c03dfa537fe7e9da4
 
 6 of 6 checks passed.
 ```

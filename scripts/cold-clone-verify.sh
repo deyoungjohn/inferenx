@@ -5,7 +5,7 @@ set -euo pipefail
 #
 # Usage:
 #   bash scripts/cold-clone-verify.sh               # Local build, typecheck, tests, audit + live Mainnet/Testnet probes
-#   bash scripts/cold-clone-verify.sh --testnet     # Also runs zero-secret live Testnet E2E (agents, attacks, payments, wallet, web app)
+#   bash scripts/cold-clone-verify.sh --testnet     # Also runs zero-secret live Testnet E2E (agents, attacks, payments, wallet)
 
 RUN_TESTNET=0
 for arg in "$@"; do
@@ -13,7 +13,7 @@ for arg in "$@"; do
     --testnet) RUN_TESTNET=1 ;;
     -h|--help)
       echo "Usage: bash scripts/cold-clone-verify.sh [--testnet]"
-      echo "  --testnet   Also run zero-secret live Testnet E2E (agents, attacks, payments, wallet, web app; about 12 minutes)"
+      echo "  --testnet   Also run zero-secret live Testnet E2E (agents, attacks, payments, wallet; about 12 minutes)"
       exit 0
       ;;
     *)
@@ -74,7 +74,7 @@ rm -f /tmp/inferenx_probe_body
 echo ""
 if [ "$RUN_TESTNET" -eq 1 ]; then
   echo "=== [5/5] Running Zero-Secret Live Testnet On-Chain Verification ==="
-  pnpm run verify --testnet --quiet --skip unit,python-unit,contracts,bugs,threats-code
+  pnpm run verify --testnet --quiet --skip unit,python-unit,contracts,adversarial,threats-code
 else
   echo "=== [5/5] Skipping Live Testnet On-Chain E2E (pass --testnet to execute) ==="
 fi

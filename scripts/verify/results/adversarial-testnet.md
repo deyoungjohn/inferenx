@@ -1,4 +1,4 @@
-# Inferenx bug verification on testnet
+# Inferenx adversarial verification on testnet
 
 Commit `95e5c36`, 2026-12-27T19:10:12.028Z. 58 of 58 passed.
 

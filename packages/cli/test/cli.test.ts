@@ -141,7 +141,8 @@ describe("@inferenx/cli", () => {
           io,
         ),
       ).toBe(0);
-      expect(out).toContain("Inferenx meters every streamed token");
+      // Colours, which FORCE_COLOR turns on, come between the words.
+      expect(out.replace(/\x1b\[[0-9;]*m/g, "")).toContain("Inferenx meters every streamed token");
       expect(err).toContain("[mpp_checkpoint]");
       expect(err).toContain("[mpp_receipt]");
       expect(err).toContain("verified=true");

@@ -8,7 +8,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { cli, Inconclusive, Keypair, must, setEnv, setTerminal, sleep, type Check, type Code } from "./core.js";
+import { cli, Inconclusive, Keypair, must, setEnv, setTerminal, sleep, stellar, type Check, type Code } from "./core.js";
+
+const { Account, Contract, nativeToScVal, SorobanDataBuilder, TransactionBuilder, xdr } = stellar;
 
 const CHANNEL_ID = "CCNMODLKBIX64RY27JPL6KPGHAWATIHAVOCCREBOK5GY7I45WJXEKZKH";
 const ASSET_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
@@ -1971,6 +1973,62 @@ export const localChecks: Array<Check<Code>> = [
       const hosted = await h.mcp("inferenx_chat", { channelId: CHANNEL_ID, model: free.id, prompt: "hi", systemPrompt: "", maxTokens: 16, authNonce: "nonce-g27-0001" });
       must(hosted.isError && /free answers/.test(hosted.text), "hosted MCP gave the channel another free answer");
       return "with a limit of 3, the fourth answer is HTTP 429 with Retry-After, also on hosted MCP";
+    },
+  },
+  {
+    id: "G28",
+    area: "Gateway",
+    title: "A sponsored open waits for a Stellar node that is a ledger behind",
+    seenIn: "0.1.15",
+    bug: "a node that had not seen a new account yet made the open fail with 'verify stablecoin balance'",
+    run: async (code) => {
+      const gateway = Keypair.random();
+      const funder = Keypair.random();
+      const config = code.gateway.loadGatewayConfig({
+        NODE_ENV: "development", CHAIN_NETWORK: "testnet", UPSTREAM_PROVIDER: "mock", CHAIN_RPC_URL: "https://node.example",
+        GATEWAY_SIGNER_SECRET_KEY: gateway.secret(), GATEWAY_RECIPIENT_PUBLIC_KEY: gateway.publicKey(),
+      } as never);
+      const tx = new TransactionBuilder(new Account(funder.publicKey(), "1"), { fee: "40000", networkPassphrase: config.networkPassphrase })
+        .addOperation(
+          new Contract(config.channelFactoryContract).call(
+            "open",
+            nativeToScVal(Buffer.alloc(32, 7), { type: "bytes" }),
+            nativeToScVal(ASSET_ID, { type: "address" }),
+            nativeToScVal(funder.publicKey(), { type: "address" }),
+            nativeToScVal(Keypair.random().rawPublicKey(), { type: "bytes" }),
+            nativeToScVal(gateway.publicKey(), { type: "address" }),
+            nativeToScVal(10_000_000n, { type: "i128" }),
+            nativeToScVal(config.minRefundWaitingPeriodLedgers, { type: "u32" }),
+          ),
+        )
+        .setTimeout(60)
+        .build();
+      tx.sign(funder);
+      const open = async (failures: number) => {
+        let simulations = 0;
+        const node = (method: string) => {
+          if (method !== "simulateTransaction") return { status: "ERROR", hash: "a".repeat(64), latestLedger: 2 };
+          simulations += 1;
+          return simulations <= failures
+            ? { error: "HostError: Error(Storage, MissingValue)", events: [], latestLedger: 1 }
+            : { minResourceFee: "40000", events: [], latestLedger: 2, transactionData: new SorobanDataBuilder().build().toXDR("base64"), results: [{ auth: [], xdr: xdr.ScVal.scvVoid().toXDR("base64") }] };
+        };
+        const quiet = console.error;
+        console.error = () => {};
+        try {
+          return await withNodes({ "node.example": node }, () =>
+            new code.gateway.RpcChainChannelService(config).sponsorOpenChannel(tx.toXDR()).then(() => "opened", (err: Error & { code?: string }) => err.code ?? err.message),
+          );
+        } finally {
+          console.error = quiet;
+        }
+      };
+      // The stand-in node refuses to submit, which shows that the simulation was passed.
+      const behind = await open(1);
+      must(/rejected/.test(behind), `with a node one ledger behind: ${behind}`);
+      const broken = await open(99);
+      must(broken === "SIMULATION_FAILED", `a transaction that really fails: ${broken}`);
+      return "passed on the second look, and a transaction that really fails is still refused";
     },
   },
   {

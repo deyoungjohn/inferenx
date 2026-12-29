@@ -28,7 +28,7 @@ interface HastNode {
 
 const highlighter = await createHighlighter({
   themes: ["vesper"],
-  langs: ["bash", "json", "javascript", "python", "yaml", "text"],
+  langs: ["rust", "typescript", "bash", "json", "javascript", "python", "yaml", "text"],
 });
 
 /** Turns every fenced block into <CodeFrame title code html>, colored now and not in the browser. */
@@ -40,7 +40,7 @@ function rehypeCodeFrames() {
       const text = (code.children ?? []).map((c) => c.value ?? "").join("").replace(/\n$/, "");
       const name = String((code.properties?.className as string[] | undefined)?.[0] ?? "language-text").slice(9);
       const html = highlighter.codeToHtml(text, {
-        lang: name === "js" ? "javascript" : name,
+        lang: { js: "javascript", ts: "typescript" }[name] ?? name,
         theme: "vesper",
         colorReplacements: { "#101010": "transparent" },
       });

@@ -243,7 +243,7 @@ describe("Security audit regression suite (Critical & High findings)", () => {
     expect(chatTool?.inputSchema.properties).toHaveProperty("authSignatureHex");
   });
 
-  it("rejects tampered request body when PoP auth signature covers a different payload [R2-9]", async () => {
+  it("rejects tampered request body when PoP auth signature covers a different payload", async () => {
     const { app, commitmentKp } = setup();
     await app.request("/v1/channels/register", {
       method: "POST",
@@ -285,7 +285,7 @@ describe("Security audit regression suite (Critical & High findings)", () => {
     expect(res.status).toBe(401);
   });
 
-  it("blocks dust /settle gas-griefing below autoSettleThresholdUnits for non-operators [R2-5]", async () => {
+  it("blocks dust /settle gas-griefing below autoSettleThresholdUnits for non-operators", async () => {
     const { app, store, commitmentKp } = setup();
     await app.request("/v1/channels/register", {
       method: "POST",
@@ -314,7 +314,7 @@ describe("Security audit regression suite (Critical & High findings)", () => {
     expect(json.error).toBe("SETTLE_THRESHOLD_NOT_MET");
   });
 
-  it("fails closed on CORS in production when CORS_ALLOWED_ORIGINS is unset [R2-6]", async () => {
+  it("fails closed on CORS in production when CORS_ALLOWED_ORIGINS is unset", async () => {
     const { store, chain } = setup();
     const baseCfg = loadGatewayConfig({
       NODE_ENV: "development",
@@ -494,15 +494,15 @@ describe("Security audit regression suite (Critical & High findings)", () => {
     expect(noNonceJson.result.content[0]?.text).toMatch(/authNonce/i);
   });
 
-  it("enforces GET /mcp 405 (F03), MCP input validation (F14), A2A streaming=false (F15), and native tool_calls schema (F02)", async () => {
+  it("enforces GET /mcp 405, MCP input validation, A2A streaming=false, and native tool_calls schema", async () => {
     const { app, commitmentKp } = setup();
 
-    // F03: GET /mcp returns 405 Method Not Allowed with Allow header
+    // GET /mcp returns 405 Method Not Allowed with Allow header
     const getMcp = await app.request("/mcp", { method: "GET" });
     expect(getMcp.status).toBe(405);
     expect(getMcp.headers.get("allow")).toContain("POST");
 
-    // F14: params: null returns JSON-RPC -32602 (NOT HTTP 500)
+    // params: null returns JSON-RPC -32602 (NOT HTTP 500)
     const nullParamsRes = await app.request("/mcp", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -512,7 +512,7 @@ describe("Security audit regression suite (Critical & High findings)", () => {
     const nullParamsJson = (await nullParamsRes.json()) as { error?: { code: number } };
     expect(nullParamsJson.error?.code).toBe(-32602);
 
-    // F14: limit: "abc" returns explicit tool error
+    // limit: "abc" returns explicit tool error
     const badLimitRes = await app.request("/mcp", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -528,13 +528,13 @@ describe("Security audit regression suite (Critical & High findings)", () => {
     expect(badLimitJson.result.isError).toBe(true);
     expect(badLimitJson.result.content[0]?.text).toMatch(/limit/i);
 
-    // F15: A2A card capabilities.streaming is false
+    // A2A card capabilities.streaming is false
     const a2aRes = await app.request("/.well-known/agent.json", { method: "GET" });
     expect(a2aRes.status).toBe(200);
     const a2aJson = (await a2aRes.json()) as { capabilities?: { streaming?: boolean } };
     expect(a2aJson.capabilities?.streaming).toBe(false);
 
-    // F02: Chat completions accepts tools, tool_choice, response_format, and role: "tool" without 400
+    // Chat completions accepts tools, tool_choice, response_format, and role: "tool" without 400
     await app.request("/v1/channels/register", {
       method: "POST",
       headers: { "content-type": "application/json" },

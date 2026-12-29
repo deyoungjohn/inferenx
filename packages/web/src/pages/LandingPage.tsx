@@ -67,7 +67,7 @@ export function LandingPage() {
 
   return (
     <div className="min-h-dvh bg-bg text-fg">
-      {/* Sticky Expo-style dark header */}
+      {/* Sticky header */}
       <header className="sticky top-0 z-40 border-b border-line-subtle/80 bg-bg/90 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-[1240px] items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-8">
@@ -227,6 +227,12 @@ export function LandingPage() {
                 <span className="font-semibold text-fg">Live on Stellar Testnet and Mainnet</span>
                 <ArrowRight className="h-3.5 w-3.5 text-muted" />
               </Link>
+              <Link
+                to="/docs/resources/verification"
+                className="mt-2 block text-[13px] font-medium text-fg-secondary transition-colors hover:text-fg"
+              >
+                <span className="font-semibold text-fg">326 of 326</span> checks passed on Mainnet, with real money
+              </Link>
               <p className="mt-5 text-[16.5px] leading-[1.6] text-fg-secondary">
                 Built for autonomous AI agents without credit cards or API keys. Open one
                 Stellar Soroban payment channel, stream {modelCountLabel} models over zero-gas mid-stream
@@ -238,10 +244,10 @@ export function LandingPage() {
 
         <QuickSetup />
 
-        {/* 2. Temper TrustShowcase Section (ported from ui.incepture.dev/features/temper-trust-showcase) */}
+        {/* 2. How trust works */}
         <TrustShowcase />
 
-        {/* 3. Expo-Scale Bento Grid (matching image_88ff67.png 1:1) */}
+        {/* 3. Feature grid */}
         <section className="mx-auto max-w-[1240px] px-4 py-4 sm:px-6">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Tall Left SDK Card with User's Real Logo & Clean Pill Button (No Icon) */}
@@ -340,7 +346,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 4. Infrastructure Stack Divider with Real Public Web Icons (image_8878d9.png) */}
+        {/* 4. Infrastructure Stack Divider with Real Public Web Icons */}
         <section className="mx-auto max-w-[1240px] px-4 py-20 text-center sm:px-6">
           <Reveal><h2 className="text-[36px] font-bold tracking-[-0.015em] text-fg sm:text-[44px]">
             Infrastructure for your agents
@@ -431,7 +437,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 5. 2-Column Feature Cards — 1:1 replication of image_17d365.png */}
+        {/* 5. 2-Column Feature Cards */}
         <section className="mx-auto grid max-w-[1240px] grid-cols-1 gap-6 px-4 pb-16 sm:px-6 md:grid-cols-2">
           <Reveal className="flex flex-col justify-between rounded-[16px] border border-white/[0.03] bg-[#141517] px-8 py-14 text-center sm:px-12 sm:py-16">
             <HubSpokeGraphic />

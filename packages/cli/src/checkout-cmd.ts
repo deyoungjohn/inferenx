@@ -192,7 +192,7 @@ export async function runCheckoutCommand(
     getStr(parsed.flags, "wallet") ??
     (parsed.flags["use-wallet"] ? savedWallet?.walletContractId : undefined);
 
-  // Resolve funder / gas-submitter keypair (CRIT-3: NEVER auto-load ownerSecret from wallet.json)
+  // Resolve funder / gas-submitter keypair (NEVER auto-load ownerSecret from wallet.json)
   let funderKeypair: Keypair | undefined;
   const sourceIdentity = getStr(parsed.flags, "source");
   const submitterFile = getStr(parsed.flags, "submitter-secret-file");
@@ -411,7 +411,7 @@ export async function runCheckoutCommand(
   }
 
   // Persist opened MPP channel for reuse when --auto-close is not set
-  // HIGH-5: NEVER persist funderSecret on Mainnet or when resolved from a Stellar CLI --source identity.
+  // NEVER persist funderSecret on Mainnet or when resolved from a Stellar CLI --source identity.
   if (
     result.protocol === "mpp-channel" &&
     result.openedNewChannel &&

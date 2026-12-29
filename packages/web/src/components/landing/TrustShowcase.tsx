@@ -236,7 +236,7 @@ export function TrustShowcase() {
   return (
     <section id="trust" className="mx-auto max-w-[1240px] px-4 py-16 sm:px-6 sm:py-20">
       <div className="grid items-center gap-10 lg:grid-cols-[1fr_1.1fr]">
-        {/* Left column: Temper borderless list with full-row sweep fill */}
+        {/* Left column: Borderless list with full-row sweep fill */}
         <Reveal className="flex flex-col gap-6">
           <p className="text-[12px] font-medium text-muted">
             Trust
@@ -264,7 +264,7 @@ export function TrustShowcase() {
                       <span
                         key={`${p.id}-${active}-fill`}
                         aria-hidden="true"
-                        className="temper-progress-fill pointer-events-none absolute inset-0"
+                        className="showcase-fill pointer-events-none absolute inset-0"
                         style={
                           {
                             "--progress-duration": `${ADVANCE_MS}ms`,
@@ -336,7 +336,7 @@ export function TrustShowcase() {
 
           {/* Rising showcase card, leaning slightly to the left */}
           <div className="flex flex-1 items-center justify-center py-8">
-            <div key={point.id} className="temper-rise flex w-full justify-center">
+            <div key={point.id} className="showcase-rise flex w-full justify-center">
               <div className="flex w-full max-w-md -rotate-2 justify-center drop-shadow-[0_30px_40px_rgba(0,0,0,0.55)]">
                 {point.visual}
               </div>

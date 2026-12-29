@@ -107,6 +107,48 @@ const { text } = await generateText({
 
 `@inferenx/sdk-client/agent-plugin` has actions for ElizaOS, and tools for Mastra and LangChain JS. They let the model open a channel, chat, generate images and close it, within the deposit limit you set.
 
+```ts eliza.ts
+import { createInferenxAgentPlugin } from "@inferenx/sdk-client/agent-plugin";
+
+const inferenx = createInferenxAgentPlugin({
+  network: "testnet",
+  gatewayUrl: "https://testnet-api.inferenx.incepture.dev",
+  funderSecret: process.env.INFERENX_FUNDER_SECRET,
+});
+// ElizaOS: new AgentRuntime({ character, plugins: [inferenx] })
+```
+
+### Stellar Agent Kit
+
+Its actions describe their input with Zod, so convert the tools of the same plugin:
+
+```ts stellar-agent-kit.ts
+import { z } from "zod";
+
+const type = (p) => ({ number: z.number(), integer: z.number(), boolean: z.boolean() })[p.type] ?? z.string();
+const schema = ({ properties = {}, required = [] }) =>
+  z.object(Object.fromEntries(Object.entries(properties).map(([name, p]) => {
+    const field = type(p).describe(p.description ?? "");
+    return [name, required.includes(name) ? field : field.optional()];
+  })));
+
+agent.use({
+  name: "inferenx",
+  methods: {},
+  initialize() {},
+  actions: inferenx.tools.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    similes: [],
+    examples: [],
+    schema: schema(tool.parameters),
+    handler: (_agent, input) => tool.execute(input),
+  })),
+});
+```
+
+The agent can then use Inferenx next to its Stellar actions, in every format that the kit supports.
+
 ## Limits
 
 Pass `maxCostUnitsPerRequest` to the client, to `createMeteredFetch` or to a single request. See [Limit what an agent spends](/guides/limit-spending).

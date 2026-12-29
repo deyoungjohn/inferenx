@@ -438,7 +438,7 @@ export interface MockUpstreamOptions {
 }
 
 /**
- * Deterministic mock streaming LLM provider for offline unit tests and keyless judge E2E runs.
+ * Deterministic mock streaming LLM provider for offline unit tests and end-to-end runs without a key.
  */
 export class MockUpstreamProvider implements UpstreamProvider {
   readonly name = "mock";

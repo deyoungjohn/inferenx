@@ -5,7 +5,13 @@ The quickest way to see Inferenx working from end to end. Two agents get a walle
 ```bash
 pnpm install
 pnpm run agents               # Testnet: funds itself, about 2 minutes
-pnpm run agents --mainnet     # Mainnet: prints an address and waits for 5 XLM
+```
+
+On Mainnet, with real money:
+
+```bash
+export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)   # the account that pays, or S...
+pnpm run agents --mainnet
 ```
 
 ## What they do
@@ -24,11 +30,11 @@ What the agents made is written to `agent-output/<network>`: the repaired code, 
 
 ## Mainnet
 
-The script creates an account, prints its address and waits until you send 5 XLM. The agents spend a few cents, and what is left goes back to the address that sent it. Send from your own wallet and not from an exchange, or add `--return-to G...`.
+The script creates an account and sends 5 XLM to it from `INFERENX_FUNDER_SECRET`. The agents spend a few cents, and what is left goes back. Your key is used only for that one payment and is never written to disk.
 
-The account's key is kept in `~/.inferenx-agents` until the money is back. If a run is interrupted, run the same command again: it closes open channels, empties the wallet and continues. Add `--collect` to only get the money back.
+Without `INFERENX_FUNDER_SECRET`, the script prints an address and waits until you send 5 XLM. Send from your own wallet and not from an exchange, or add `--return-to G...`.
 
-To skip the question, set `INFERENX_FUNDER_SECRET` to a funded key. It is used once, to send the 5 XLM, and is never written to disk.
+The key of the new account is kept in `~/.inferenx-agents` until the money is back. If a run is interrupted, run the same command again: it closes open channels, empties the wallet and continues. Add `--collect` to only get the money back.
 
 ## Good to know
 

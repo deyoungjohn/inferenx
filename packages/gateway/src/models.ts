@@ -24,7 +24,7 @@ export const FREE_MODEL_RELAY_INPUT_UNITS_PER_1M = 100_000n;
 export const FREE_MODEL_RELAY_OUTPUT_UNITS_PER_1M = 200_000n;
 
 /**
- * R4-2: Dynamic routers without deterministic per-token pricing (e.g. `openrouter/auto`,
+ * Dynamic routers without deterministic per-token pricing (e.g. `openrouter/auto`,
  * which uses "-1" sentinel pricing and can route to $5-$75/1M frontier models) are
  * explicitly denied to prevent Mainnet pricing arbitrage.
  */
@@ -253,14 +253,14 @@ export class ModelCatalog {
       this.liveMap.clear();
       for (const item of json.data) {
         if (!item?.id) continue;
-        // R4-2: Exclude dynamic/variable-rate routers and models with negative or unparseable prices
+        // Exclude dynamic/variable-rate routers and models with negative or unparseable prices
         if (DENIED_DYNAMIC_MODEL_IDS.has(item.id) || DENIED_MODEL_PATTERN.test(item.id)) continue;
         // Images and videos that a chat model draws have a price of their own.
         if (item.architecture?.output_modalities?.some((kind) => kind === "image" || kind === "video")) continue;
         const promptNum = parseNonNegativePriceNumber(item.pricing?.prompt);
         const completionNum = parseNonNegativePriceNumber(item.pricing?.completion);
         if (promptNum === null || completionNum === null) continue;
-        // R4-2: Exclude models with surcharges not accounted for in per-token billing. A `web_search` price
+        // Exclude models with surcharges not accounted for in per-token billing. A `web_search` price
         // is none: requests can only bring their own functions as tools, so nothing here can start a search.
         const imageNum = parseNonNegativePriceNumber(item.pricing?.image ?? 0);
         if (hasUnsupportedSurcharge(item.pricing?.request) || imageNum === null || imageNum > promptNum) {

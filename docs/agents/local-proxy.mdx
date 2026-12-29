@@ -44,6 +44,17 @@ Any app that lets you set an OpenAI base URL can use Inferenx. The proxy adds th
   <Accordion title="n8n">
     In the OpenAI credentials, set the base URL and key. In the model node, turn off **Use Responses API**. If n8n runs in Docker, use `http://host.docker.internal:4020/v1` and start the proxy with `--host 0.0.0.0 --allow-remote --api-key <a long random key>`.
   </Accordion>
+  <Accordion title="Rig (Rust)">
+    Set the two variables that the proxy prints. `OpenAI::from_env()` reads both:
+
+    ```rust main.rs
+    use rig_core::{completion::CompletionRequest, providers::openai::OpenAI};
+
+    let model = OpenAI::from_env()?.chat("nvidia/nemotron-3.5-super-vl:free");
+    let answer = model.call(CompletionRequest::new("Say hello.")).await?;
+    println!("{}", answer.text());
+    ```
+  </Accordion>
   <Accordion title="CrewAI">
     ```python agent.py
     from crewai import LLM

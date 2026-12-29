@@ -665,7 +665,7 @@ export async function buildSignedStellarX402Tx(params: {
   const rawAuth = sim.result?.auth ?? [];
 
   if (feePayer) {
-    // CRIT-1: strictly verify simulation returned ONLY the expected single SEP-41 transfer auth entry
+    // Strictly verify simulation returned ONLY the expected single SEP-41 transfer auth entry
     verifyX402TransferAuthEntries(rawAuth, body.invokeHostFunctionOp.hostFunction, true);
     // Gasless x402 facilitator mode: sign only the funder's SorobanAuthorizationEntry
     const validUntil = sim.latestLedger + expirationLedgers;
@@ -698,7 +698,7 @@ export async function buildSignedStellarX402Tx(params: {
     return rpc.assembleTransaction(txWithAuth, sim2).build().toXDR();
   }
 
-  // CRIT-1: verify direct EOA simulation has no unexpected sub-invocations before signing
+  // Verify direct EOA simulation has no unexpected sub-invocations before signing
   verifyX402TransferAuthEntries(rawAuth, body.invokeHostFunctionOp.hostFunction, false);
   const assembled = rpc.assembleTransaction(rawTx, sim).build();
   assembled.sign(params.funderKeypair);
@@ -863,7 +863,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
               }
             } else if (currentEvent === "mpp_receipt") {
               receipt = parsed as unknown as SignedMppReceipt;
-              // R3-LOW-1: Fail closed when expectedGatewayPublicKey cannot be pinned.
+              // Fail closed when expectedGatewayPublicKey cannot be pinned.
               receiptVerified = expectedGatewayPublicKey
                 ? verifyReceipt(receipt, expectedGatewayPublicKey)
                 : false;
@@ -895,7 +895,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     return { bodyOut, checkpoints, receipt, receiptVerified };
   };
 
-  // R2-MED-1: Enforce redirect: "error" when attaching signed channel PoP credentials upfront.
+  // Enforce redirect: "error" when attaching signed channel PoP credentials upfront.
   const firstRes = await fetchImpl(options.url, {
     method,
     headers: initialHeaders,
@@ -923,7 +923,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
               fetchImpl,
             })
           : undefined;
-      // R2-MED-1: Pin expectedGatewayPublicKey on reused-channel 200 SSE fast path.
+      // Pin expectedGatewayPublicKey on reused-channel 200 SSE fast path.
       let pinnedGatewayKey = options.expectedGatewayPublicKey;
       if (!pinnedGatewayKey && streamClient) {
         try {
@@ -1007,7 +1007,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
 
   const maxAmountUnits = options.maxAmountUnits ?? 10_000_000n; // default $1.00 / 1.0 unit safety cap
 
-  // HIGH-5: Never allow an untrusted 402 server to silently hijack a Testnet/unspecified run onto Mainnet.
+  // Never allow an untrusted 402 server to silently hijack a Testnet/unspecified run onto Mainnet.
   if (challenge.network === "mainnet" && options.network !== "mainnet") {
     throw new Error(
       "Security block: endpoint returned a Stellar Mainnet 402 challenge, but --network mainnet was not explicitly specified. Re-run with --network mainnet to authorize Mainnet spend.",
@@ -1031,7 +1031,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
   // RAIL 1: x402 (v2 PAYMENT-SIGNATURE & v1 X-PAYMENT)
   // =========================================================================
   if (challenge.protocol === "x402-v2" || challenge.protocol === "x402-v1") {
-    // CRIT-1 & HIGH-4: Enforce asset contract allowlist before applying maxAmountUnits or signing.
+    // Enforce asset contract allowlist before applying maxAmountUnits or signing.
     assertAllowedAssetContract(net.network, challenge.asset, options);
     if (challenge.amountUnits > maxAmountUnits) {
       throw new Error(
@@ -1116,7 +1116,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
   // RAIL 2: MPP Charge (one-shot SEP-41 transfer)
   // =========================================================================
   if (challenge.protocol === "mpp-charge") {
-    // CRIT-1 & HIGH-4: Enforce asset contract allowlist before applying maxAmountUnits or signing.
+    // Enforce asset contract allowlist before applying maxAmountUnits or signing.
     assertAllowedAssetContract(net.network, challenge.asset, options);
     if (challenge.amountUnits > maxAmountUnits) {
       throw new Error(
@@ -1296,7 +1296,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     if (!STELLAR_ADDRESS_RE.test(recipient)) {
       throw new Error(`Invalid Stellar recipient address in MPP challenge: "${recipient}"`);
     }
-    // CRIT-1 & HIGH-4: Enforce trusted factory and asset contract allowlists before signing Factory::open.
+    // Enforce trusted factory and asset contract allowlists before signing Factory::open.
     assertAllowedFactoryContract(net.network, factoryId, options);
     assertAllowedAssetContract(net.network, resolvedAssetContractId, options);
 
@@ -1510,7 +1510,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     if (receiptHeader) {
       try {
         receipt = JSON.parse(receiptHeader) as SignedMppReceipt;
-        // R3-LOW-1: Fail closed when expectedGatewayPublicKey cannot be pinned.
+        // Fail closed when expectedGatewayPublicKey cannot be pinned.
         receiptVerified = expectedGatewayPublicKey
           ? verifyReceipt(receipt, expectedGatewayPublicKey)
           : false;
@@ -1545,7 +1545,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
     sponsored: usedSponsored,
     feeChargedUnits,
     channelId: activeChannelId,
-    // LOW-3: Omit commitmentSecret when the channel was already cooperatively closed.
+    // Omit commitmentSecret when the channel was already cooperatively closed.
     commitmentSecret: closedChannelTxHash ? undefined : activeCommitmentKeypair.secret(),
     openedNewChannel,
     closedChannelTxHash,

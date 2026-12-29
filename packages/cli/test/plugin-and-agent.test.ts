@@ -443,7 +443,7 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
     }
   });
 
-  it("CRIT-3 / HIGH-2 / MED-5 / LOW-2: enforces wallet.json isolation, agent symlink/secret sandbox, CLI identity validation, and ANSI stripping", () => {
+  it("Enforces wallet.json isolation, agent symlink/secret sandbox, CLI identity validation, and ANSI stripping", () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "inferenx-sec-test-"));
     const workspace = join(tmpDir, "workspace");
     const outsideSecret = join(tmpDir, "outside-secret.txt");
@@ -460,7 +460,7 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
         `Normal text\nLeaked seed: ${fakeSecret}\nKey: sk-or-v1-abcdefghijklmnopqrstuvwxyz123456\n`,
       );
 
-      // CRIT-3: saveWalletSession strips any ownerSecret even if cast at runtime
+      // saveWalletSession strips any ownerSecret even if cast at runtime
       const ownerKp = Keypair.random();
       const agentKp = Keypair.random();
       saveWalletSession(
@@ -486,18 +486,18 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
       expect(savedRaw).not.toContain("ownerSecret");
       expect(savedRaw).not.toContain(ownerKp.secret());
 
-      // HIGH-2: symlink escape blocked
+      // Symlink escape blocked
       expect(() => jailPath(workspace, "escape-link.txt")).toThrow(/symlink/i);
-      // HIGH-2: .env and wallet.json blocked
+      // .env and wallet.json blocked
       expect(() => jailPath(workspace, ".env")).toThrow(/sensitive/i);
       expect(() => jailPath(workspace, "wallet.json")).toThrow(/sensitive/i);
-      // HIGH-2: list_files hides symlinks and sensitive dotfiles
+      // list_files hides symlinks and sensitive dotfiles
       const listed = toolListFiles(workspace, ".");
       expect(listed).toContain("notes.md");
       expect(listed).not.toContain("escape-link.txt");
       expect(listed).not.toContain(".env");
       expect(listed).not.toContain("wallet.json");
-      // HIGH-2: read_file & search_code redact Stellar S... secrets & API keys
+      // read_file & search_code redact Stellar S... secrets & API keys
       const readOut = toolReadFile(workspace, "notes.md");
       expect(readOut).not.toContain(fakeSecret);
       expect(readOut).toContain("[REDACTED_STELLAR_SECRET]");
@@ -509,16 +509,16 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
         "Bearer [REDACTED_TOKEN]",
       );
 
-      // MED-5: CLI identity validation blocks option injection
+      // CLI identity validation blocks option injection
       expect(validateStellarIdentityName("inferenx-agent_1.test")).toBe("inferenx-agent_1.test");
       expect(() => validateStellarIdentityName("--global")).toThrow(/Invalid Stellar CLI identity/i);
       expect(() => validateStellarIdentityName("-v")).toThrow(/Invalid Stellar CLI identity/i);
 
-      // LOW-2: ANSI CSI & OSC clipboard sequences stripped
+      // ANSI CSI & OSC clipboard sequences stripped
       const dirty = "Hello \x1b]52;c;ZXZpbA==\x07\x1b[31mWorld\x1b[0m\nLine 2";
       expect(sanitizeTerminalText(dirty)).toBe("Hello World\nLine 2");
 
-      // R2-MED-2: .git/config, .config/stellar, .docker/config.json, and >1MB files blocked
+      // .git/config, .config/stellar, .docker/config.json, and >1MB files blocked
       mkdirSync(join(workspace, ".git"), { recursive: true });
       writeFileSync(join(workspace, ".git", "config"), "[remote \"origin\"]\nurl = https://user:token@github.com/a/b.git\n");
       expect(() => jailPath(workspace, ".git/config")).toThrow(/sensitive/i);
@@ -528,14 +528,14 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
       writeFileSync(join(workspace, "huge.txt"), "A".repeat(1_100_000));
       expect(toolReadFile(workspace, "huge.txt")).toContain("exceeds the 1 MB agent sandbox read limit");
 
-      // R2-MED-4: resolveTrustedChainCli blocks untrusted binaries and path traversal
+      // resolveTrustedChainCli blocks untrusted binaries and path traversal
       expect(resolveTrustedChainCli("stellar")).toBe("stellar");
       expect(resolveTrustedChainCli("/home/dell/bin/stellar")).toBe("/home/dell/bin/stellar");
       expect(resolveTrustedChainCli("soroban")).toBe("soroban");
       expect(() => resolveTrustedChainCli("/tmp/evil-stealer")).toThrow(/CHAIN_CLI/i);
       expect(() => resolveTrustedChainCli("../bin/stellar")).toThrow(/invalid CHAIN_CLI/i);
 
-      // R3-LOW-2: assertNotSymlinkPath blocks BOTH live and dangling symlinks
+      // assertNotSymlinkPath blocks BOTH live and dangling symlinks
       const danglingLink = join(tmpDir, "dangling-report.md");
       symlinkSync(join(tmpDir, "does-not-exist-yet.md"), danglingLink);
       expect(() => assertNotSymlinkPath(danglingLink)).toThrow(/refusing to write through symlink/i);

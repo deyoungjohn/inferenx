@@ -1,5 +1,5 @@
-# Publishes the Python package to PyPI and the MCP server to the official MCP Registry, without any
-# stored secret: both accept GitHub's own proof of which repository and workflow is running.
+# Publishes the Python package to PyPI, the MCP server to the official MCP Registry, and copies of the
+# npm packages to GitHub Packages, without any stored secret: all accept GitHub's own proof of which repository and workflow is running.
 #
 # Publish the npm packages first, because the registry checks them. Then push the version tag:
 #   git tag v0.1.15 && git push origin v0.1.15
@@ -16,8 +16,8 @@ on:
       target:
         description: "What to publish"
         type: choice
-        options: [both, pypi, mcp-registry]
-        default: both
+        options: [all, pypi, mcp-registry, github-packages]
+        default: all
 
 permissions:
   contents: read
@@ -63,7 +63,7 @@ jobs:
   pypi:
     name: PyPI
     needs: check
-    if: github.event_name == 'push' || inputs.target != 'mcp-registry'
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'pypi'
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -88,7 +88,7 @@ jobs:
   mcp-registry:
     name: MCP Registry
     needs: check
-    if: github.event_name == 'push' || inputs.target != 'pypi'
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'mcp-registry'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -114,3 +114,18 @@ jobs:
             sleep 20
           done
           exit 1
+
+  github-packages:
+    name: GitHub Packages
+    needs: check
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'github-packages'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Copy the npm packages, so that the repository lists them
+        run: node scripts/release/github-packages.mjs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

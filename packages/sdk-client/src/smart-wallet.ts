@@ -145,7 +145,7 @@ function extractAuthCredentialAddress(entry: xdr.SorobanAuthorizationEntry): str
 }
 
 /**
- * CRIT-1 & R2-HIGH-1 defense: verifies that RPC-returned `sim.result.auth` entries NEVER request
+ * Verifies that RPC-returned `sim.result.auth` entries NEVER request
  * `SourceAccount` authorization (protecting the outer gas submitter), that every authorization
  * entry for `walletContractId` matches the exact intended `InvokeContractArgs` verbatim, AND
  * that `subInvocations` are strictly empty (except whitelisted `__constructor` / exact-amount
@@ -368,7 +368,7 @@ export function verifySmartWalletSimulationAuth(
     }
   }
 
-  // R3-MED-1: A single contract call requires at most 1 root Smart Account authorization entry.
+  // A single contract call requires at most 1 root Smart Account authorization entry.
   if (walletAuthCount > 1) {
     throw new Error(
       `Security violation: RPC simulation returned ${walletAuthCount} Smart Account auth entries for "${expectedFnName}" (expected at most 1).`,
@@ -623,7 +623,7 @@ async function prepareSmartWalletTransactionOn(
   const rawAuthEntries = sim1.result?.auth ?? [];
   const hostFunction = extractInvokeHostFunction(params.operation);
 
-  // CRIT-1 & R2-HIGH-1: strictly verify RPC-returned auth entries and subInvocations before signing.
+  // Strictly verify RPC-returned auth entries and subInvocations before signing.
   verifySmartWalletSimulationAuth(rawAuthEntries, params.walletContractId, hostFunction);
 
   const signedAuthEntries = await Promise.all(
@@ -668,7 +668,7 @@ async function prepareSmartWalletTransactionOn(
     throw err;
   }
 
-  // R2-HIGH-1: Re-verify sim2 auth entries and resource fee ceiling before assembling & signing outer tx.
+  // Re-verify sim2 auth entries and resource fee ceiling before assembling & signing outer tx.
   if (BigInt(sim2.minResourceFee ?? 0) > maxFee) {
     throw new Error(
       `Security block: RPC quoted excessive sim2 resource fee (${sim2.minResourceFee} stroops > max ${maxFee.toString()} stroops).`,

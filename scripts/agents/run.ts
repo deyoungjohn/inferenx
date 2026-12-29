@@ -207,6 +207,9 @@ export class Run {
 
       ${c.okBold(this.owner.publicKey())}
 
+  ${c.label("Or stop here, set the key of an account that pays, and run this again:")}
+  ${c.value("export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)")}
+
   ${c.label("They spend a few cents. The rest goes back to the address that sent it, so use your own")}
   ${c.label("wallet and not an exchange, or restart with --return-to G... The key is kept in")}
   ${c.label(`${this.statePath} until then, so it is safe to stop and run this again.`)}

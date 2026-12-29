@@ -6,12 +6,16 @@ One command runs every test of this project, times it and says what passed.
 pnpm install
 pnpm run verify               # 5 suites that need no network account and no money
 pnpm run verify --testnet     # all 16 suites; funds itself
-INFERENX_FUNDER_SECRET=S... pnpm run verify --mainnet
+
+export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)   # the account that pays, or S...
+pnpm run verify --mainnet
 ```
 
 Add `--local-gateway` to test a gateway built from this code instead of the hosted one. It starts by itself, needs no API key, and is stopped at the end.
 
-Recorded results with full output: [Testnet, own key, gateway and contracts](results/testnet-own-stack.md), [Testnet, on the hosted gateway](results/testnet.md), [Mainnet, own gateway](results/mainnet-local-gateway.md), [Mainnet, on the hosted gateway](results/mainnet.md) and [the two agents there](results/mainnet-agents.md). Add `--report` to write your own.
+**326 of 326 checks passed on Mainnet, on our hosted gateway:** [full output](results/mainnet.md).
+
+All recorded results: [Testnet, own key, gateway and contracts](results/testnet-own-stack.md), [Testnet, on the hosted gateway](results/testnet.md), [Mainnet, own gateway](results/mainnet-local-gateway.md), [Mainnet, on the hosted gateway](results/mainnet.md) and [the two agents there](results/mainnet-agents.md). Add `--report` to write your own.
 
 `pnpm run reproduce [--deploy-contracts]` does the same on Testnet with your own OpenRouter key, a new gateway key with its own trustlines and, with the option, your own copy of all four contracts. Every suite then uses those.
 

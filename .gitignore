@@ -6,8 +6,8 @@ coverage/
 .env.local
 .env.testnet
 .env.*.local
-bundles/
-.cloud-mode-freeze
+*.bundle
+.*-freeze
 .DS_Store
 contracts/one-way-channel
 contracts/agent-wallet/target/

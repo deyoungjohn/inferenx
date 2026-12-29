@@ -26,7 +26,7 @@ import { MAINNET_DEFAULTS, TESTNET_DEFAULTS, loadGatewayConfig } from "../src/co
 import { InMemoryChannelStore } from "../src/store.js";
 import { MockUpstreamProvider, estimateMessagesPromptTokens } from "../src/upstream.js";
 
-describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
+describe("Abuse protection", () => {
   const gatewayKp = Keypair.random();
   const funderKp = Keypair.random();
   const attackerKp = Keypair.random();
@@ -39,7 +39,7 @@ describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
     UPSTREAM_PROVIDER: "mock",
   });
 
-  it("R6-1: rejects forged funder signatures on sponsor-open and sanitizes 502 errors", async () => {
+  it("Rejects forged funder signatures on sponsor-open and sanitizes 502 errors", async () => {
     const commitmentKp = Keypair.random();
     const factory = new Contract(MAINNET_DEFAULTS.channelFactoryContract);
     const tx = new TransactionBuilder(new Account(funderKp.publicKey(), "100"), {
@@ -107,7 +107,7 @@ describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
     expect(body).not.toContain("INTERNAL_RPC_SECRET_DETAIL_XYZ");
   });
 
-  it("R6-2: blocks oversized image resolution/size arbitrage parameters", () => {
+  it("Blocks oversized image resolution/size arbitrage parameters", () => {
     expect(
       ImageGenerationRequestSchema.safeParse({
         model: "openai/gpt-image-2",
@@ -135,7 +135,7 @@ describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
     ).toBe(true);
   });
 
-  it("R6-3: validates multimodal URLs, caps media part counts, and applies conservative token estimates", () => {
+  it("Validates multimodal URLs, caps media part counts, and applies conservative token estimates", () => {
     // Rejects non-https / non-data URLs
     expect(
       ChatCompletionRequestSchema.safeParse({
@@ -176,7 +176,7 @@ describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
     expect(audioEst).toBeGreaterThanOrEqual(10_000);
   });
 
-  it("R6-4: blocks unrelated Stellar transactions on POST /v1/rpc and enforces per-IP daily quota", async () => {
+  it("Blocks unrelated Stellar transactions on POST /v1/rpc and enforces per-IP daily quota", async () => {
     const okFetch: typeof fetch = async () =>
       new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { status: "healthy" } }), {
         status: 200,
@@ -259,7 +259,7 @@ describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
     expect(capped.status).toBe(429);
   });
 
-  it("R6-5: ignores unverified openTxHash on /v1/channels/register", async () => {
+  it("Ignores unverified openTxHash on /v1/channels/register", async () => {
     const channelId = "C" + "A".repeat(55);
     const commitmentKp = Keypair.random();
     const store = new InMemoryChannelStore();
@@ -312,7 +312,7 @@ describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
     expect(recent.length).toBe(0);
   });
 
-  it("R6-6: keeps Mainnet EURC enabled via Stellar Mainnet EURC/USDC DEX FX oracle with staleness guard", async () => {
+  it("Keeps Mainnet EURC enabled via Stellar Mainnet EURC/USDC DEX FX oracle with staleness guard", async () => {
     const eurc = MAINNET_STABLECOINS.find((a) => a.code === "EURC");
     expect(eurc).toBeDefined();
     expect(eurc?.enabled).toBe(true);
@@ -378,7 +378,7 @@ describe("Round 6 Security Hardening (R6-1 through R6-6)", () => {
     expect(xlmQuote.source).toBe("stellar-mainnet-dex");
     expect(xlmQuote.usdPerAsset).toBeCloseTo(0.25, 6);
 
-    // Thin-book / dust-bid fallback rejection (MAIN-MED-1)
+    // Thin-book / dust-bid fallback rejection
     const dustFx = new StellarDexFxService({
       fetchFn: (async (url: string | URL | Request) => {
         const href = String(url);

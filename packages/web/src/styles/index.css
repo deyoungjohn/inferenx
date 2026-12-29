@@ -2,15 +2,15 @@
 
 /*
  * Inferenx Design Tokens — Dark Mode Only
- * Extracted from live expo.dev (.dark-theme) CSS custom properties
- * paired with Temper AppShell (/app/*) semantic surface mappings.
+ * Colours, surfaces and type of the dark theme,
+ * for the public pages and the app.
  * Typography: Self-hosted Inter Variable everywhere (body 450, captions 400, all other groups >= 500).
  * The one exception is code: <code>, <pre>, <kbd>, <samp> and .font-code use JetBrains Mono.
  */
 :root {
   color-scheme: dark;
 
-  /* Expo.dev Slate Neutral Scale (Dark) */
+  /* Neutral scale */
   --slate-1: #111113;
   --slate-2: #18191b;
   --slate-3: #212225;
@@ -24,7 +24,7 @@
   --slate-11: #b0b4ba;
   --slate-12: #edeef0;
 
-  /* Expo.dev Dashboard Semantic Surfaces & Borders */
+  /* Surfaces and borders */
   --bg-shell: #131416;
   --bg-screen: #0b0c0d;
   --bg-default: #0e0f11;
@@ -155,8 +155,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Temper TrustShowcase full-row progress sweep and stage rise animations */
-@keyframes temper-progress-fill {
+/* Progress sweep and rise of the trust section */
+@keyframes showcase-fill {
   from {
     transform: scaleX(0);
   }
@@ -165,7 +165,7 @@
   }
 }
 
-@keyframes temper-rise {
+@keyframes showcase-rise {
   from {
     opacity: 0;
     transform: translate3d(0, 14px, 0) scale(0.98);
@@ -176,20 +176,20 @@
   }
 }
 
-.temper-progress-fill {
+.showcase-fill {
   transform-origin: left center;
-  animation: temper-progress-fill var(--progress-duration, 6000ms) linear forwards;
+  animation: showcase-fill var(--progress-duration, 6000ms) linear forwards;
   will-change: transform;
 }
 
-.temper-rise {
-  animation: temper-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+.showcase-rise {
+  animation: showcase-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .temper-progress-fill,
-  .temper-rise {
+  .showcase-fill,
+  .showcase-rise {
     animation: none !important;
   }
 }

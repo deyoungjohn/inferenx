@@ -14,7 +14,8 @@ pnpm adversarial --testnet      # plus 17 live checks; funds itself, about 5 min
 A [recorded Testnet run](../results/adversarial-testnet.md) lists every bug. Needs Node 22 or newer and git. On Mainnet, the live checks open two channels of 0.10 USDC each with sponsored gas, spend less than a cent, and refund the rest:
 
 ```bash
-INFERENX_FUNDER_SECRET=S... pnpm adversarial --mainnet
+export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)   # the account that pays, or S...
+pnpm adversarial --mainnet
 ```
 
 ## Reading the output

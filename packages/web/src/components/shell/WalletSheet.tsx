@@ -2,6 +2,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { ArrowLeft, Check, ChevronDown, ExternalLink, X } from "lucide-react";
 import { AnimatePresence, motion, MotionConfig, type Variants } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { cn } from "../../lib/cn";
 import {
@@ -10,6 +11,7 @@ import {
   type NetworkMode,
   fetchGatewayAssets,
   fetchGatewayHealth,
+  fetchChannelStatus,
   getGatewayUrl,
   openChannelInBrowser,
   shortenAddress,
@@ -27,7 +29,7 @@ import {
 } from "../../lib/wallets";
 
 import { MorphSelect } from "../ui/MorphSelect";
-import { CopyChannelToken, UnlockChannel } from "./ChannelKey";
+import { CopyChannelToken, type PastedChannel, UnlockChannel, channelOfToken, readPastedChannel } from "./ChannelKey";
 import { useToasts } from "../ui/Toasts";
 
 interface WalletSheetProps {
@@ -110,7 +112,7 @@ export function WalletSheet({
 }: WalletSheetProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [channelInput, setChannelInput] = useState(session?.channelId ?? "");
-  const [commitSecretInput, setCommitSecretInput] = useState(session?.commitmentSecret ?? "");
+  const [keyInput, setKeyInput] = useState("");
   const [network, setNetwork] = useState<NetworkMode>(activeNetwork);
   const [gatewayAssets, setGatewayAssets] = useState<AssetSelectOption[]>(
     () => FALLBACK_ASSETS_BY_NETWORK[activeNetwork],
@@ -189,7 +191,7 @@ export function WalletSheet({
     if (!open) return;
     setWalletNetworkMismatch(null);
     setChannelInput(session?.channelId ?? "");
-    setCommitSecretInput(session?.commitmentSecret ?? "");
+    setKeyInput("");
 
     let active = true;
     const gwUrl = getGatewayUrl(activeNetwork);
@@ -378,7 +380,6 @@ export function WalletSheet({
         network: result.network,
       });
       setChannelInput(result.channelId);
-      setCommitSecretInput(result.commitmentSecret);
       const seg = result.network === "mainnet" ? "public" : "testnet";
       setOpenedChannelInfo({
         channelId: result.channelId,
@@ -412,36 +413,46 @@ export function WalletSheet({
     }
   }
 
-  function handleAttachChannel() {
-    const trimmedChannel = channelInput.trim();
-    if (!trimmedChannel.startsWith("C") || trimmedChannel.length !== 56) {
-      toasts.fail("The channel ID is not valid.", "It starts with C and has 56 characters.");
+  /** Attaches a channel with everything that was pasted. An Agent Token alone is enough. */
+  async function handleAttachChannel() {
+    const failed = "The channel could not be attached.";
+    let pasted: PastedChannel;
+    try {
+      pasted = readPastedChannel(channelInput, keyInput);
+    } catch (err) {
+      toasts.fail(failed, err);
       return;
     }
-    let commitmentPublicKey = session?.commitmentPublicKey;
-    const trimmedSecret = commitSecretInput.trim();
-    if (trimmedSecret) {
-      try {
-        commitmentPublicKey = Keypair.fromSecret(trimmedSecret).publicKey();
-      } catch {
-        toasts.fail("The channel key is not valid.", "It starts with S and has 56 characters.");
+    if (pasted.network && pasted.network !== network) {
+      const other = pasted.network === "mainnet" ? "Mainnet" : "Testnet";
+      toasts.fail(failed, `This Agent Token is for ${other}. Switch to ${other} first.`);
+      return;
+    }
+    setBusy("attach");
+    try {
+      const status = await fetchChannelStatus(pasted.channelId, getGatewayUrl(network));
+      const secret = pasted.commitmentSecret ?? (session?.channelId === pasted.channelId ? session.commitmentSecret : undefined);
+      if (secret && Keypair.fromSecret(secret).publicKey() !== status.commitmentKey) {
+        toasts.fail(failed, "This key belongs to another channel.");
         return;
       }
+      onSessionChange({
+        mode: session?.mode ?? "manual",
+        walletName: session?.walletName ?? "Attached Channel",
+        funderPublicKey: session?.funderPublicKey,
+        funderSecret: session?.funderSecret,
+        commitmentPublicKey: status.commitmentKey,
+        commitmentSecret: secret,
+        channelId: pasted.channelId,
+        network,
+      });
+      toasts.done("Channel attached", secret ? "It is ready to pay for answers." : "You can look at it. To pay with it, add its Agent Token.");
+      onClose();
+    } catch (err) {
+      toasts.fail(failed, err);
+    } finally {
+      setBusy(null);
     }
-    // A key that was pasted for another channel must not stay with this one.
-    const sameChannel = session?.channelId === trimmedChannel;
-    if (!trimmedSecret && !sameChannel) commitmentPublicKey = undefined;
-    onSessionChange({
-      mode: session?.mode ?? "manual",
-      walletName: session?.walletName ?? "Attached Channel",
-      funderPublicKey: session?.funderPublicKey,
-      funderSecret: session?.funderSecret,
-      commitmentPublicKey,
-      commitmentSecret: trimmedSecret || (sameChannel ? session?.commitmentSecret : undefined),
-      channelId: trimmedChannel,
-      network,
-    });
-    onClose();
   }
 
   function renderWalletStatus(w: WalletOption) {
@@ -462,6 +473,62 @@ export function WalletSheet({
   const button = "btn inline-flex items-center justify-center rounded-full px-5 py-2.5 text-[13px] font-semibold transition disabled:opacity-50";
   const primary = cn(button, "bg-white text-[#111113] hover:opacity-90");
   const secondary = cn(button, "bg-surface-3 text-fg hover:bg-[#2d3036]");
+
+  const field = "h-9 w-full rounded-control border border-field bg-surface px-3 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none";
+  const attachSection = (
+    <div className="mt-5 border-t border-line-subtle pt-4">
+      <button
+        type="button"
+        onClick={() => setAdvancedOpen((prev) => !prev)}
+        aria-expanded={advancedOpen}
+        className="flex w-full items-center justify-between gap-2 rounded-control px-1 py-1 text-left"
+      >
+        <span>
+          <span className="block text-[13px] font-medium text-fg">Attach a channel you already have</span>
+          <span className="mt-0.5 block text-[12px] text-muted">From the terminal, an agent or another browser</span>
+        </span>
+        <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted transition-transform duration-200", advancedOpen && "rotate-180 text-fg")} />
+      </button>
+
+      {advancedOpen && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleAttachChannel();
+          }}
+          className="mt-3 space-y-3 rounded-[14px] border border-line-subtle bg-well p-4"
+        >
+          <label className="block">
+            <span className="mb-1 block text-[12px] text-fg-secondary">Agent Token</span>
+            <input
+              type="password"
+              autoComplete="off"
+              value={keyInput}
+              onChange={(e) => {
+                setKeyInput(e.target.value);
+                // The token names its channel, so nobody has to type that too.
+                const named = channelOfToken(e.target.value);
+                if (named) setChannelInput(named);
+              }}
+              placeholder="ifx_tok_v1…"
+              className={field}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[12px] text-fg-secondary">Channel ID</span>
+            <input type="text" autoComplete="off" spellCheck={false} value={channelInput} onChange={(e) => setChannelInput(e.target.value)} placeholder="C…" className={field} />
+          </label>
+          <p className="text-[12px] leading-relaxed text-muted">
+            The token fills in the channel ID. With only the ID, you can look at a channel but not pay with it. In the terminal,{" "}
+            <code className="font-code text-[11.5px] text-fg-secondary">inferenx export-token</code> prints the token.
+          </p>
+          <button type="submit" disabled={busy !== null || !(keyInput.trim() || channelInput.trim())} className={cn(primary, "w-full")}>
+            {busy === "attach" ? "Attaching…" : "Attach channel"}
+          </button>
+        </form>
+      )}
+    </div>
+  );
 
   const connectStep = (
     <>
@@ -521,70 +588,7 @@ export function WalletSheet({
         </div>
       )}
 
-        <div className="mt-5 border-t border-line-subtle pt-4">
-          <button
-            type="button"
-            onClick={() => setAdvancedOpen((prev) => !prev)}
-            aria-expanded={advancedOpen}
-            className="flex w-full items-center justify-between gap-2 rounded-control px-1 py-1 text-left transition-colors hover:text-fg"
-          >
-            <span className="text-[11px] font-medium text-muted">
-              Attach existing channel (CLI or SDK)
-            </span>
-            <ChevronDown
-              className={`h-4 w-4 text-muted transition-transform duration-200 ${
-                advancedOpen ? "rotate-180 text-fg" : ""
-              }`}
-            />
-          </button>
-
-          {advancedOpen && (
-            <div className="mt-3 space-y-3 rounded-[14px] border border-line-subtle bg-well p-4">
-              <div className="flex items-center justify-between">
-                <p className="text-[12px] text-fg-secondary">
-                  Paste a channel contract opened via CLI or SDK.
-                </p>
-                <a
-                  href="/docs/quickstart"
-                  className="inline-flex shrink-0 items-center gap-1 text-[11px] text-link hover:underline"
-                >
-                  Open via CLI <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
-              <div>
-                <label className="mb-1 block text-[12px] text-fg-secondary">
-                  Channel Contract ID
-                </label>
-                <input
-                  type="text"
-                  value={channelInput}
-                  onChange={(e) => setChannelInput(e.target.value)}
-                  placeholder="CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL"
-                  className="w-full rounded-control border border-field bg-surface px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[12px] text-fg-secondary">
-                  Commitment Secret Key (optional for read-only inspection)
-                </label>
-                <input
-                  type="password"
-                  value={commitSecretInput}
-                  onChange={(e) => setCommitSecretInput(e.target.value)}
-                  placeholder="S…"
-                  className="w-full rounded-control border border-field bg-surface px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={handleAttachChannel}
-                className="btn inline-flex w-full items-center justify-center rounded-full bg-surface-3 px-4 py-2.5 text-[13px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
-              >
-                Attach Channel Session
-              </button>
-            </div>
-          )}
-        </div>
+        {attachSection}
     </>
   );
 
@@ -687,6 +691,7 @@ export function WalletSheet({
           </a>
         </div>
       )}
+      {attachSection}
     </>
   );
 
@@ -738,6 +743,9 @@ export function WalletSheet({
         <button type="button" onClick={() => setChosenStep("connect")} className="hover:text-fg">
           {account ? "Use another wallet" : "Connect a wallet"}
         </button>
+        <button type="button" onClick={() => { setChannelInput(""); setChosenStep("connect"); setAdvancedOpen(true); }} className="hover:text-fg">
+          Attach another channel
+        </button>
         <button type="button" onClick={() => { setChosenStep(null); onSessionChange(null); }} className="hover:text-danger">
           Disconnect
         </button>
@@ -748,7 +756,7 @@ export function WalletSheet({
   const content = { connect: connectStep, open: openStep, ready: readyStep }[step];
   const title = { connect: "Connect a wallet", open: "Open a payment channel", ready: session?.commitmentSecret ? "Your channel is ready" : "Your channel is locked" }[step];
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 overflow-y-auto" onClick={onClose}>
       <div aria-hidden className="fixed inset-0 bg-black/75 backdrop-blur-sm" />
       <div className="relative flex min-h-full items-center justify-center p-4">
@@ -807,6 +815,7 @@ export function WalletSheet({
           </MotionConfig>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

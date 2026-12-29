@@ -8,6 +8,12 @@ icon: layers
 
 ```bash Terminal
 npx -y @inferenx/cli open --faucet --network testnet
+```
+
+On Mainnet, `INFERENX_FUNDER_SECRET` is the account that pays:
+
+```bash Terminal
+export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)   # the account that pays, or S...
 npx -y @inferenx/cli open --network mainnet --asset USDC --deposit 0.50 --sponsored
 ```
 
@@ -18,8 +24,6 @@ npx -y @inferenx/cli open --network mainnet --asset USDC --deposit 0.50 --sponso
 | `--faucet` | Testnet: create and fund a new account |
 | `--sponsored` | The gateway pays the network fee |
 | `--wait-ledgers <n>` | Waiting period for a refund without the gateway |
-
-On Mainnet, set `INFERENX_FUNDER_SECRET` to the account that pays.
 
 The channel is saved as the active one. A channel that was saved before is kept in a backup file next to it. [`sessions`](#sessions) switches back to it.
 

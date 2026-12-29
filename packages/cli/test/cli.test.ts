@@ -155,7 +155,7 @@ describe("@inferenx/cli", () => {
     }
   });
 
-  it("handles --version, unknown commands, invalid --network, and --deposit 0 before channel lookup (F11/F12)", async () => {
+  it("handles --version, unknown commands, invalid --network, and --deposit 0 before channel lookup", async () => {
     let out = "";
     let err = "";
     const io = {

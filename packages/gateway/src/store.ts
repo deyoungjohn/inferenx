@@ -223,7 +223,7 @@ export function keepReservationAlive(
 }
 
 /**
- * Zero-config in-memory atomic store for unit tests and local judge E2E runs.
+ * Zero-config in-memory atomic store for unit tests and local end-to-end runs.
  */
 export class InMemoryChannelStore implements ChannelStore {
   protected readonly channels = new Map<string, StoredChannelRecord>();

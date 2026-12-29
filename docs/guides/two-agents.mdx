@@ -24,4 +24,11 @@ At the end, the script adds up the signed receipts and compares them with what t
 
 What the agents made is in `agent-output/testnet`: the repaired code, the briefing, and a page with a link to every transaction.
 
-With `--mainnet` it prints an address, waits for 5 XLM, spends a few cents and sends the rest back.
+On Mainnet, name the account that pays. The script takes 5 XLM from it, spends a few cents and sends the rest back:
+
+```bash Terminal
+export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)   # the account that pays, or S...
+pnpm run agents --mainnet
+```
+
+Without that key, it prints an address and waits for 5 XLM.

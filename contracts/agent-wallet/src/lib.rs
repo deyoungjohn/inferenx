@@ -394,7 +394,7 @@ impl AgentWallet {
         {
             return Some(info.merchant);
         }
-        // R2-MED-3: Backward-compatible fallback for v1 upgraded wallets
+        // Backward-compatible fallback for v1 upgraded wallets
         env.storage()
             .persistent()
             .get::<DataKey, Address>(&DataKey::OwnedChannel(channel))
@@ -434,7 +434,7 @@ impl AgentWallet {
             return Err(WalletError::InvalidAmount);
         }
         let tokens = Self::approved_tokens(env);
-        // R2-HIGH-3: Prevent silent no-op on multi-token wallets; require explicit set_token_budget().
+        // Prevent silent no-op on multi-token wallets; require explicit set_token_budget().
         if tokens.len() > 1 {
             return Err(WalletError::MultiTokenPolicyRequired);
         }
@@ -464,7 +464,7 @@ impl AgentWallet {
             return Err(WalletError::InvalidAmount);
         }
         let tokens = Self::approved_tokens(env);
-        // R2-HIGH-3: Prevent silent no-op on multi-token wallets; require explicit set_token_budget().
+        // Prevent silent no-op on multi-token wallets; require explicit set_token_budget().
         if tokens.len() > 1 {
             return Err(WalletError::MultiTokenPolicyRequired);
         }
@@ -685,7 +685,7 @@ impl AgentWallet {
         }
         let policy_key = DataKey::TokenPolicy(token);
         if !env.storage().instance().has(&policy_key) {
-            // R2-HIGH-3: Fail closed (daily_budget = 0) for newly approved tokens until the Owner
+            // Fail closed (daily_budget = 0) for newly approved tokens until the Owner
             // explicitly sets a per-token budget via `set_token_budget()`, preventing unit confusion.
             env.storage().instance().set(
                 &policy_key,
@@ -1160,7 +1160,7 @@ fn load_and_bump_owned_channel(
         );
         return Some(info);
     }
-    // R2-MED-3: Graceful v1 -> v2 upgrade fallback when a single-token wallet had v1 OwnedChannel(Address)
+    // Graceful v1 -> v2 upgrade fallback when a single-token wallet had v1 OwnedChannel(Address)
     let key_v1 = DataKey::OwnedChannel(channel.clone());
     if let Some(merchant) = env.storage().persistent().get::<DataKey, Address>(&key_v1) {
         env.storage().persistent().extend_ttl(

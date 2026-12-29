@@ -1,6 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * Turnkey judge verification script for Inferenx unilateral dispute resolution
+ * Verification script for Inferenx unilateral dispute resolution
  * (`close_start()` + `refund()`) and multimodal MPP image/vision metering.
  *
  * Usage:
@@ -110,7 +110,7 @@ async function main() {
   const skipMultimodal = args.includes("--skip-multimodal");
   const sponsored = args.includes("--sponsored");
 
-  console.log(`\n${c.banner(`=== Inferenx Judge Verification (${network.toUpperCase()} · ${assetMeta.code}) ===`)}`);
+  console.log(`\n${c.banner(`=== Inferenx: dispute and images (${network.toUpperCase()} · ${assetMeta.code}) ===`)}`);
   console.log(`${c.label("Gateway:")} ${c.url(gatewayUrl)}`);
   console.log(`${c.label("RPC:    ")} ${c.id(rpcUrl)}`);
 

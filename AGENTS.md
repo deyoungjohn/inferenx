@@ -33,7 +33,7 @@ Inferenx is built for autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, headl
 - `packages/cli` — CLI (`open [--sponsored]`, `chat [--image-url]`, `image`, `image-models`, `proxy [--port 4020]` local OpenAI-compatible shim for Cline/Aider/OpenCode/n8n, `topup`, `status`, `settle`, `close`, `dispute`, `models`) with cross-platform OS-native session persistence (`INFERENX_SESSION_FILE`, `INFERENX_CONFIG_DIR`, Windows `%APPDATA%`, macOS `Application Support`, Linux XDG).
 - `packages/web` — React + Vite + Tailwind v4 web app (Landing, Docs, Public `/explorer`, Overview, Playground, Models, Channels with browser-native unilateral dispute exit, Settings, Stellar Wallets Kit + 1-click Testnet ephemeral session).
 - `contracts/scripts` — Reproducible build and deployment scripts for `stellar-experimental/one-way-channel` (`build-wasm.sh`, `deploy-factory.sh`).
-- `scripts/agents/` — Two agents that do real work and pay for it (`pnpm run agents [--mainnet]`). The first thing to show a judge.
+- `scripts/agents/` — Two agents that do real work and pay for it (`pnpm run agents [--mainnet]`). The quickest way to see the product work.
 - `scripts/gateway/` — A gateway of your own in one command (`pnpm run gateway`), without an API key. `pnpm run verify --testnet --local-gateway` tests it.
 - `scripts/contracts/` — `pnpm run contracts:renew [--check]`. Stellar archives contracts whose storage is not paid for. Testnet pays for 7 days on deployment, Mainnet for 120.
 - `scripts/reproduce/` — `pnpm run reproduce [--deploy-contracts]`: everything on Testnet with a new gateway key, the caller's OpenRouter key and, if asked, freshly deployed contracts.
@@ -67,19 +67,21 @@ pnpm run agents
 - **Local OpenAI Proxy (`@inferenx/cli`)**: `inferenx proxy --port 4020` binds `127.0.0.1` by default, auto-signs Ed25519 PoP + HTTP 402 + mid-stream `mpp_checkpoint`, and strips `mpp_*` SSE frames for Cline, Aider, OpenCode, n8n, Open WebUI and CrewAI. Cursor needs a public HTTPS address, not `localhost`.
 - **MCP & Gemini CLI Manifests**: Root `server.json` (`io.github.deyoungjohn/inferenx` for Official MCP Registry via `mcp-publisher`) and `gemini-extension.json` (Gemini CLI, running the local `npx -y @inferenx/mcp-server` so that payments can be signed). `@inferenx/mcp-server` declares `mcpName: "io.github.deyoungjohn/inferenx"` and `publishConfig.access = "public"`.
 - **Vercel AI SDK & OpenAI TS Adapter**: `@inferenx/sdk-client/ai-sdk` (`createInferenxOpenAICompatibleOptions`, `createInferenxProvider`) wraps `createMeteredFetch` for `@ai-sdk/openai-compatible` and `openai` JS/TS SDKs.
-- **Web3 Agent Framework Plugin**: `@inferenx/sdk-client/agent-plugin` (`createInferenxAgentPlugin`) exports ElizaOS-compatible `actions` (`INFERENX_OPEN_CHANNEL`, `INFERENX_CHAT`, `INFERENX_GENERATE_IMAGE`, `INFERENX_CHANNEL_STATUS`, `INFERENX_CLOSE_CHANNEL`) and framework-agnostic `tools` for Daydreams, Stellar Agent Kit, Mastra, and LangChain JS.
+- **Web3 Agent Framework Plugin**: `@inferenx/sdk-client/agent-plugin` (`createInferenxAgentPlugin`) exports ElizaOS-compatible `actions` (`INFERENX_OPEN_CHANNEL`, `INFERENX_CHAT`, `INFERENX_GENERATE_IMAGE`, `INFERENX_CHANNEL_STATUS`, `INFERENX_CLOSE_CHANNEL`) and framework-agnostic `tools` for Stellar Agent Kit, Mastra and LangChain JS. Daydreams uses the AI SDK provider, and Rig the local proxy.
 - **Python `httpx` Transport (`python/`)**: Standalone PyPI package (`inferenx`) providing `InferenxTransport` and `AsyncInferenxTransport` with Stellar StrKey Ed25519 `inferenx:auth:v2` PoP signing, 402 auto-commit, mid-stream `mpp_checkpoint` handling, spend caps, and `mpp_*` SSE stripping for `openai.OpenAI` / `AsyncOpenAI`, LangGraph, and CrewAI (`PYTHONPATH=python python3 -m unittest discover -s python/tests`).
 
 - **Scoped Spend-Capped Agent Token & GitHub Action**: Portable `ifx_tok_v1.<base64url>` (`encodeAgentToken`/`decodeAgentToken` in `@inferenx/shared`, zero funder secret) supported by Web UI (`Copy Agent Token` & `Copy proxy command` on `ChannelsPage`), CLI (`inferenx import-token`, `inferenx export-token`, `INFERENX_AGENT_TOKEN` env var), Python (`InferenxTransport.from_agent_token`), and reusable composite GitHub Action `.github/actions/inferenx-run/action.yml` (+ `.github/examples/inferenx-pr-review.yml`).
 
 ## UI Invariants
 
-- **Audit Report Precedence Rule:** If any uploaded audit report (UI, UX, security, or code review) conflicts with an explicit user instruction or invariant listed below (e.g., Inter-only typography, max 10 rows per table via `Pagination`, filled `rounded-full` buttons without outlines, Expo monochrome palette, or per-wallet dashboard isolation), skip the conflicting recommendation. Ask the user whenever unsure.
 - **Per-Wallet Dashboard Isolation Invariant:** Every `/app` dashboard view (`OverviewPage`, `ChannelsPage`, etc.) MUST scope channels, KPIs, and transaction tables strictly to the connected wallet (`?from=<G...>`) or attached channel (`?channelId=<C...>`). Never display global gateway activity or another address's CLI runs inside a user's dashboard.
 - **Table Pagination & Active Circle Invariant:** Every data `<table>` across `packages/web` MUST paginate with a maximum of **10 rows per page** using `Pagination.tsx`, and the active page highlight circle MUST remain solid white (`bg-white` with dark text).
 - **Models Search & Sidebar Chrome Invariant:** Keep the suggestive `LiquidGlassSearch` modal bar on `ModelsPage`, and do not place status dots inside the `Mainnet` / `Testnet` tabs or the `Connect Wallet` chip.
-- **Inter-Only Typography Invariant:** The entire web UI strictly uses Inter (`Inter Variable`, `Inter`, sans-serif) with `tabular-nums` for numeric alignment. Never load or switch to monospace fonts.
+- **Typography Invariant:** The web UI uses Inter with `tabular-nums` for numbers. Only code uses JetBrains Mono.
 - **Decimal Cap Invariant:** All displayed currency, asset, and percentage figures are capped at 2 decimal places (`0.00%`, `$0.00`, `<$0.01`, `1.00 XLM`).
+
+- **Floating Menus Invariant:** Menus and dialogs float over the page (`FloatingMenu.tsx`, or a portal to `document.body`), so that no card can cut them off.
+- **Messages Invariant:** Results and errors go through `useToasts()` in plain words. Status codes and model IDs appear only in the wire inspector.
 
 ## Safety & Experimental Disclosure
 

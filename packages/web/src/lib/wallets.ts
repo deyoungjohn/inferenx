@@ -81,7 +81,7 @@ function isWebPopupModule(mod: {
 }
 
 /**
- * Initialize Stellar Wallets Kit once with dark Expo/Inter theme and all default Stellar wallet modules
+ * Initialize Stellar Wallets Kit once with our dark theme and all default Stellar wallet modules
  * (browser extensions, web wallets, and hardware signers).
  */
 export function ensureWalletKit(network: "testnet" | "mainnet" = "testnet"): void {

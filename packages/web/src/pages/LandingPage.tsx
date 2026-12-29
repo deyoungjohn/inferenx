@@ -197,7 +197,7 @@ export function LandingPage() {
         <section className="relative overflow-hidden border-b border-line-subtle">
           <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-center gap-10 px-4 py-20 sm:px-6 lg:grid-cols-12 lg:py-28">
             <div className="lg:col-span-5">
-              <HeroTitle text="Pay-per-token AI infrastructure" className="text-[46px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[58px]" />
+              <HeroTitle text="The AI inference gateway built for agents" className="text-[46px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[58px]" />
               <Reveal delay={0.35} className="mt-8 flex flex-wrap items-center gap-3.5">
                 <Link
                   to="/app/start"

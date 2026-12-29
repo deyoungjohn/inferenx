@@ -515,7 +515,7 @@ export function ConsoleWorkflowMockup() {
             <div>
               <p className="text-[16px] font-semibold text-fg">Channel lifecycle pipeline</p>
               <p className="text-caption text-[13px] text-muted">
-                One on-chain open, unlimited off-chain token vouchers, incremental settlement
+                One onchain open, unlimited offchain token vouchers, incremental settlement
               </p>
             </div>
             <span className="font-mono text-[11.5px] text-muted">
@@ -532,7 +532,7 @@ export function ConsoleWorkflowMockup() {
             ].map((node, idx) => (
               <RevealItem key={node.title} className="relative">
                 <div className="rounded-[10px] border border-line bg-well p-4">
-                  <span className={`inline-flex items-center gap-1.5 text-[13px] font-semibold text-fg ${node.monoTitle ? "font-mono" : ""}`}>
+                  <span className={`inline-flex items-center gap-1.5 text-[13px] font-semibold text-fg ${node.monoTitle ? "font-code" : ""}`}>
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
                     {node.title}
                   </span>

@@ -192,7 +192,7 @@ export function MorphSelect({
             </div>
           </div>
         )}
-        <ul role="listbox" className="max-h-72 overflow-y-auto p-1.5">
+        <ul role="listbox" className="no-scrollbar max-h-72 overflow-y-auto p-1.5">
           {pageOptions.length === 0 ? (
             <li className="px-3 py-4 text-center text-[12px] text-muted">{emptyLabel}</li>
           ) : (

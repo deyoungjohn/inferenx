@@ -1,7 +1,37 @@
 import { Check, Copy } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { cn } from "../../lib/cn";
 import { maskSecrets } from "../../lib/setup";
+
+/** Comments, strings and options, in the colours of the code on the docs pages. */
+const TOKENS = /(^\s*(?:#|\/\/).*$)|("(?:[^"\\\n]|\\.)*"|'[^'\n]*')|((?<=\s)--?[a-z][\w-]*)/gim;
+
+function highlight(line: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  let end = 0;
+  for (const match of line.matchAll(TOKENS)) {
+    parts.push(line.slice(end, match.index));
+    const color = match[1] ? "text-muted" : match[2] ? "text-[#99ffe4]" : "text-[#ffc799]";
+    parts.push(<span key={match.index} className={color}>{match[0]}</span>);
+    end = match.index + match[0].length;
+  }
+  parts.push(line.slice(end));
+  return parts;
+}
+
+/** Shell commands get a prompt sign, which is neither selected nor copied. */
+function CodeLines({ code, shell }: { code: string; shell: boolean }) {
+  const lines = code.split("\n");
+  return lines.map((line, i) => (
+    <span key={i}>
+      {shell && line.trim() && !line.trimStart().startsWith("#") && !lines[i - 1]?.endsWith("\\") && (
+        <span aria-hidden className="select-none text-muted">{"$ "}</span>
+      )}
+      {highlight(line)}
+      {i < lines.length - 1 && "\n"}
+    </span>
+  ));
+}
 
 export function CodeBlock({
   title,
@@ -56,11 +86,11 @@ export function CodeBlock({
         tabIndex={0}
         className={cn(
           fill ? "no-scrollbar min-h-0 flex-1 [mask-image:linear-gradient(to_bottom,black_calc(100%-28px),transparent)]" : "max-h-[420px]",
-          "overflow-auto p-4 text-[13px] leading-[1.7] text-fg",
+          "overflow-auto p-4 text-[12.5px] leading-[1.75] text-fg",
           wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
         )}
       >
-        <code>{maskSecrets(code, secrets)}</code>
+        <code>{wrap ? maskSecrets(code, secrets) : <CodeLines code={maskSecrets(code, secrets)} shell={title === "Terminal"} />}</code>
       </pre>
     </div>
   );

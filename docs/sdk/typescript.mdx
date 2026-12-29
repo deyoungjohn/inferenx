@@ -70,7 +70,7 @@ const { channelId, commitmentKeypair } = await client.openChannel({
   funderKeypair: Keypair.fromSecret(process.env.INFERENX_FUNDER_SECRET),
   initialDepositUnits: 10_000_000n, // 1 XLM
   onOpened: ({ channelId, commitmentKeypair }) => {
-    // Save both now. The deposit is on chain, but the gateway does not know the channel yet.
+    // Save both now. The deposit is onchain, but the gateway does not know the channel yet.
   },
 });
 

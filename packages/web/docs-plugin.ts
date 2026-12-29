@@ -27,7 +27,7 @@ interface HastNode {
 }
 
 const highlighter = await createHighlighter({
-  themes: ["dark-plus"],
+  themes: ["vesper"],
   langs: ["bash", "json", "javascript", "python", "yaml", "text"],
 });
 
@@ -41,8 +41,8 @@ function rehypeCodeFrames() {
       const name = String((code.properties?.className as string[] | undefined)?.[0] ?? "language-text").slice(9);
       const html = highlighter.codeToHtml(text, {
         lang: name === "js" ? "javascript" : name,
-        theme: "dark-plus",
-        colorReplacements: { "#1e1e1e": "transparent" },
+        theme: "vesper",
+        colorReplacements: { "#101010": "transparent" },
       });
       const attribute = (key: string, value: string) => ({ type: "mdxJsxAttribute", name: key, value });
       node.children![i] = {

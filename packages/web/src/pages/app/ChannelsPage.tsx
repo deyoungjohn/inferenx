@@ -199,7 +199,7 @@ export function ChannelsPage() {
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : String(err);
       if (rawMsg.includes("SETTLE_THRESHOLD_NOT_MET")) {
-        setError("Unsettled balance is below the on-chain settlement threshold. Stream more tokens or close the channel to settle.");
+        setError("Unsettled balance is below the onchain settlement threshold. Stream more tokens or close the channel to settle.");
       } else {
         setError(rawMsg);
       }
@@ -230,8 +230,8 @@ export function ChannelsPage() {
       });
       setMessage(
         action === "close_start"
-          ? `Unilateral dispute exit started on-chain (tx ${result.txHash.slice(0, 14)}…). Once the exit window elapses, click Claim Refund.`
-          : `Unilateral refund claimed on-chain (tx ${result.txHash.slice(0, 14)}…). Remaining balance returned to your wallet.`,
+          ? `Unilateral dispute exit started onchain (tx ${result.txHash.slice(0, 14)}…). Once the exit window elapses, click Claim Refund.`
+          : `Unilateral refund claimed onchain (tx ${result.txHash.slice(0, 14)}…). Remaining balance returned to your wallet.`,
       );
       setLastTxUrl(result.explorerUrl);
       await inspect(status.channelId);
@@ -291,7 +291,7 @@ export function ChannelsPage() {
         subtitle={
           session?.funderPublicKey
             ? `Channels owned by ${shortenAddress(session.funderPublicKey, 6, 4)} on Stellar ${network === "mainnet" ? "Mainnet" : "Testnet"}.`
-            : "Connect a wallet to load your on-chain payment channels automatically."
+            : "Connect a wallet to load your onchain payment channels automatically."
         }
         action={
           <button
@@ -481,7 +481,7 @@ export function ChannelsPage() {
 
           <SectionCard
             title="Channel Lifecycle Controls"
-            subtitle="Settle accrued commitments on-chain while keeping the channel open, or cooperatively close to refund unspent funds."
+            subtitle="Settle accrued commitments onchain while keeping the channel open, or cooperatively close to refund unspent funds."
             action={
               <a
                 href={`${explorerPrefix}/contract/${status.channelId}`}

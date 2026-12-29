@@ -66,7 +66,7 @@ export function LandingPage() {
   const modelCountLabel = liveModelCount ? `${liveModelCount.toLocaleString()}` : "340+";
 
   return (
-    <div className="min-h-dvh bg-bg text-fg selection:bg-white/20">
+    <div className="min-h-dvh bg-bg text-fg">
       {/* Sticky Expo-style dark header */}
       <header className="sticky top-0 z-40 border-b border-line-subtle/80 bg-bg/90 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-[1240px] items-center justify-between px-4 sm:px-6">
@@ -224,15 +224,13 @@ export function LandingPage() {
                 className="inline-flex items-center gap-2 text-[13px] font-medium text-fg-secondary transition-colors hover:text-fg"
               >
                 <span className="relative h-2 w-2 rounded-full bg-success"><span className="ping-soft absolute inset-0 rounded-full bg-success" /></span>
-                <span className="font-semibold text-fg">Stellar Mainnet &amp; Testnet</span>
-                <span className="text-muted">·</span>
-                <span>MPP Channels</span>
+                <span className="font-semibold text-fg">Live on Stellar Testnet and Mainnet</span>
                 <ArrowRight className="h-3.5 w-3.5 text-muted" />
               </Link>
               <p className="mt-5 text-[16.5px] leading-[1.6] text-fg-secondary">
                 Built for autonomous AI agents without credit cards or API keys. Open one
                 Stellar Soroban payment channel, stream {modelCountLabel} models over zero-gas mid-stream
-                Ed25519 checkpoints, and settle exact token costs with unilateral on-chain exit.
+                Ed25519 checkpoints, and settle exact token costs with unilateral onchain exit.
               </p>
             </Reveal>
           </div>
@@ -290,7 +288,7 @@ export function LandingPage() {
                       Beyond per-request x402 settlement
                     </h3>
                     <p className="mt-2 max-w-[380px] text-[13.5px] leading-[1.55] text-fg-secondary">
-                      1 on-chain open funds hundreds of zero-gas mid-stream checkpoints via hosted
+                      One channel funds hundreds of zero-gas mid-stream checkpoints via hosted
                       MCP, CLI, or SDK—with channel deposit as a hard spend cap.
                     </p>
                     <Link
@@ -370,10 +368,7 @@ export function LandingPage() {
         {/* 4b. Standard x402 vs Inferenx Comparison (flat monochrome cards, no gradient) */}
         <section className="mx-auto max-w-[1040px] px-4 pb-20 sm:px-6">
           <Reveal className="text-center">
-            <span className="inline-flex items-center rounded-full border border-line-subtle bg-surface px-4 py-1.5 text-[12px] font-medium text-fg-secondary">
-              Comparison
-            </span>
-            <h2 className="mt-5 text-[36px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[48px]">
+            <h2 className="text-[36px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[48px]">
               Why pay per token
               <br />
               through Inferenx?
@@ -389,14 +384,16 @@ export function LandingPage() {
               <div className="flex h-[408px] items-center rounded-[16px] border border-line-subtle bg-[#111214] p-7 sm:p-8 md:h-[440px] lg:h-[400px]">
                 <RevealGroup as="ul" className="space-y-5 text-[15px] text-muted">
                   {[
-                    "On-chain or facilitator settlement on every API call",
+                    "Onchain or facilitator settlement on every API call",
                     "x402 v2 upto still pre-authorizes a max ceiling per request",
                     "No mid-stream checkpoint halting on runaway streams",
                     "Per-call facilitator latency and signing overhead",
                     "No reusable multi-request channel with unilateral exit",
                   ].map((item) => (
                     <RevealItem as="li" key={item} className="flex items-start gap-3.5">
-                      <X className="mt-0.5 h-4 w-4 shrink-0 text-muted/70" />
+                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--red-3)] text-danger">
+                        <X className="h-3 w-3" />
+                      </span>
                       <span className="line-through decoration-muted/60">{item}</span>
                     </RevealItem>
                   ))}
@@ -419,10 +416,10 @@ export function LandingPage() {
                     "Live mid-stream Ed25519 checkpoints meter the exact token cost",
                     "Hard channel deposit cap halts runaway streams mid-generation",
                     "5 Stellar SEP-41 stablecoins (USDC, PYUSD, EURC, USDT0, USDe)",
-                    "Non-custodial Soroban channel with trustless close_start() + refund()",
-                  ].map((item) => (
-                    <RevealItem as="li" key={item} className="flex items-start gap-3.5">
-                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-fg">
+                    <>Non-custodial Soroban channel with trustless <code className="text-[0.88em]">close_start()</code> + <code className="text-[0.88em]">refund()</code></>,
+                  ].map((item, i) => (
+                    <RevealItem as="li" key={i} className="flex items-start gap-3.5">
+                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--green-3)] text-success">
                         <Check className="h-3 w-3" />
                       </span>
                       <span>{item}</span>
@@ -461,7 +458,7 @@ export function LandingPage() {
             <StackedSettlementCard />
             <div className="mt-10">
               <h3 className="text-[34px] font-bold leading-[1.12] tracking-[-0.015em] text-[#edeef0] sm:text-[38px]">
-                Settle on-chain
+                Settle onchain
                 <br />
                 without dropping streams
               </h3>
@@ -486,7 +483,7 @@ export function LandingPage() {
               A payment channel in your agent&apos;s hands
             </h2>
             <p className="mx-auto mt-3 max-w-xl text-[16px] text-fg-secondary">
-              Every token chunk advances a signed off-chain voucher—with live receipts and on-chain
+              Every token chunk advances a signed offchain voucher—with live receipts and onchain
               proofs attached automatically.
             </p>
             <Link
@@ -549,7 +546,7 @@ export function LandingPage() {
                 </div>
                 <div className="mt-3.5 rounded-[10px] border border-line-subtle bg-surface p-4">
                   <p className="text-[13.5px] leading-[1.6] text-fg-secondary">
-                    Soroban payment channels meter AI streams token by token, and settle on-chain only
+                    Soroban payment channels meter AI streams token by token, and settle onchain only
                     when needed.
                   </p>
                 </div>
@@ -660,7 +657,7 @@ export function LandingPage() {
                 Built-in metering and observability
               </h3>
               <p className="mx-auto mt-3 max-w-sm text-[15px] leading-[1.6] text-fg-secondary">
-                Sub-millisecond off-chain voucher signing with exact integer token accounting and
+                Sub-millisecond offchain voucher signing with exact integer token accounting and
                 real-time settlement telemetry.
               </p>
               <Link
@@ -680,7 +677,7 @@ export function LandingPage() {
               Automate channels, metering, and settlement
             </h2>
             <p className="mx-auto mt-3 max-w-xl text-[16px] text-fg-secondary">
-              Inspect every open channel, signed voucher, and on-chain Stellar transaction from one
+              Inspect every open channel, signed voucher, and onchain Stellar transaction from one
               unified console.
             </p>
             <Link

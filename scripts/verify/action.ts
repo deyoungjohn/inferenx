@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { Inconclusive, must, REPO_ROOT, type Check } from "./adversarial/core.js";
 import type { Live } from "./adversarial/live.js";
+import { runCommand } from "../lib/run-command.js";
 import { runSuite } from "./suite.js";
 
 const action = readFileSync(join(REPO_ROOT, ".github/actions/inferenx-run/action.yml"), "utf8");
@@ -49,9 +50,8 @@ async function runAction(live: Live, inputs: Record<string, string>, cwd = dir, 
   const inherited = Object.fromEntries(
     ["HOME", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])),
   );
-  const run = spawnSync("bash", ["-c", script], {
+  const run = await runCommand("bash", ["-c", script], {
     cwd,
-    encoding: "utf8",
     timeout: 240_000,
     env: {
       ...inherited,

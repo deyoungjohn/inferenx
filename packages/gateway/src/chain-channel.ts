@@ -37,6 +37,10 @@ export interface SettlementTxResult {
   explorerUrl: string;
 }
 
+/** Together a little longer than one ledger. */
+const SIMULATION_RETRIES = 2;
+const SIMULATION_RETRY_MS = 3_000;
+
 export interface SponsoredOpenResult {
   channelId: string;
   txHash: string;
@@ -886,8 +890,14 @@ export class RpcChainChannelService implements ChainChannelService {
     const validated = validateSponsoredOpenTransaction(txXdr, this.config);
 
     // R6-1: Pre-simulate innerTx before fee-bumping so failing/unfunded/expired txs never drain gateway XLM.
-    const sim = await this.ask((server) => server.simulateTransaction(validated.innerTx));
+    // A node can be a ledger behind the one the caller used, and not know an account funded just now.
+    let sim = await this.ask((server) => server.simulateTransaction(validated.innerTx));
+    for (let i = 0; i < SIMULATION_RETRIES && rpc.Api.isSimulationError(sim); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, SIMULATION_RETRY_MS));
+      sim = await this.ask((server) => server.simulateTransaction(validated.innerTx));
+    }
     if (rpc.Api.isSimulationError(sim)) {
+      console.error("[inferenx-gateway] Sponsored open simulation failed:", sim.error);
       throw new SponsoredOpenValidationError(
         "SIMULATION_FAILED",
         "Sponsored Factory::open simulation failed; verify stablecoin balance, trustline, and auth.",

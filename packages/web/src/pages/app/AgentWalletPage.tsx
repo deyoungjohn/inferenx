@@ -389,7 +389,7 @@ export function AgentWalletPage() {
           <div className="flex flex-col items-center justify-center py-8 text-center">
             <p className="text-[13px] font-medium text-fg">Connect a wallet to deploy</p>
             <p className="mt-1 max-w-md text-[12px] text-muted">
-              Connect your Stellar wallet to deploy a non-custodial Agent Wallet with on-chain daily spend limits and an approved merchant allowlist.
+              Connect your Stellar wallet to deploy a non-custodial Agent Wallet with onchain daily spend limits and an approved merchant allowlist.
             </p>
             <button
               type="button"

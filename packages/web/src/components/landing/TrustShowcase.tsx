@@ -183,7 +183,7 @@ export function TrustShowcase() {
               </span>
             }
             wallet="Channel Commitment Key"
-            what="Sign off-chain per-token vouchers only"
+            what="Sign offchain per-token vouchers only"
             actionLabel="Bound"
           />
         </div>
@@ -211,7 +211,7 @@ export function TrustShowcase() {
       id: "metering",
       icon: Coins,
       title: "Exact token metering before settlement",
-      body: "Prompt and completion tokens are priced with exact integer precision across Stellar SEP-41 stablecoins—settling incrementally on-chain with zero gas per token.",
+      body: "Prompt and completion tokens are priced with exact integer precision across Stellar SEP-41 stablecoins—settling incrementally onchain with zero gas per token.",
       visual: <MeteringBreakdownCard />,
     },
     {
@@ -224,7 +224,7 @@ export function TrustShowcase() {
           <InferenxLogo size={48} className="rounded-2xl" />
           <p className="text-base font-medium text-fg">Open, stream, settle.</p>
           <p className="text-sm text-muted">
-            Non-custodial on Stellar. Verified on-chain, nowhere else.
+            Non-custodial on Stellar. Verified onchain, nowhere else.
           </p>
         </div>
       ),
@@ -334,10 +334,10 @@ export function TrustShowcase() {
             </span>
           </div>
 
-          {/* Rising showcase card (unrotated so copy never clips) */}
+          {/* Rising showcase card, leaning slightly to the left */}
           <div className="flex flex-1 items-center justify-center py-8">
             <div key={point.id} className="temper-rise flex w-full justify-center">
-              <div className="flex w-full max-w-md justify-center drop-shadow-[0_24px_32px_rgba(0,0,0,0.45)]">
+              <div className="flex w-full max-w-md -rotate-2 justify-center drop-shadow-[0_30px_40px_rgba(0,0,0,0.55)]">
                 {point.visual}
               </div>
             </div>

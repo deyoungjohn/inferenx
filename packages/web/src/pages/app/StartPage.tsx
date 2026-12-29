@@ -289,7 +289,7 @@ export function StartPage() {
                 placeholder="C…"
                 spellCheck={false}
                 aria-invalid={pasted !== "" && !CHANNEL_ID.test(pasted)}
-                className="h-10 w-full rounded-control border border-line-subtle bg-well px-3.5 text-[13px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
+                className="h-10 w-full rounded-control border border-field bg-well px-3.5 text-[13px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
               />
               {pasted !== "" && !CHANNEL_ID.test(pasted) && (
                 <span className="mt-1.5 block text-[12px] text-warning">A channel ID starts with C and has 56 characters.</span>

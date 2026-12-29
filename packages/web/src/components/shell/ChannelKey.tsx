@@ -66,7 +66,7 @@ export function UnlockChannel({ session, onUnlock, children }: {
             setValue(e.target.value);
             setError(null);
           }}
-          className="h-9 min-w-0 shrink-0 rounded-control sm:flex-1 sm:shrink border border-line-subtle bg-well px-3 text-[12.5px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
+          className="h-9 min-w-0 shrink-0 rounded-control sm:flex-1 sm:shrink border border-field bg-well px-3 text-[12.5px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
         />
         <div className="btn-row flex shrink-0 gap-2">
         <button

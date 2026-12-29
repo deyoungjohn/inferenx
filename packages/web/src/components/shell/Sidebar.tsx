@@ -298,7 +298,7 @@ export function Sidebar({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Jump to…"
-              className="w-full rounded-control border border-line-subtle bg-well py-1.5 pr-2.5 pl-8 text-[12px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
+              className="w-full rounded-control border border-field bg-well py-1.5 pr-2.5 pl-8 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
             />
           </div>
         )}

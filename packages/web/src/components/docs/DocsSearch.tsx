@@ -43,7 +43,7 @@ export function DocsSearch() {
         type="button"
         onClick={open}
         aria-label="Search the documentation"
-        className="ml-auto flex h-[38px] items-center gap-3 rounded-[12px] border border-line bg-surface px-3 text-[14px] text-muted transition-colors hover:border-fg-secondary/50 lg:ml-0 lg:w-[440px] lg:px-4"
+        className="ml-auto flex h-[38px] items-center gap-3 rounded-[12px] border border-field bg-surface px-3 text-[14px] text-muted transition-colors hover:border-fg-secondary/50 lg:ml-0 lg:w-[440px] lg:px-4"
       >
         <Search aria-hidden className="h-4 w-4 shrink-0" />
         <span className="hidden flex-1 text-left lg:block">Search...</span>

@@ -657,7 +657,7 @@ export function WalletSheet({
             onChange={(e) => handleDepositInputChange(e.target.value)}
             disabled={busy !== null}
             placeholder="1.00"
-            className="min-h-0 w-full flex-1 rounded-[12px] border border-line-subtle bg-well px-3.5 text-[15px] font-medium tabular-nums text-fg placeholder:text-muted focus:border-line focus:outline-none"
+            className="min-h-0 w-full flex-1 rounded-[12px] border border-field bg-well px-3.5 text-[15px] font-medium tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
           />
         </label>
       </div>

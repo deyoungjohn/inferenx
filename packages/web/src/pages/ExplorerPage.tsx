@@ -259,7 +259,7 @@ export function ExplorerPage() {
               value={query}
               onChange={(e) => updateParams({ q: e.target.value || null, page: null })}
               placeholder="Filter by channel, asset, or tx…"
-              className="w-full rounded-[12px] border border-line-subtle bg-surface py-2 pr-3.5 pl-10 text-[12.5px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
+              className="w-full rounded-[12px] border border-field bg-surface py-2 pr-3.5 pl-10 text-[12.5px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
             />
           </div>
         </div>

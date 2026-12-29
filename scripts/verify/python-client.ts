@@ -1,9 +1,9 @@
 /** Checks the Python client against the live gateway, on a channel that is opened and closed here. */
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { must, type Check } from "./adversarial/core.js";
 import type { Live } from "./adversarial/live.js";
 import { findPython } from "./python-env.js";
+import { runCommand } from "../lib/run-command.js";
 import { runSuite } from "./suite.js";
 
 const python = findPython();
@@ -25,9 +25,9 @@ const check = (id: string, title: string, name: string): Check<Live> => ({
     return live.whenModelAnswers(async () => {
       const env = { ...process.env, INFERENX_AGENT_TOKEN: token, GATEWAY: live.gatewayUrl, GATEWAY_KEY: live.health.gatewayRecipientPublicKey, MODEL: live.model };
       delete (env as Record<string, unknown>).INFERENX_FUNDER_SECRET;
-      const run = spawnSync(python.path, [SCRIPT, name], { env: { ...env, PYTHONPATH: python.packageDir }, encoding: "utf8", timeout: 240_000 });
-      const last = run.stdout?.trim().split("\n").at(-1);
-      if (!last?.startsWith("{")) throw new Error(run.stderr?.trim().split("\n").at(-1) || "the script printed nothing");
+      const run = await runCommand(python.path, [SCRIPT, name], { env: { ...env, PYTHONPATH: python.packageDir }, timeout: 240_000 });
+      const last = run.stdout.trim().split("\n").at(-1);
+      if (!last?.startsWith("{")) throw new Error(run.stderr.trim().split("\n").at(-1) || "the script printed nothing");
       const { ok, detail } = JSON.parse(last) as { ok: boolean; detail: string };
       must(ok, detail);
       return detail;

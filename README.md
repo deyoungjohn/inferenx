@@ -2,7 +2,7 @@
 
 **AI agents pay for exactly the tokens they use, from one small deposit on Stellar. No account, no API key, no credit card.**
 
-Live on Stellar Mainnet, with real money in six assets.
+**326 of 326 checks passed on Stellar Mainnet, with real money, on our hosted gateway.** [See the full output](scripts/verify/results/mainnet.md). It is live now, in six assets.
 
 **[Demo video](https://youtu.be/3Y1LP-RVLmg)** · **[Live app](https://inferenx.incepture.dev)** · **[Onchain proof](https://inferenx.incepture.dev/explorer)** · **[Mainnet proofs](MAINNET_PROOFS.md)** · **[Check it yourself](#check-it-in-3-minutes)** · **[Docs](https://inferenx.incepture.dev/docs)** · **[DoraHacks](https://dorahacks.io/build/57425)**
 
@@ -31,7 +31,7 @@ npx -y @inferenx/cli chat "Explain payment channels in one sentence."
 npx -y @inferenx/cli close                               # pays the bill, returns the rest
 ```
 
-Real money on Mainnet: [`MAINNET_PROOFS.md`](MAINNET_PROOFS.md) lists 44 transactions with their times, from six assets to a refund without the gateway.
+More real money on Mainnet: [`MAINNET_PROOFS.md`](MAINNET_PROOFS.md) lists 44 transactions with their times, from six assets to a refund without the gateway.
 
 > [!NOTE]
 > **No wallet is needed for the steps above.** If you connect a wallet later, Blockaid currently flags our new domain as a false positive. All source code is public here, and `pnpm run local` runs the exact same app on your own computer.

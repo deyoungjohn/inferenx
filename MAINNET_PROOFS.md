@@ -1,5 +1,7 @@
 # Mainnet proofs
 
+**326 of 326 checks passed on Mainnet, on our hosted gateway.** [Full output with transaction links](scripts/verify/results/mainnet.md).
+
 Real payments on Stellar Mainnet, with real money. Every row links to its transaction, so nothing here has to be believed. All times are UTC, December 2026, as recorded by the ledger.
 
 | What it proves | Section |

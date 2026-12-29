@@ -227,6 +227,12 @@ export function LandingPage() {
                 <span className="font-semibold text-fg">Live on Stellar Testnet and Mainnet</span>
                 <ArrowRight className="h-3.5 w-3.5 text-muted" />
               </Link>
+              <Link
+                to="/docs/resources/verification"
+                className="mt-2 block text-[13px] font-medium text-fg-secondary transition-colors hover:text-fg"
+              >
+                <span className="font-semibold text-fg">326 of 326</span> checks passed on Mainnet, with real money
+              </Link>
               <p className="mt-5 text-[16.5px] leading-[1.6] text-fg-secondary">
                 Built for autonomous AI agents without credit cards or API keys. Open one
                 Stellar Soroban payment channel, stream {modelCountLabel} models over zero-gas mid-stream

@@ -29,6 +29,8 @@ interface AppShellContextValue {
   refreshHealth: () => Promise<void>;
   channelRevision: number;
   bumpChannelRevision: () => void;
+  /** The asset of the attached channel, once the gateway has said it. */
+  channelAsset: string | null;
 }
 
 const AppShellContext = createContext<AppShellContextValue | null>(null);
@@ -135,6 +137,7 @@ export function AppShellLayout() {
         refreshHealth,
         channelRevision,
         bumpChannelRevision,
+        channelAsset: prepaidAssetCode,
       }}
     >
       <div className="min-h-dvh overflow-x-clip bg-shell text-fg md:flex">

@@ -3,7 +3,8 @@
  * See README.md here.
  *
  *   pnpm run agents               on Testnet, funds itself
- *   pnpm run agents --mainnet     prints an address and waits for you to fund it
+ *   export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)
+ *   pnpm run agents --mainnet     takes 5 XLM from that account and sends back what is left
  */
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -17,8 +18,8 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const HELP = `Usage: pnpm run agents [options]
 
   --testnet          The default. The agents get a free account from the faucet.
-  --mainnet          Prints an address and waits until you send 5 XLM. What is not spent goes
-                     back. Set INFERENX_FUNDER_SECRET to fund it from your own key instead.
+  --mainnet          Takes 5 XLM from the account in INFERENX_FUNDER_SECRET. What is not spent goes
+                     back. Without that key, it prints an address and waits for the money.
   --ask-for-funds    On Testnet, wait for money as on Mainnet, to rehearse a Mainnet run
   --collect          Only get back money that a stopped run left behind
   --only <name>      Run only "engineer" or "analyst"

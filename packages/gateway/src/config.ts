@@ -188,7 +188,7 @@ export function loadGatewayConfig(
     .map((s) => s.trim())
     .filter(Boolean);
 
-  // R4-3: Default to 17,280 ledgers (~24h at 5s/ledger) on Mainnet, 10 ledgers on Testnet
+  // Default to 17,280 ledgers (~24h at 5s/ledger) on Mainnet, 10 ledgers on Testnet
   const defaultMinRefundLedgers = network === "mainnet" ? 17_280 : 10;
   const parsedMinRefund = Number(env.MIN_REFUND_WAITING_PERIOD_LEDGERS ?? defaultMinRefundLedgers);
   const minRefundWaitingPeriodLedgers =
@@ -196,7 +196,7 @@ export function loadGatewayConfig(
       ? Math.floor(parsedMinRefund)
       : defaultMinRefundLedgers;
 
-  // R4-2: Default 300 bps (3%) markup on Mainnet to cover estimation variance & settlement fees
+  // Default 300 bps (3%) markup on Mainnet to cover estimation variance & settlement fees
   const defaultMarkupBps = network === "mainnet" ? "300" : "0";
   const priceMarkupBps = BigInt(env.PRICE_MARKUP_BPS ?? defaultMarkupBps);
 

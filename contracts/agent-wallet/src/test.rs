@@ -660,12 +660,12 @@ fn test_high4_per_token_budget_isolation() {
     let f = setup(10_000_000, 10_000_000, 17_280);
     f.env.mock_all_auths();
 
-    // Add a second token (e.g. USDC): R2-HIGH-3 fail-closed (initial budget = 0) until set_token_budget()!
+    // Add a second token (e.g. USDC): fail-closed (initial budget = 0) until set_token_budget()!
     let (token2_id, _, _) = create_token(&f.env);
     f.wallet.approve_token(&token2_id);
     assert_eq!(f.wallet.token_daily_budget(&token2_id), 0);
 
-    // R2-HIGH-3: Global set_daily_budget/set_max_tx_amount MUST reject on multi-token wallets (no silent no-op)
+    // Global set_daily_budget/set_max_tx_amount MUST reject on multi-token wallets (no silent no-op)
     assert_eq!(
         f.wallet.try_set_daily_budget(&0),
         Err(Ok(WalletError::MultiTokenPolicyRequired))

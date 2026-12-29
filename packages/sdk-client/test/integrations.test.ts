@@ -191,7 +191,7 @@ describe("@inferenx/sdk-client external integrations", () => {
     expect(closeRes.success).toBe(true);
     expect(closeRes.data?.txHash).toBe("b".repeat(64));
 
-    // Deposit cap guardrail (MAIN-HIGH-2): LLM cannot drain parent funderSecret with an unbounded deposit
+    // Deposit cap guardrail: LLM cannot drain parent funderSecret with an unbounded deposit
     const cappedPlugin = createInferenxAgentPlugin({
       gatewayUrl: "http://127.0.0.1:8787",
       network: "testnet",

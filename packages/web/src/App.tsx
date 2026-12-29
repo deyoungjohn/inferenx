@@ -19,7 +19,7 @@ export function App() {
     <BrowserRouter>
       <ToastProvider>
         <Routes>
-          {/* Expo.dev-inspired external pages */}
+          {/* Public pages */}
           <Route path="/" element={<LandingPage />} />
           <Route
             path="/docs/*"
@@ -31,7 +31,7 @@ export function App() {
           />
           <Route path="/explorer" element={<ExplorerPage />} />
 
-          {/* Temper AppShell-ported in-app routes */}
+          {/* The app */}
           <Route path="/app" element={<AppShellLayout />}>
             <Route index element={<OverviewPage />} />
             <Route path="start" element={<StartPage />} />

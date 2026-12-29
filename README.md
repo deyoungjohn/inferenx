@@ -65,7 +65,16 @@ In a hurry? `pnpm run verify --testnet --only e2e,adversarial` takes 2 minutes. 
 | `pnpm run local` | The website and a gateway of your own. Ctrl-C stops both and returns the money | stays on |
 | `pnpm run gateway` | Only the gateway, on http://127.0.0.1:8787 | stays on |
 
-A single suite: `pnpm run verify --testnet --only features`. On Mainnet, with your own key: `INFERENX_FUNDER_SECRET=S... pnpm run e2e:live --mainnet --asset USDC --deposit 0.05 --sponsored`.
+A single suite: `pnpm run verify --testnet --only features`.
+
+**On Mainnet**, first name the account that pays. Every command below uses it, and sends back what is not spent:
+
+```bash
+export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)   # the account that pays, or S...
+pnpm run agents --mainnet                   # needs 5 XLM, spends about 0.1
+pnpm run e2e:live --mainnet --asset USDC --deposit 0.05 --sponsored
+pnpm run verify --mainnet                   # needs 6 XLM and 0.50 USDC
+```
 
 ### Results
 

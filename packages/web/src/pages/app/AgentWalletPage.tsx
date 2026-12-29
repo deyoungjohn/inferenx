@@ -330,7 +330,6 @@ export function AgentWalletPage() {
 
       {/* 1-Click Browser Smart Account Creation */}
       <SectionCard
-        popups
         title="Create Bounded Agent Wallet"
         subtitle="Deploy an isolated smart account in one click via the agent wallet factory contract. Your connected wallet stays the owner; your agent only receives a capped key."
         action={

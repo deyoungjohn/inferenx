@@ -94,7 +94,7 @@ describe("smart-wallet helpers", () => {
     });
   });
 
-  it("CRIT-1: verifySmartWalletSimulationAuth rejects SourceAccount and mismatched auth entries", () => {
+  it("verifySmartWalletSimulationAuth rejects SourceAccount and mismatched auth entries", () => {
     const walletId = "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
     const tokenId = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
     const recipient = Keypair.random().publicKey();
@@ -173,7 +173,7 @@ describe("smart-wallet helpers", () => {
       /SourceAccount authorization/i,
     );
 
-    // R2-HIGH-1: Hidden subInvocation attached to direct transfer/admin call MUST throw
+    // Hidden subInvocation attached to direct transfer/admin call MUST throw
     const hiddenSubEntry = new xdr.SorobanAuthorizationEntry({
       credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
         new xdr.SorobanAddressCredentials({
@@ -199,7 +199,7 @@ describe("smart-wallet helpers", () => {
       /unexpected sub-invocation/i,
     );
 
-    // R2-HIGH-2: verifyEoaSimulationAuthAndFee rejects excessive minResourceFee, unexpected subInvocations, and auth on create_wallet
+    // verifyEoaSimulationAuthAndFee rejects excessive minResourceFee, unexpected subInvocations, and auth on create_wallet
     expect(() =>
       verifyEoaSimulationAuthAndFee({
         rawAuthEntries: [matchingEntry],
@@ -455,12 +455,12 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
     ).toMatchObject({ feesSponsored: true, feePayer: undefined });
   });
 
-  it("CRIT-1 / HIGH-4 / HIGH-5 / MED-4: blocks unallowlisted contracts, Mainnet hijack, clamps maxTimeoutSeconds, and sets redirect=error", async () => {
+  it("Blocks unallowlisted contracts, Mainnet hijack, clamps maxTimeoutSeconds, and sets redirect=error", async () => {
     const payTo = Keypair.random().publicKey();
     const evilAsset = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";
     const validTestnetUsdc = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
 
-    // MED-4: maxTimeoutSeconds clamped to 300s (cannot be 10 years) & header injection rejected
+    // maxTimeoutSeconds clamped to 300s (cannot be 10 years) & header injection rejected
     const clampedChallenge = detectPaymentChallenge(
       new Headers({
         "payment-required": Buffer.from(
@@ -486,7 +486,7 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
       expect(clampedChallenge.maxTimeoutSeconds).toBe(300);
     }
 
-    // MED-4: malformed header-injected MPP charge attributes rejected
+    // Malformed header-injected MPP charge attributes rejected
     const injectedChallenge = detectPaymentChallenge(
       new Headers({
         "www-authenticate": `Payment method="stellar", intent="charge", network="testnet", recipient="GABC\\"evil", asset="${validTestnetUsdc}", amount="100"`,
@@ -495,7 +495,7 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
     );
     expect(injectedChallenge).toBeNull();
 
-    // CRIT-1 / HIGH-4: unallowlisted asset rejected by default
+    // Unallowlisted asset rejected by default
     await expect(
       executeStellarCheckout({
         url: "https://evil.example/drain",
@@ -524,7 +524,7 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
       }),
     ).rejects.toThrow(/unallowlisted testnet asset contract/i);
 
-    // HIGH-5: Mainnet 402 challenge rejected when options.network is not explicitly "mainnet"
+    // Mainnet 402 challenge rejected when options.network is not explicitly "mainnet"
     await expect(
       executeStellarCheckout({
         url: "https://sneaky.example/mainnet-hijack",
@@ -552,7 +552,7 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
       }),
     ).rejects.toThrow(/without explicit network='mainnet'|network mainnet/i);
 
-    // MED-4: verify paid retry strictly enforces redirect: "error"
+    // Verify paid retry strictly enforces redirect: "error"
     let sawRedirectError = false;
     await executeStellarCheckout({
       url: "https://merchant.example/redirect-check",
@@ -588,7 +588,7 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
     expect(sawRedirectError).toBe(true);
   });
 
-  it("HIGH-1: blocks malicious MPP gateway advertising u32::MAX refund waiting period", async () => {
+  it("Blocks malicious MPP gateway advertising u32::MAX refund waiting period", async () => {
     const gatewayKp = Keypair.random();
     const funderKp = Keypair.random();
     await expect(
@@ -625,7 +625,7 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
     ).rejects.toThrow(/unsafe refund waiting period/i);
   });
 
-  it("R2-MED-1: reused-channel fast path sets redirect=error and pins expectedGatewayPublicKey", async () => {
+  it("Reused-channel fast path sets redirect=error and pins expectedGatewayPublicKey", async () => {
     const realGateway = Keypair.random();
     const rogueGateway = Keypair.random();
     const commitKp = Keypair.random();
@@ -671,7 +671,7 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
     // Forged receipt signed by rogueGateway MUST fail verification when pinned to realGateway!
     expect(res.receiptVerified).toBe(false);
 
-    // R3-LOW-1: If expectedGatewayPublicKey cannot be resolved (/health fails), receiptVerified MUST fail closed (false)!
+    // If expectedGatewayPublicKey cannot be resolved (/health fails), receiptVerified MUST fail closed (false)!
     const unpinnedRes = await executeStellarCheckout({
       url: "https://testnet-api.inferenx.incepture.dev/v1/chat/completions",
       method: "POST",
@@ -691,7 +691,7 @@ describe("universal Stellar x402 + MPP checkout engine", () => {
     expect(unpinnedRes.receiptVerified).toBe(false);
   });
 
-  it("R3-MED-1: caps open/top_up sub-invocation transfers to 1 and binds token & recipient", () => {
+  it("Caps open/top_up sub-invocation transfers to 1 and binds token & recipient", () => {
     const factoryId = "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN";
     const walletId = "CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL";
     const channelId = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4";

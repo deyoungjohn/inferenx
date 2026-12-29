@@ -453,7 +453,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
     const isSend = method === "sendTransaction";
     if (isSend) {
-      // R6-4: Fail-closed sendTransaction filter — only relay transactions targeting Inferenx
+      // Fail-closed sendTransaction filter — only relay transactions targeting Inferenx
       // factory, registered channel contracts, or allowlisted asset changeTrust operations.
       const rpcParams = reqObj.params as { transaction?: unknown } | undefined;
       const txXdr = typeof rpcParams?.transaction === "string" ? rpcParams.transaction : "";
@@ -1208,7 +1208,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     );
 
     // If deposit looks exceeded, refresh on-chain balance in case funder just called top_up()
-    // R4-8: Enforce maxChannelDepositUnits cap on top_up() refresh as well
+    // Enforce maxChannelDepositUnits cap on top_up() refresh as well
     if (!cas.ok && cas.reason === "EXCEEDS_DEPOSIT") {
       let freshOnChain: Awaited<ReturnType<ChainChannelService["getOnChainState"]>>;
       try {

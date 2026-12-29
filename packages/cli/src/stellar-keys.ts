@@ -37,7 +37,7 @@ export function saveWalletSession(
   state: WalletSessionState,
   walletPath: string = defaultWalletSessionPath(),
 ): void {
-  // CRIT-3: Never persist unrestricted ownerSecret alongside hot agentSecret on disk.
+  // Never persist unrestricted ownerSecret alongside hot agentSecret on disk.
   const sanitized = { ...state } as WalletSessionState & { ownerSecret?: unknown };
   delete sanitized.ownerSecret;
   mkdirSync(dirname(walletPath), { recursive: true, mode: 0o700 });
@@ -52,7 +52,7 @@ const STELLAR_IDENTITY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const ALLOWED_CHAIN_CLI_BASENAMES = new Set(["stellar", "soroban"]);
 
 /**
- * R2-MED-4 defense: validates `CHAIN_CLI` against trusted binary basenames (`stellar` / `soroban`)
+ * Validates `CHAIN_CLI` against trusted binary basenames (`stellar` / `soroban`)
  * and rejects path traversal (`..`) so a poisoned environment variable cannot execute arbitrary binaries
  * with `STELLAR_ACCOUNT` credentials.
  */

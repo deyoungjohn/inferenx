@@ -48,7 +48,7 @@ export function createPalette(enabled?: boolean): ColorPalette {
 }
 
 /**
- * LOW-2 defense: strips ANSI CSI/OSC escape sequences and unsafe control characters from
+ * Strips ANSI CSI/OSC escape sequences and unsafe control characters from
  * untrusted remote text before rendering into a styled terminal session.
  */
 export function sanitizeTerminalText(input: string): string {

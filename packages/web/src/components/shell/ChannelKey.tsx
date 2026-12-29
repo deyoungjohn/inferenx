@@ -5,6 +5,49 @@ import { type ReactNode, useState } from "react";
 import type { BrowserSession } from "../../lib/gateway";
 import { useToasts } from "../ui/Toasts";
 
+export interface PastedChannel {
+  channelId: string;
+  commitmentSecret?: string;
+  /** Known only from an Agent Token. */
+  network?: "mainnet" | "testnet";
+}
+
+/** The channel that a whole Agent Token is for, or undefined while it is incomplete. */
+export function channelOfToken(text: string): string | undefined {
+  try {
+    return decodeAgentToken(text.trim()).channelId;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads a channel ID, an Agent Token or a commitment key from any of the fields, in any order. */
+export function readPastedChannel(...fields: string[]): PastedChannel {
+  const parts = fields.join(" ").split(/[\s,;]+/).filter(Boolean);
+  const id = parts.find((part) => /^C[A-Z2-7]{55}$/.test(part));
+  const pastedToken = parts.find((part) => part.startsWith("ifx_tok_"));
+  if (pastedToken) {
+    let token;
+    try {
+      token = decodeAgentToken(pastedToken);
+    } catch {
+      throw new Error("This Agent Token is incomplete. Copy it again.");
+    }
+    if (id && id !== token.channelId) throw new Error("The Agent Token is for another channel than the channel ID.");
+    return { channelId: token.channelId, commitmentSecret: token.commitmentSecret, network: token.network };
+  }
+  const secret = parts.find((part) => part.startsWith("S"));
+  if (!id) throw new Error("Paste the whole Agent Token, or a channel ID. An ID starts with C and has 56 characters.");
+  if (secret) {
+    try {
+      Keypair.fromSecret(secret);
+    } catch {
+      throw new Error("The channel key is not complete. It starts with S and has 56 characters.");
+    }
+  }
+  return { channelId: id, commitmentSecret: secret };
+}
+
 /** Reads a channel's key from what was pasted: an Agent Token or the commitment key itself. */
 export function readChannelKey(pasted: string, session: BrowserSession): string {
   const text = pasted.trim();
@@ -60,7 +103,7 @@ export function UnlockChannel({ session, onUnlock, children }: {
         <input
           type="password"
           autoComplete="off"
-          aria-label="Agent Token or commitment key"
+          aria-label="Agent Token or channel key"
           placeholder="ifx_tok_…"
           value={value}
           onChange={(e) => setValue(e.target.value)}

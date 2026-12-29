@@ -71,6 +71,8 @@ interface PlaygroundSnapshot {
   wireLog: WireEntry[];
   receipt: ReceiptSummary | null;
   paymentRequired: PaymentRequiredState | null;
+  /** The channel that all of this was sent through. */
+  channelId: string | null;
 }
 
 function playgroundStorageKey(net: NetworkMode): string {
@@ -85,6 +87,7 @@ function loadPlaygroundSnapshot(net: NetworkMode, requestedModel: string | null)
     wireLog: [],
     receipt: null,
     paymentRequired: null,
+    channelId: null,
   };
   try {
     const raw = window.sessionStorage.getItem(playgroundStorageKey(net));
@@ -97,6 +100,7 @@ function loadPlaygroundSnapshot(net: NetworkMode, requestedModel: string | null)
       wireLog: Array.isArray(parsed.wireLog) ? parsed.wireLog : [],
       receipt: parsed.receipt ?? null,
       paymentRequired: parsed.paymentRequired ?? null,
+      channelId: typeof parsed.channelId === "string" ? parsed.channelId : null,
     };
   } catch {
     return fallback;
@@ -116,8 +120,8 @@ function nowStamp(): string {
 }
 
 export function PlaygroundPage() {
-  const { gatewayUrl, session, openWalletSheet, health, activeNetwork } = useAppShell();
-  const activeChannelAsset = activeNetwork === "mainnet" ? "USDC" : "XLM";
+  const { gatewayUrl, session, openWalletSheet, health, activeNetwork, channelAsset } = useAppShell();
+  const activeChannelAsset = channelAsset ?? (activeNetwork === "mainnet" ? "USDC" : "XLM");
   const formatWireCost = (units: string | bigint | null | undefined) => formatAssetAmount(units, activeChannelAsset, activeNetwork);
   const [searchParams] = useSearchParams();
 
@@ -146,6 +150,11 @@ export function PlaygroundPage() {
   const lastSignedUnitsRef = useRef<Map<string, bigint>>(new Map());
   const hydratedNetworkRef = useRef<NetworkMode>(network);
 
+  const channelId = session?.channelId ?? null;
+  const locked = channelId !== null && !session?.commitmentSecret;
+  /** What the results on screen belong to. */
+  const shownFor = useRef({ channelId: initialSnap.channelId, locked });
+
   // Restore saved state whenever the user switches between Mainnet and Testnet tabs
   useEffect(() => {
     if (hydratedNetworkRef.current === network) return;
@@ -158,7 +167,19 @@ export function PlaygroundPage() {
     setPaymentRequired(snap.paymentRequired);
     setThinking(false);
     hydratedNetworkRef.current = network;
-  }, [network, requestedModelParam]);
+    shownFor.current = { channelId: snap.channelId, locked };
+  }, [network, requestedModelParam, locked]);
+
+  // Results and errors of a channel leave with it. So do those from before it was unlocked.
+  useEffect(() => {
+    const before = shownFor.current;
+    shownFor.current = { channelId, locked };
+    if (before.channelId === channelId && !(before.locked && !locked)) return;
+    setOutput("");
+    setWireLog([]);
+    setReceipt(null);
+    setPaymentRequired(null);
+  }, [network, channelId, locked]);
 
   // Persist current network's playground state on changes
   useEffect(() => {
@@ -170,8 +191,9 @@ export function PlaygroundPage() {
       wireLog,
       receipt,
       paymentRequired,
+      channelId,
     });
-  }, [network, model, prompt, output, wireLog, receipt, paymentRequired]);
+  }, [network, model, prompt, output, wireLog, receipt, paymentRequired, channelId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -214,6 +236,10 @@ export function PlaygroundPage() {
   const fail = (failed: string, why: unknown) => toasts.fail(failed, why, { label: "Try again", onClick: () => void send.current() });
 
   async function handleSend() {
+    if (locked) {
+      toasts.fail("This channel is locked.", "Paste its Agent Token first. The page needs it to sign for the answer.", { label: "Unlock", onClick: openWalletSheet });
+      return;
+    }
     setStreaming(true);
     setThinking(false);
     setOutput("");
@@ -652,7 +678,6 @@ export function PlaygroundPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left: Model Search + Morph Select + Prompt + Clean 402 Card + Stream output */}
         <SectionCard
-          popups
           className="lg:col-span-7"
           title="Inference Request"
           subtitle="Send a metered prompt through your active payment channel."
@@ -692,7 +717,7 @@ export function PlaygroundPage() {
                 {session?.channelId
                   ? session.commitmentSecret
                     ? "Auto-signing mid-stream commitments in browser."
-                    : "Channel attached (read-only; add commitment secret key to sign checkpoints)."
+                    : "This channel is locked. Paste its Agent Token to send prompts."
                   : "No channel attached — sending will preview the payment challenge."}
               </p>
               <button

@@ -311,7 +311,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
               break;
             }
 
-            // Mode A: enforce mid-stream checkpoints with atomic incremental reservation (R4-4)
+            // Mode A: enforce mid-stream checkpoints with atomic incremental reservation
             if (ctx.mode === "stream-checkpoint" && emittedTokens >= nextCheckpointAt) {
               // Never ask for credit beyond what a cost limit lets this answer use.
               const targetOutputTokens = Math.min(
@@ -414,7 +414,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
           finalCompletionTokens = Math.max(finalCompletionTokens, emittedTokens);
           enqueue(formatOpenAiChunk(requestId, ctx.model.id, null, "payment_required"));
         } else if (!receivedDone) {
-          // R4-1: Client disconnected/cancelled before [DONE] — bill all emitted output tokens
+          // Client disconnected/cancelled before [DONE] — bill all emitted output tokens
           finalCompletionTokens = Math.max(finalCompletionTokens, emittedTokens);
           if (inFlight?.signal.aborted) {
             enqueue(formatOpenAiChunk(requestId, ctx.model.id, null, "gateway_shutdown"));
@@ -455,7 +455,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
       } catch (err) {
         console.error("[inferenx-gateway] Upstream stream error:", err);
         if (!reconciled) {
-          // R4-1: If tokens were already emitted before error/abort, still bill emitted tokens
+          // If tokens were already emitted before error/abort, still bill emitted tokens
           const billedCompletion = receivedDone
             ? finalCompletionTokens
             : Math.max(finalCompletionTokens, emittedTokens);

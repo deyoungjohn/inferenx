@@ -57,7 +57,7 @@ fn test_factory_creates_isolated_agent_wallets_and_updates_wasm() {
     assert!(wallet.is_factory_approved(&ch_factory));
     assert!(wallet.is_token_approved(&token));
 
-    // CRIT-2 anti-front-running: same (owner, salt) with tampered agent or budget MUST deploy to a DIFFERENT address!
+    // anti-front-running: same (owner, salt) with tampered agent or budget MUST deploy to a DIFFERENT address!
     let attacker_pk = BytesN::from_array(&env, &SigningKey::from_bytes(&[8u8; 32]).verifying_key().to_bytes());
     let tampered_agent_addr = factory.create_wallet(
         &BytesN::from_array(&env, &[7u8; 32]),
@@ -92,7 +92,7 @@ fn test_factory_creates_isolated_agent_wallets_and_updates_wasm() {
     factory.set_wasm(&new_hash);
     assert_eq!(factory.wasm_hash(), new_hash);
 
-    // MED-2: 2-step admin transfer (propose_admin -> accept_admin)
+    // 2-step admin transfer (propose_admin -> accept_admin)
     let new_admin = Address::generate(&env);
     factory.propose_admin(&new_admin);
     assert_eq!(factory.pending_admin(), Some(new_admin.clone()));

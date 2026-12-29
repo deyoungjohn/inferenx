@@ -37,8 +37,8 @@ class Round4MockChain implements ChainChannelService {
   }
 }
 
-describe("Round 4 Post-Mainnet Security Regression Suite (R4-1..R4-8)", () => {
-  it("R4-1: bills emitted output tokens even when client disconnects/cancels SSE before [DONE]", async () => {
+describe("Billing and channel limits", () => {
+  it("Bills emitted output tokens even when client disconnects/cancels SSE before [DONE]", async () => {
     const store = new InMemoryChannelStore();
     const commitmentKp = Keypair.random();
     const receiptSigner = Keypair.random();
@@ -114,7 +114,7 @@ describe("Round 4 Post-Mainnet Security Regression Suite (R4-1..R4-8)", () => {
     expect(BigInt(ch!.reservedUnits)).toBe(0n);
   });
 
-  it("R4-2: excludes negative-priced (-1), openrouter/auto, and surcharge models from catalog", async () => {
+  it("Excludes negative-priced (-1), openrouter/auto, and surcharge models from catalog", async () => {
     expect(() => usdPerTokenToUnitsPer1M("-1", 100_000n)).toThrow(/negative/i);
 
     const mockFetch: typeof fetch = async () =>
@@ -147,7 +147,7 @@ describe("Round 4 Post-Mainnet Security Regression Suite (R4-1..R4-8)", () => {
     expect(clean!.inputPriceUnitsPer1M).toBe(10_300_000n);
   });
 
-  it("R4-3: rejects channel registration when refundWaitingPeriodLedgers is below gateway minimum", async () => {
+  it("Rejects channel registration when refundWaitingPeriodLedgers is below gateway minimum", async () => {
     const recipient = Keypair.random().publicKey();
     const commitmentKp = Keypair.random();
     const config = loadGatewayConfig({
@@ -183,7 +183,7 @@ describe("Round 4 Post-Mainnet Security Regression Suite (R4-1..R4-8)", () => {
     expect(body.minRequiredLedgers).toBe(17_280);
   });
 
-  it("R4-5 & R4-8: rejects cross-network channel lookups and enforces maxChannelDepositUnits on top_up refresh", async () => {
+  it("Rejects cross-network channel lookups and enforces maxChannelDepositUnits on top_up refresh", async () => {
     const recipient = Keypair.random().publicKey();
     const commitmentKp = Keypair.random();
     const store = new InMemoryChannelStore();
@@ -234,7 +234,7 @@ describe("Round 4 Post-Mainnet Security Regression Suite (R4-1..R4-8)", () => {
 
     const app = createGatewayApp({ config, store, chain });
 
-    // R4-5: Mainnet gateway must refuse to serve a testnet channel record
+    // Mainnet gateway must refuse to serve a testnet channel record
     const getRes = await app.request(`/v1/channels/${CHANNEL_ID}`);
     expect(getRes.status).toBe(404);
 

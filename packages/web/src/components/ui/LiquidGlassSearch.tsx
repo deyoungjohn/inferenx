@@ -1,6 +1,7 @@
 import { CornerDownLeft, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
+import { FloatingMenu } from "./FloatingMenu";
 import { Pagination } from "./Pagination";
 
 const SEARCH_PAGE_SIZE = 10;
@@ -44,6 +45,7 @@ export function LiquidGlassSearch({
   const [page, setPage] = useState(1);
   const [highlightIdx, setHighlightIdx] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const visibleDroplets = useMemo(() => layers.slice(0, 4), [layers]);
@@ -95,7 +97,7 @@ export function LiquidGlassSearch({
 
   useEffect(() => {
     function onOutside(e: MouseEvent) {
-      if (!rootRef.current?.contains(e.target as Node)) {
+      if (!rootRef.current?.contains(e.target as Node) && !menuRef.current?.contains(e.target as Node)) {
         setFocused(false);
       }
     }
@@ -216,18 +218,8 @@ export function LiquidGlassSearch({
         )}
       </div>
 
-      {/* Floating glass suggestions popover (position: absolute — zero layout shift) */}
-      <div
-        className={cn(
-          "absolute top-full right-0 left-0 z-50 mt-2 origin-top overflow-hidden rounded-[20px] border border-white/[0.14] bg-[#141518]/95 backdrop-blur-2xl",
-          "shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_24px_60px_rgba(0,0,0,0.75)]",
-          "transition-[opacity,transform,translate,scale] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
-          showResults
-            ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
-            : "pointer-events-none -translate-y-1.5 scale-[0.98] opacity-0",
-        )}
-      >
-        <ul role="listbox" className="max-h-72 overflow-y-auto p-1.5">
+      <FloatingMenu anchor={rootRef} menu={menuRef} open={showResults} className="rounded-[20px] border border-white/[0.14] bg-[#141518] shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_24px_60px_rgba(0,0,0,0.75)]">
+        <ul role="listbox" className="min-h-0 max-h-72 flex-1 overflow-y-auto p-1.5">
           {pageResults.length === 0 ? (
             <li className="px-3 py-4 text-center text-[12px] text-muted">{emptyText}</li>
           ) : (
@@ -285,7 +277,7 @@ export function LiquidGlassSearch({
             />
           </div>
         )}
-      </div>
+      </FloatingMenu>
     </div>
   );
 }

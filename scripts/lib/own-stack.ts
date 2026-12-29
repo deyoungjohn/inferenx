@@ -1,4 +1,4 @@
-/** The contracts a judge deployed with `pnpm run reproduce --deploy-contracts`, for every test to use. */
+/** The contracts you deployed with `pnpm run reproduce --deploy-contracts`, for every test to use. */
 import { AGENT_WALLET_FACTORIES } from "../../packages/sdk-client/src/smart-wallet.js";
 
 export interface OwnContracts {

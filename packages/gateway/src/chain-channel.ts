@@ -790,7 +790,7 @@ export class RpcChainChannelService implements ChainChannelService {
     }
 
     // Serialize all gateway-signer Soroban submissions so simultaneous settle/close calls
-    // never race on the signer's account sequence number (F18).
+    // never race on the signer's account sequence number.
     const run = async (): Promise<SettlementTxResult> => {
       const signer = Keypair.fromSecret(this.config.gatewaySignerSecretKey!);
       const contract = new Contract(channelId);
@@ -889,7 +889,7 @@ export class RpcChainChannelService implements ChainChannelService {
 
     const validated = validateSponsoredOpenTransaction(txXdr, this.config);
 
-    // R6-1: Pre-simulate innerTx before fee-bumping so failing/unfunded/expired txs never drain gateway XLM.
+    // Pre-simulate innerTx before fee-bumping so failing/unfunded/expired txs never drain gateway XLM.
     // A node can be a ledger behind the one the caller used, and not know an account funded just now.
     let sim = await this.ask((server) => server.simulateTransaction(validated.innerTx));
     for (let i = 0; i < SIMULATION_RETRIES && rpc.Api.isSimulationError(sim); i += 1) {

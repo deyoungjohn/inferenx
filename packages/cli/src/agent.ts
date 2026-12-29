@@ -100,7 +100,6 @@ const SENSITIVE_BASENAME_PATTERNS: ReadonlyArray<RegExp> = [
   /^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i,
   /^secrets?\.(json|ya?ml|toml|txt|ini|cfg)$/i,
   /credentials\.(json|ya?ml|toml|txt|ini)$/i,
-  /^\.cloud-mode\.env$/i,
 ];
 
 const SENSITIVE_DIR_SEGMENTS = new Set([
@@ -114,10 +113,10 @@ const SENSITIVE_DIR_SEGMENTS = new Set([
   ".config",
 ]);
 
-const MAX_TOOL_READ_FILE_BYTES = 1_048_576; // 1 MB R2-MED-2 OOM/DoS ceiling
+const MAX_TOOL_READ_FILE_BYTES = 1_048_576; // 1 MB OOM/DoS ceiling
 
 /**
- * R3-LOW-2 defense: checks `lstatSync` directly (catching BOTH live and dangling symlinks)
+ * Checks `lstatSync` directly (catching BOTH live and dangling symlinks)
  * before writing output files.
  */
 export function assertNotSymlinkPath(filePath: string): void {
@@ -156,7 +155,7 @@ export function redactSensitiveSecrets(text: string): string {
 }
 
 /**
- * HIGH-2 defense: resolves canonical real paths via `realpathSync` to defeat symlink escapes
+ * Resolves canonical real paths via `realpathSync` to defeat symlink escapes
  * and rejects sensitive dotfiles/credential files.
  */
 export function jailPath(workspaceRoot: string, userPath: string): string {
@@ -634,7 +633,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       }
       const agentKp = Keypair.fromSecret(agentSecret);
 
-      // CRIT-3: Never auto-load Owner secret into the autonomous agent runtime.
+      // Never auto-load Owner secret into the autonomous agent runtime.
       // Use a dedicated gas-only submitter (--source, --submitter-secret-file, or --faucet on testnet).
       let submitterKp: Keypair | null = null;
       if (getStr(flags, "source")) {

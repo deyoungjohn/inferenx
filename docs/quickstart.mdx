@@ -58,7 +58,7 @@ Do not close the channel. I will do that with: npx -y @inferenx/cli close
 On Mainnet the deposit is real money, from an account that you fund.
 
 ```bash Terminal
-export INFERENX_FUNDER_SECRET=S...
+export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)   # the account that pays, or S...
 npx -y @inferenx/cli open --network mainnet --asset USDC --deposit 0.50 --sponsored
 ```
 

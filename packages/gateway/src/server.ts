@@ -38,7 +38,7 @@ const chain = new RpcChainChannelService(config);
 
 const drain = new GatewayDrain();
 const app = createGatewayApp({ config, store, chain, drain });
-// R4-6: Bind exclusively to loopback by default so external traffic must pass through Caddy TLS
+// Bind exclusively to loopback by default so external traffic must pass through Caddy TLS
 const hostname = process.env.HOST?.trim() || "127.0.0.1";
 
 const sweeperIntervalMs = Number(process.env.SWEEPER_INTERVAL_MS ?? String(30 * 60 * 1000));

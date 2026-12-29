@@ -200,7 +200,7 @@ function verifyAllowedChannelSubInvocations(
 }
 
 /**
- * R2-HIGH-2 defense: strictly verifies RPC-returned `sim.result.auth` entries and `minResourceFee`
+ * Strictly verifies RPC-returned `sim.result.auth` entries and `minResourceFee`
  * before signing any EOA Soroban contract call in `submitContractOperation()` or `buildSignedOpenChannelTx()`.
  */
 export function verifyEoaSimulationAuthAndFee(params: {

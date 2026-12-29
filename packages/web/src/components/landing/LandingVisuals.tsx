@@ -46,8 +46,8 @@ const STABLECOINS = [
 ];
 
 /**
- * Radial starburst particle ring matching expo.dev's hero centerpiece,
- * using the user's real inferenx.svg logo.
+ * Radial starburst particle ring,
+ * around our logo.
  */
 export function HeroStarburst() {
   const rays = Array.from({ length: 48 }, (_, i) => {
@@ -120,8 +120,8 @@ export function HeroStarburst() {
 }
 
 /**
- * Stacked tilted AI agent icons (Antigravity, Codex, Claude Code) with user's MCP logo
- * stacked on top in the exact playful tilt of image_88ff67.png.
+ * Stacked tilted AI agent icons (Antigravity, Codex, Claude Code) with the MCP logo
+ * stacked on top at a playful tilt.
  */
 export function AgentStackGraphic() {
   return (
@@ -195,7 +195,7 @@ export function ModelMarquee50() {
 
 /**
  * Rotating circular arc marquee of the 5 supported Stellar stablecoins
- * (USDC, EURC, PYUSD, USDT0, USDe) with a centered upward arrow matching image_88ff67.png.
+ * (USDC, EURC, PYUSD, USDT0, USDe) with a centered upward arrow.
  */
 export function StablecoinArcMarquee() {
   // 10 items (5 stablecoins x 2) evenly spaced every 36 deg on a 340px orbit circle
@@ -236,7 +236,7 @@ export function StablecoinArcMarquee() {
         })}
       </div>
 
-      {/* Centered upward arrow indicator right under the apex coin (exact match to image_88ff67.png) */}
+      {/* Centered upward arrow indicator right under the apex coin */}
       <div className="pointer-events-none absolute bottom-6 left-1/2 -translate-x-1/2">
         <svg width="18" height="12" viewBox="0 0 18 12" fill="none" aria-hidden="true">
           <path d="M9 0L17.5 11.5H0.5L9 0Z" fill="#777b84" />
@@ -253,7 +253,7 @@ const HUB_LINES = [
 ];
 
 /**
- * 1:1 replication of left card visual from image_17d365.png using user's inferenx.svg.
+ * The visual of the left card, with our logo.
  */
 export function HubSpokeGraphic() {
   const reduce = useReducedMotion();
@@ -307,7 +307,7 @@ export function HubSpokeGraphic() {
 }
 
 /**
- * 1:1 replication of right card stacked UI from image_17d365.png.
+ * The stacked panels of the right card.
  */
 export function StackedSettlementCard() {
   return (
@@ -357,7 +357,7 @@ export function StackedSettlementCard() {
 }
 
 /**
- * Real SVG area chart matching expo.dev's "Built-in monitoring and observability" card.
+ * Real SVG area chart.
  */
 export function LatencyAreaChart() {
   const reduce = useReducedMotion();
@@ -464,7 +464,7 @@ export function LatencyAreaChart() {
 }
 
 /**
- * Full-width visual Console DAG workflow preview matching expo.dev's Workflows section.
+ * Full-width visual Console DAG workflow preview.
  */
 export function ConsoleWorkflowMockup() {
   return (

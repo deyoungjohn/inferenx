@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# One-command cold-clone judge & agent verification script for Inferenx.
+# Checks a fresh clone in one command.
 #
 # Usage:
 #   bash scripts/cold-clone-verify.sh               # Local build, typecheck, tests, audit + live Mainnet/Testnet probes

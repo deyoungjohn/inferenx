@@ -33,7 +33,7 @@ Inferenx is built for autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, headl
 - `packages/cli` — CLI (`open [--sponsored]`, `chat [--image-url]`, `image`, `image-models`, `proxy [--port 4020]` local OpenAI-compatible shim for Cline/Aider/OpenCode/n8n, `topup`, `status`, `settle`, `close`, `dispute`, `models`) with cross-platform OS-native session persistence (`INFERENX_SESSION_FILE`, `INFERENX_CONFIG_DIR`, Windows `%APPDATA%`, macOS `Application Support`, Linux XDG).
 - `packages/web` — React + Vite + Tailwind v4 web app (Landing, Docs, Public `/explorer`, Overview, Playground, Models, Channels with browser-native unilateral dispute exit, Settings, Stellar Wallets Kit + 1-click Testnet ephemeral session).
 - `contracts/scripts` — Reproducible build and deployment scripts for `stellar-experimental/one-way-channel` (`build-wasm.sh`, `deploy-factory.sh`).
-- `scripts/agents/` — Two agents that do real work and pay for it (`pnpm run agents [--mainnet]`). The first thing to show a judge.
+- `scripts/agents/` — Two agents that do real work and pay for it (`pnpm run agents [--mainnet]`). The quickest way to see the product work.
 - `scripts/gateway/` — A gateway of your own in one command (`pnpm run gateway`), without an API key. `pnpm run verify --testnet --local-gateway` tests it.
 - `scripts/contracts/` — `pnpm run contracts:renew [--check]`. Stellar archives contracts whose storage is not paid for. Testnet pays for 7 days on deployment, Mainnet for 120.
 - `scripts/reproduce/` — `pnpm run reproduce [--deploy-contracts]`: everything on Testnet with a new gateway key, the caller's OpenRouter key and, if asked, freshly deployed contracts.
@@ -74,12 +74,14 @@ pnpm run agents
 
 ## UI Invariants
 
-- **Audit Report Precedence Rule:** If any uploaded audit report (UI, UX, security, or code review) conflicts with an explicit user instruction or invariant listed below (e.g., Inter-only typography, max 10 rows per table via `Pagination`, filled `rounded-full` buttons without outlines, Expo monochrome palette, or per-wallet dashboard isolation), skip the conflicting recommendation. Ask the user whenever unsure.
 - **Per-Wallet Dashboard Isolation Invariant:** Every `/app` dashboard view (`OverviewPage`, `ChannelsPage`, etc.) MUST scope channels, KPIs, and transaction tables strictly to the connected wallet (`?from=<G...>`) or attached channel (`?channelId=<C...>`). Never display global gateway activity or another address's CLI runs inside a user's dashboard.
 - **Table Pagination & Active Circle Invariant:** Every data `<table>` across `packages/web` MUST paginate with a maximum of **10 rows per page** using `Pagination.tsx`, and the active page highlight circle MUST remain solid white (`bg-white` with dark text).
 - **Models Search & Sidebar Chrome Invariant:** Keep the suggestive `LiquidGlassSearch` modal bar on `ModelsPage`, and do not place status dots inside the `Mainnet` / `Testnet` tabs or the `Connect Wallet` chip.
-- **Inter-Only Typography Invariant:** The entire web UI strictly uses Inter (`Inter Variable`, `Inter`, sans-serif) with `tabular-nums` for numeric alignment. Never load or switch to monospace fonts.
+- **Typography Invariant:** The web UI uses Inter with `tabular-nums` for numbers. Only code uses JetBrains Mono.
 - **Decimal Cap Invariant:** All displayed currency, asset, and percentage figures are capped at 2 decimal places (`0.00%`, `$0.00`, `<$0.01`, `1.00 XLM`).
+
+- **Floating Menus Invariant:** Menus and dialogs float over the page (`FloatingMenu.tsx`, or a portal to `document.body`), so that no card can cut them off.
+- **Messages Invariant:** Results and errors go through `useToasts()` in plain words. Status codes and model IDs appear only in the wire inspector.
 
 ## Safety & Experimental Disclosure
 

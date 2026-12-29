@@ -256,7 +256,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       const fee = network === "mainnet" ? "100000" : "10000";
       io.stderr(`${c.step(`Deploying AgentWallet smart account on Stellar ${network}...`)}\n`);
 
-      // HIGH-3: Never pass raw S... Owner private keys on process argv (--source-account <S...>).
+      // Never pass raw S... Owner private keys on process argv (--source-account <S...>).
       // Forward named --source identity directly, or pass secret via STELLAR_ACCOUNT env var.
       const sourceFlagVal = getStr(flags, "source")?.trim();
       const useNamedIdentity = Boolean(sourceFlagVal && !/^S[A-Z2-7]{55}$/.test(sourceFlagVal));
@@ -317,7 +317,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       fundTxUrl = funded.explorerUrl;
     }
 
-    // CRIT-3: Never write unrestricted ownerSecret into ~/.inferenx/wallet.json.
+    // Never write unrestricted ownerSecret into ~/.inferenx/wallet.json.
     saveWalletSession(
       {
         walletContractId,
@@ -604,7 +604,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
     return allBlocked ? 0 : 1;
   }
 
-  // Owner-only admin commands (CRIT-3 & R2-LOW-1: require explicit Owner credentials, never auto-loaded from wallet.json or INFERENX_FUNDER_SECRET)
+  // Owner-only admin commands (require explicit Owner credentials, never auto-loaded from wallet.json or INFERENX_FUNDER_SECRET)
   const ownerKp = resolveKeypair(flags, {
     sourceFlag: "source",
     secretFlag: "owner-secret",

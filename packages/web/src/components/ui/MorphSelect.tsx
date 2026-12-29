@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
+import { FloatingMenu } from "./FloatingMenu";
 import { Pagination } from "./Pagination";
 
 const SELECT_PAGE_SIZE = 10;
@@ -29,7 +30,7 @@ interface MorphSelectProps {
 
 /**
  * Spring-morphing select inspired by beui.dev/components/motion/select/morph.
- * Trigger stays anchored in flow while the elevated dark-surface option list floats above content.
+ * The trigger stays in the page. The list floats over everything, see FloatingMenu.
  */
 export function MorphSelect({
   options,
@@ -48,6 +49,7 @@ export function MorphSelect({
   const [activeIndex, setActiveIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const selected = options.find((o) => o.value === value);
   const filteredOptions = useMemo(() => {
@@ -86,7 +88,7 @@ export function MorphSelect({
   useEffect(() => {
     if (!open) return;
     function onDocClick(e: MouseEvent) {
-      if (!rootRef.current?.contains(e.target as Node)) {
+      if (!rootRef.current?.contains(e.target as Node) && !menuRef.current?.contains(e.target as Node)) {
         setOpen(false);
       }
     }
@@ -125,7 +127,7 @@ export function MorphSelect({
   }
 
   return (
-    <div ref={rootRef} className={cn("relative z-20", className)}>
+    <div ref={rootRef} className={cn("relative", className)}>
       {/* Anchored trigger button */}
       <button
         type="button"
@@ -171,18 +173,7 @@ export function MorphSelect({
         />
       </button>
 
-      {/* Floating dropdown menu (position: absolute — zero layout shift) */}
-      <div
-        inert={!open}
-        className={cn(
-          "absolute top-full right-0 left-0 z-40 mt-2 origin-top overflow-hidden rounded-[18px] border border-line bg-[#141518]",
-          "shadow-[0_24px_60px_rgba(0,0,0,0.78)] ring-1 ring-white/[0.06]",
-          "transition-[opacity,transform,translate,scale] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
-          open
-            ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
-            : "pointer-events-none -translate-y-1.5 scale-[0.98] opacity-0",
-        )}
-      >
+      <FloatingMenu anchor={rootRef} menu={menuRef} open={open} className="rounded-[18px] border border-line bg-[#141518] shadow-[0_24px_60px_rgba(0,0,0,0.78)] ring-1 ring-white/[0.06]">
         {searchable && (
           <div className="border-b border-white/[0.08] px-3 py-2">
             <div className="relative">
@@ -200,7 +191,7 @@ export function MorphSelect({
             </div>
           </div>
         )}
-        <ul role="listbox" className="max-h-[330px] overflow-y-auto p-1.5">
+        <ul role="listbox" className="min-h-0 max-h-[330px] flex-1 overflow-y-auto p-1.5">
           {pageOptions.length === 0 ? (
             <li className="px-3 py-4 text-center text-[12px] text-muted">{emptyLabel}</li>
           ) : (
@@ -264,7 +255,7 @@ export function MorphSelect({
             />
           </div>
         )}
-      </div>
+      </FloatingMenu>
     </div>
   );
 }

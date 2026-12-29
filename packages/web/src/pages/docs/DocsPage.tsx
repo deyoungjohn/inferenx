@@ -1,12 +1,11 @@
 import { AlignLeft, Check, ChevronDown, ChevronRight, Clipboard, FileText, Github, Menu, MessageSquare, X } from "lucide-react";
 import type { MDXModule } from "mdx/types";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type UIEvent } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { InferenxLogo } from "../../components/brand/InferenxLogo";
 import { DocsIcon } from "../../components/docs/DocsIcon";
 import { DocsSearch } from "../../components/docs/DocsSearch";
 import { mdxComponents } from "../../components/docs/mdx";
-import { Tabs } from "../../components/ui/Tabs";
 import { cn } from "../../lib/cn";
 import { DOCS_TABS, type DocsPageInfo, docsHref, findDocsPage, loadDocsPage } from "../../lib/docs";
 
@@ -117,6 +116,15 @@ function useActiveHeading(page: DocsPageInfo | undefined, ready: boolean): strin
   return active;
 }
 
+const hideTimers = new WeakMap<Element, number>();
+
+/** Shows the scroll bar of an area while it is being scrolled, and shortly after. */
+function showScrollbar({ currentTarget: area }: UIEvent<HTMLElement>): void {
+  area.dataset.scrolling = "";
+  window.clearTimeout(hideTimers.get(area));
+  hideTimers.set(area, window.setTimeout(() => delete area.dataset.scrolling, 900));
+}
+
 export function DocsPage() {
   const slug = (useParams()["*"] ?? "").replace(/\/+$/, "").replace(/^index$/, "");
   const { hash } = useLocation();
@@ -184,29 +192,31 @@ export function DocsPage() {
               </button>
             </div>
           </div>
-          <nav aria-label="Sections" className="flex h-14 items-center">
-            <Tabs
-              label="Sections"
-              options={DOCS_TABS.map((tab) => ({
-                id: tab.tab,
-                label: tab.tab,
-                href: docsHref(tab.groups[0]!.pages[0]!.slug),
-                icon: <DocsIcon name={tab.icon} className="h-4 w-4" />,
-              }))}
-              value={(found?.tab ?? DOCS_TABS[0]!).tab}
-            />
+          <nav aria-label="Sections" className="flex h-12 gap-6 overflow-x-auto">
+            {DOCS_TABS.map((tab) => (
+              <Link
+                key={tab.tab}
+                to={docsHref(tab.groups[0]!.pages[0]!.slug)}
+                className={cn(
+                  "flex items-center gap-2 whitespace-nowrap border-b-[1.5px] text-[14px] font-medium transition-colors",
+                  tab === (found?.tab ?? DOCS_TABS[0]) ? "border-fg text-fg" : "border-transparent text-fg-secondary hover:text-fg",
+                )}
+              >
+                <DocsIcon name={tab.icon} className="h-4 w-4" />{tab.tab}
+              </Link>
+            ))}
           </nav>
         </div>
       </header>
 
       {menu && (
-        <div className="fixed inset-x-0 bottom-0 top-[121px] z-20 overflow-y-auto bg-bg px-1 lg:hidden">
+        <div className="fixed inset-x-0 bottom-0 top-[113px] z-20 overflow-y-auto bg-bg px-1 lg:hidden">
           <DocsNav slug={slug} onNavigate={() => setMenu(false)} />
         </div>
       )}
 
       <div className="mx-auto flex max-w-[1440px]">
-        <aside className="sticky top-[121px] hidden h-[calc(100dvh-121px)] w-[304px] thin-scrollbar shrink-0 overflow-y-auto pl-8 pr-4 lg:block">
+        <aside onScroll={showScrollbar} className="sticky top-[113px] hidden h-[calc(100dvh-113px)] w-[304px] scrollbar-on-scroll shrink-0 overflow-y-auto pl-8 pr-4 lg:block">
           <DocsNav slug={slug} />
         </aside>
         <main className="min-w-0 flex-1 px-5 pb-24 pt-10 lg:pl-[59px] lg:pr-[42px]">
@@ -252,7 +262,7 @@ export function DocsPage() {
             )}
           </div>
         </main>
-        <aside className="sticky top-[121px] hidden h-[calc(100dvh-121px)] w-[296px] thin-scrollbar shrink-0 overflow-y-auto pb-10 pr-8 pt-10 xl:block">
+        <aside onScroll={showScrollbar} className="sticky top-[113px] hidden h-[calc(100dvh-113px)] w-[296px] scrollbar-on-scroll shrink-0 overflow-y-auto pb-10 pr-8 pt-10 xl:block">
           {page && page.headings.length > 0 && (
             <nav aria-label="On this page" className="text-[14px]">
               <p className="flex items-center gap-2 font-medium text-fg-secondary">

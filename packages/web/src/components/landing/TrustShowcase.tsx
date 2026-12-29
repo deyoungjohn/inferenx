@@ -12,7 +12,6 @@ import {
 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { InferenxLogo } from "../brand/InferenxLogo";
-import { Reveal } from "./Reveal";
 
 const ADVANCE_MS = 6000;
 
@@ -183,7 +182,7 @@ export function TrustShowcase() {
               </span>
             }
             wallet="Channel Commitment Key"
-            what="Sign off-chain per-token vouchers only"
+            what="Sign offchain per-token vouchers only"
             actionLabel="Bound"
           />
         </div>
@@ -211,7 +210,7 @@ export function TrustShowcase() {
       id: "metering",
       icon: Coins,
       title: "Exact token metering before settlement",
-      body: "Prompt and completion tokens are priced with exact integer precision across Stellar SEP-41 stablecoins—settling incrementally on-chain with zero gas per token.",
+      body: "Prompt and completion tokens are priced with exact integer precision across Stellar SEP-41 stablecoins—settling incrementally onchain with zero gas per token.",
       visual: <MeteringBreakdownCard />,
     },
     {
@@ -224,7 +223,7 @@ export function TrustShowcase() {
           <InferenxLogo size={48} className="rounded-2xl" />
           <p className="text-base font-medium text-fg">Open, stream, settle.</p>
           <p className="text-sm text-muted">
-            Non-custodial on Stellar. Verified on-chain, nowhere else.
+            Non-custodial on Stellar. Verified onchain, nowhere else.
           </p>
         </div>
       ),
@@ -237,7 +236,7 @@ export function TrustShowcase() {
     <section id="trust" className="mx-auto max-w-[1240px] px-4 py-16 sm:px-6 sm:py-20">
       <div className="grid items-center gap-10 lg:grid-cols-[1fr_1.1fr]">
         {/* Left column: Temper borderless list with full-row sweep fill */}
-        <Reveal className="flex flex-col gap-6">
+        <div className="flex flex-col gap-6">
           <p className="text-[12px] font-medium text-muted">
             Trust
           </p>
@@ -297,10 +296,10 @@ export function TrustShowcase() {
               );
             })}
           </ul>
-        </Reveal>
+        </div>
 
         {/* Right column: Dark showcase panel with dot-grid & rising visual */}
-        <Reveal delay={0.12} className="relative isolate flex min-h-[24rem] flex-col overflow-hidden rounded-[16px] border border-line bg-surface-2 p-6 text-fg shadow-card sm:min-h-[30rem] sm:p-8">
+        <div className="relative isolate flex min-h-[24rem] flex-col overflow-hidden rounded-[16px] border border-line bg-surface-2 p-6 text-fg shadow-card sm:min-h-[30rem] sm:p-8">
           {/* Subtle fading dot-grid pattern */}
           <div
             aria-hidden="true"
@@ -342,7 +341,7 @@ export function TrustShowcase() {
               </div>
             </div>
           </div>
-        </Reveal>
+        </div>
       </div>
     </section>
   );

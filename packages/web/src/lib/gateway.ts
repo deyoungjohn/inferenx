@@ -123,7 +123,7 @@ export interface OpenChannelInBrowserParams {
     network: NetworkMode;
     publicKey?: string;
   }) => Promise<string>;
-  /** Called as soon as the deposit is on chain, before the gateway knows the channel. Save the keys here. */
+  /** Called as soon as the deposit is onchain, before the gateway knows the channel. Save the keys here. */
   onOpened?: (opened: OpenChannelInBrowserResult) => void;
 }
 
@@ -706,7 +706,7 @@ export async function openChannelInBrowser(
       break;
     }
     if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`Channel open transaction failed on-chain (${sendRes.hash}).`);
+      throw new Error(`Channel open transaction failed onchain (${sendRes.hash}).`);
     }
     await new Promise((r) => setTimeout(r, 1500));
   }
@@ -725,7 +725,7 @@ export async function openChannelInBrowser(
     commitmentSecret: commitmentKeypair.secret(),
     network: health.network,
   };
-  // The deposit is on chain now. Hand over the keys before anything else can fail.
+  // The deposit is onchain now. Hand over the keys before anything else can fail.
   params.onOpened?.(opened);
   await registerChannelInBrowser(gatewayUrl, {
     channelId,
@@ -833,7 +833,7 @@ export async function disputeChannelInBrowser(params: {
       };
     }
     if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`${params.action}() transaction failed on-chain (${sendRes.hash}).`);
+      throw new Error(`${params.action}() transaction failed onchain (${sendRes.hash}).`);
     }
     await new Promise((r) => setTimeout(r, 1500));
   }
@@ -1256,7 +1256,7 @@ export async function createAgentWalletInBrowser(
       break;
     }
     if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`Wallet deployment failed on-chain (${sendRes.hash}).`);
+      throw new Error(`Wallet deployment failed onchain (${sendRes.hash}).`);
     }
     await new Promise((r) => setTimeout(r, 1500));
   }
@@ -1362,7 +1362,7 @@ export async function fundAgentWalletInBrowser(params: {
       };
     }
     if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`Funding transaction failed on-chain (${sendRes.hash}).`);
+      throw new Error(`Funding transaction failed onchain (${sendRes.hash}).`);
     }
     await new Promise((r) => setTimeout(r, 1500));
   }

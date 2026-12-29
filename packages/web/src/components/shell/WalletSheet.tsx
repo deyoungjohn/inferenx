@@ -874,7 +874,7 @@ export function WalletSheet({
                   type="password"
                   value={commitSecretInput}
                   onChange={(e) => setCommitSecretInput(e.target.value)}
-                  placeholder="Secret key (stays in browser storage; signs off-chain checkpoints)"
+                  placeholder="Secret key (stays in browser storage; signs offchain checkpoints)"
                   className="w-full rounded-control border border-line bg-surface px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
                 />
               </div>

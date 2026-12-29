@@ -70,7 +70,7 @@ export function SettingsPage() {
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 text-[12px] text-fg-secondary hover:text-fg hover:underline"
                 >
-                  {ep}
+                  <code>{ep}</code>
                   <ExternalLink className="h-3 w-3 text-muted" />
                 </a>
               ))}

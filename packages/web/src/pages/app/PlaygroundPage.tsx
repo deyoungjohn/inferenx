@@ -642,6 +642,7 @@ export function PlaygroundPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left: Model Search + Morph Select + Prompt + Clean 402 Card + Stream output */}
         <SectionCard
+          popups
           className="lg:col-span-7"
           title="Inference Request"
           subtitle="Send a metered prompt through your active payment channel."
@@ -778,9 +779,9 @@ export function PlaygroundPage() {
             title="Protocol Wire Inspector"
             subtitle="Live payment challenges, mid-stream checkpoints, signatures, and receipts."
           >
-            <div className="max-h-[300px] space-y-2 overflow-y-auto rounded-control border border-line-subtle bg-well p-3 text-[11.5px]">
+            <div className="font-code max-h-[300px] space-y-2 overflow-y-auto rounded-control border border-line-subtle bg-well p-3 text-[11px]">
               {wireLog.length === 0 ? (
-                <p className="text-muted">Run a prompt to inspect live protocol frames.</p>
+                <p className="font-sans text-[11.5px] text-muted">Run a prompt to inspect live protocol frames.</p>
               ) : (
                 wireLog.map((entry, idx) => (
                   <div key={`${entry.ts}-${idx}`} className="flex items-start gap-2 leading-snug">

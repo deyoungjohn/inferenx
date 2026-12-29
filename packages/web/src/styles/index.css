@@ -5,6 +5,7 @@
  * Extracted from live expo.dev (.dark-theme) CSS custom properties
  * paired with Temper AppShell (/app/*) semantic surface mappings.
  * Typography: Self-hosted Inter Variable everywhere (body 450, captions 400, all other groups >= 500).
+ * The one exception is code: <code>, <pre>, <kbd>, <samp> and .font-code use JetBrains Mono.
  */
 :root {
   color-scheme: dark;
@@ -126,6 +127,15 @@
   pre,
   kbd,
   samp,
+  .font-code {
+    font-family: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-ligatures: none;
+  }
+
+  ::selection {
+    background-color: rgba(255, 255, 255, 0.22);
+  }
+
   .font-mono {
     font-family: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
     font-variant-numeric: tabular-nums;
@@ -226,13 +236,14 @@
   animation: arcOrbit 28s linear infinite;
 }
 
-/* Thin scroll bars, and none at all. Firefox has no width setting other than "thin". */
-.thin-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
-.thin-scrollbar::-webkit-scrollbar-track { background: transparent; }
-.thin-scrollbar::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--slate-5); }
-.thin-scrollbar:hover::-webkit-scrollbar-thumb { background: var(--slate-7); }
+/* A thin scroll bar that shows only while its area is scrolled, and none at all. */
+.scrollbar-on-scroll::-webkit-scrollbar { width: 4px; }
+.scrollbar-on-scroll::-webkit-scrollbar-track { background: transparent; }
+.scrollbar-on-scroll::-webkit-scrollbar-thumb { border-radius: 999px; background: transparent; }
+.scrollbar-on-scroll[data-scrolling]::-webkit-scrollbar-thumb { background: var(--slate-7); }
 @supports not selector(::-webkit-scrollbar) {
-  .thin-scrollbar { scrollbar-width: thin; scrollbar-color: var(--slate-5) transparent; }
+  .scrollbar-on-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  .scrollbar-on-scroll[data-scrolling] { scrollbar-color: var(--slate-7) transparent; }
 }
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
@@ -259,7 +270,7 @@
   .docs-prose :is(p, ul) { margin: 20px 0; }
   .docs-prose > :first-child, .docs-callout > div > :first-child, .docs-accordion > :first-child { margin-top: 0; }
   .docs-callout > div > :last-child { margin-bottom: 0; }
-  .docs-prose :is(h2, h3) { scroll-margin-top: 144px; color: var(--slate-12); }
+  .docs-prose :is(h2, h3) { scroll-margin-top: 136px; color: var(--slate-12); }
   .docs-prose h2 { margin: 48px 0 16px; font-size: 24px; line-height: 32px; letter-spacing: -0.02em; }
   .docs-prose h3 { margin: 32px 0 12px; font-size: 20px; line-height: 28px; }
   .docs-prose strong { font-weight: 600; color: var(--slate-12); }
@@ -270,7 +281,7 @@
   .docs-prose :is(p, li, td) > a, .docs-prose :is(strong, td) > a { font-weight: 500; color: var(--slate-12); text-decoration: underline; text-decoration-color: var(--slate-8); text-underline-offset: 4px; }
   .docs-prose .docs-callout a { color: inherit; }
   .docs-prose :is(p, li, td) > a:hover { text-decoration-color: currentColor; }
-  .docs-prose :not(pre) > code { border-radius: 6px; background: var(--bg-element); padding: 2px 7px; font-size: 0.875em; font-weight: 500; color: var(--slate-12); overflow-wrap: anywhere; }
+  .docs-prose :not(pre) > code { border-radius: 6px; background: var(--bg-element); padding: 2px 7px; font-size: 0.84em; font-weight: 450; color: var(--slate-12); overflow-wrap: anywhere; }
   .docs-prose table { width: 100%; font-size: 14px; line-height: 24px; text-align: left; }
   .docs-prose th { padding: 8px 16px 8px 0; font-weight: 600; color: var(--slate-12); border-bottom: 1px solid var(--border-default); }
   .docs-prose td { min-width: 96px; padding: 10px 16px 10px 0; vertical-align: top; border-bottom: 1px solid var(--border-secondary); }

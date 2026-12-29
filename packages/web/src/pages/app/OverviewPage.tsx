@@ -139,10 +139,10 @@ export function OverviewPage() {
 
       {/* Main 2-column content */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Connected wallet's on-chain channel activity */}
+        {/* Connected wallet's onchain channel activity */}
         <SectionCard
           className="lg:col-span-8"
-          title="On-chain channel activity"
+          title="Onchain channel activity"
           action={
             <div className="flex items-center gap-3">
               {hasConnectedIdentity && (
@@ -167,7 +167,7 @@ export function OverviewPage() {
           {!hasConnectedIdentity ? (
             <div className="flex flex-col items-start gap-3 py-4">
               <p className="text-[13px] leading-relaxed text-fg-secondary">
-                Connect your Stellar wallet or attach a channel to view your on-chain transactions.
+                Connect your Stellar wallet or attach a channel to view your onchain transactions.
               </p>
               <button
                 type="button"
@@ -181,8 +181,8 @@ export function OverviewPage() {
             <div className="py-4">
               <p className="text-[13px] leading-relaxed text-fg-secondary">
                 {loading
-                  ? "Loading on-chain activity for your wallet…"
-                  : "No on-chain transactions recorded for this wallet yet. Open, settle, or close a channel to see your activity here."}
+                  ? "Loading onchain activity for your wallet…"
+                  : "No onchain transactions recorded for this wallet yet. Open, settle, or close a channel to see your activity here."}
               </p>
             </div>
           ) : (

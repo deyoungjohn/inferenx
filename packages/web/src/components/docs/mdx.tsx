@@ -2,7 +2,6 @@ import { Check, ChevronRight, Clipboard, Info, Lightbulb, type LucideIcon, Trian
 import type { MDXComponents } from "mdx/types";
 import { Children, type ComponentProps, type ReactElement, type ReactNode, isValidElement, useState } from "react";
 import { Link } from "react-router-dom";
-import { Tabs } from "../ui/Tabs";
 import { cn } from "../../lib/cn";
 import { DocsIcon } from "./DocsIcon";
 
@@ -70,16 +69,20 @@ function CodeGroup({ children }: { children: ReactNode }) {
       label={title}
       code={code}
       html={html}
-      header={
-        <Tabs
-          label="Language"
-          size="sm"
-          className="my-1.5"
-          options={frames.map((frame, i) => ({ id: String(i), label: frame.props.title }))}
-          value={String(active)}
-          onChange={(next) => setActive(Number(next))}
-        />
-      }
+      header={frames.map((frame, i) => (
+        <button
+          key={frame.props.title}
+          type="button"
+          aria-pressed={i === active}
+          onClick={() => setActive(i)}
+          className={cn(
+            "whitespace-nowrap border-b-2 py-2 transition-colors",
+            i === active ? "border-fg text-fg" : "border-transparent text-muted hover:text-fg",
+          )}
+        >
+          {frame.props.title}
+        </button>
+      ))}
     />
   );
 }

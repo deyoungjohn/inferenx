@@ -11,6 +11,7 @@ export function SectionCard({
   subtitle,
   action,
   className,
+  popups = false,
   children,
 }: {
   id?: string;
@@ -20,13 +21,15 @@ export function SectionCard({
   subtitle?: ReactNode;
   action?: ReactNode;
   className?: string;
+  /** Set when a menu inside may reach past the card, which would cut it off otherwise. */
+  popups?: boolean;
   children: ReactNode;
 }) {
   const desc = description ?? subtitle;
 
   return (
-    <Card id={id} className={cn("overflow-hidden", className)}>
-      <div className="flex items-center justify-between gap-4 border-b border-line-subtle bg-well/60 px-5 py-3.5">
+    <Card id={id} className={cn(popups ? "z-10" : "overflow-hidden", className)}>
+      <div className="flex items-center justify-between gap-4 border-b rounded-t-[inherit] border-line-subtle bg-well/60 px-5 py-3.5">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {Icon && (
             <Icon className="h-4 w-4 shrink-0 text-muted" />

@@ -198,6 +198,7 @@ A public Stellar RPC node is sometimes busy. When that stops a check, the check 
 - **Free answers on Testnet.** Testnet uses only free models, and OpenRouter allows our hosted gateway 1,000 free answers a day and 20 a minute, for all users together. One channel gets at most 100 free answers a day, and one network address 300. One full pass of `verify --testnet` uses about 75, so running all the tests once is no problem. We reached the limit ourselves by running everything many times in one day. The gateway then says so, bills nothing, and works again at 00:00 UTC.
 - **Mainnet has no such quota.** It uses paid models.
 - **Your own quota.** `pnpm run reproduce` with your own OpenRouter key does not touch ours.
+- **`npm audit` alerts.** After installing our packages, `npm audit` reports 5 high alerts, all from `axios` 1.20.0. The newest Stellar SDK (17.5.0) asks for that version, so the fix has to come from Stellar. Our CLI does not need it: with `axios` deleted, it still opened a channel on Testnet. This repository already forces a fixed version.
 - **Unaudited contracts.** The payment channel and the agent wallet are experimental, so the hosted gateway accepts at most 5 units per channel.
 
 More about the tests and what they do not cover is in [`scripts/verify`](scripts/verify/README.md#known-limits).

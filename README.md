@@ -209,7 +209,7 @@ Every link is a Mainnet transaction or the code that made it.
 | :--- | :--- |
 | A working product | Live on Mainnet with real money: [372 of 373 checks](scripts/verify/results/mainnet-local-gateway.md) in one run and [44 documented transactions](MAINNET_PROOFS.md). [397 of 397 on Testnet](scripts/verify/results/testnet-own-stack.md), which you can repeat for free |
 | Something new | Metering inside a running answer, paid by signature. Limits that also hold in the contract |
-| People who need it | It fits what agents already use: MCP, any OpenAI client, the Vercel AI SDK, LangChain, n8n, GitHub Actions, Python |
+| People who need it | It fits what agents already use: ElizaOS, Stellar Agent Kit, Daydreams, Rig, MCP, any OpenAI client, LangChain, n8n and [more](#what-it-works-with) |
 | Code quality | 16 test suites, [51 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 64 of our own old bugs, then their fixes |
 
 ## Give it to an agent
@@ -223,6 +223,46 @@ The agent can then open a free channel, stream tokens and close it by itself. Th
 ![The setup page: choose what will use Inferenx, set it up, watch it work](.github/images/setup.png)
 
 Machines can read [`/llms.txt`](https://api.inferenx.incepture.dev/llms.txt), [`/.well-known/agent.json`](https://api.inferenx.incepture.dev/.well-known/agent.json) and [`/.well-known/mpp.json`](https://api.inferenx.incepture.dev/.well-known/mpp.json). The gateway also speaks MCP at `/mcp` and A2A at `/a2a`. Coding agents that work on this repository start with [`AGENTS.md`](AGENTS.md).
+
+## What it works with
+
+We ran these ourselves and got paid answers, on Testnet or Mainnet, except where the table says otherwise.
+
+| | How it connects | Your code changes |
+| :--- | :--- | :--- |
+| **Web3 agent frameworks** | | |
+| [ElizaOS](docs/sdk/typescript.mdx) | Plugin with 5 actions: open, chat, draw, status, close | A few lines |
+| [Stellar Agent Kit](docs/sdk/typescript.mdx) | The same plugin, as Stellar Agent Kit actions | A few lines |
+| Daydreams | Model provider | A few lines |
+| [Rig](docs/agents/local-proxy.mdx) (Rust) | Local proxy | None |
+| **Other agent frameworks** | | |
+| Mastra, LangChain, LangGraph | Plugin, or a paying `fetch` or `httpx` client | A few lines |
+| CrewAI | Local proxy | None |
+| **SDKs** | | |
+| Vercel AI SDK, OpenAI SDK for JS and [Python](docs/sdk/python.mdx) | Model provider, `fetch`, `httpx` transport | A few lines |
+| **Coding agents and apps** | | |
+| [Claude Code, Codex, Gemini CLI](docs/agents/mcp.mdx) and other MCP clients | MCP server, tested with the official MCP client | None |
+| [Aider, Cline, OpenCode, Open WebUI, n8n](docs/agents/local-proxy.mdx) | Local proxy with the OpenAI API | None |
+| **Protocols and tools** | | |
+| Google A2A | Agent card and `/a2a`, tested with the official client | None |
+| x402 and MPP sellers | `inferenx checkout`, with the agent's own wallet and limits | None |
+| Stellar CLI | `stellar inferenx checkout` | None |
+| [GitHub Actions](docs/guides/github-action.mdx) | Reviews pull requests within a fixed budget | None |
+| Cursor | Works only with a public HTTPS address in front of the proxy. We have not tested it | |
+
+## Everything it can do
+
+| For | Feature |
+| :--- | :--- |
+| Answers | 340+ models that write, see images, hear audio and watch video. Tool calls, JSON output, streaming, parallel requests on one channel. [Image generation](docs/guides/images-and-files.mdx) with a fixed price per image |
+| Paying | Six assets. Opening [without XLM](docs/cli/channels.mdx), because the gateway pays the network fee. Top-up and settlement while the channel stays open. A [signed receipt](docs/concepts/receipts.mdx) for every answer, which the client checks |
+| [Spending limits](docs/guides/limit-spending.mdx) | Per answer, per step, per deposit, and per day in the [agent wallet](docs/guides/agent-wallet.mdx) contract, which also has approved recipients and a pause button for the owner |
+| [Agent Tokens](docs/concepts/agent-tokens.mdx) | One string gives another agent, computer or CI job access to one channel, and never to the account behind it |
+| [Ready-made agent](docs/agents/autonomous-agent.mdx) | `inferenx agent run "<goal>"` reads a project, uses tools and writes a report within its budget |
+| [Buying from others](docs/guides/pay-other-services.mdx) | The same agent pays x402, MPP charge and MPP channel endpoints, with a price limit and a dry run |
+| Getting out | Close at any time, or [take the deposit back without us](docs/guides/disputes.mdx) |
+| Seeing what happens | A playground with a wire inspector, a dashboard per wallet, and a public [explorer](https://inferenx.incepture.dev/explorer) for our channels and for x402 on Stellar |
+| [Running it yourself](docs/guides/run-a-gateway.mdx) | `pnpm run local` starts the website and a gateway of your own |
 
 ## What is real, and what is limited
 

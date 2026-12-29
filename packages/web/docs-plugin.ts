@@ -28,7 +28,7 @@ interface HastNode {
 
 const highlighter = await createHighlighter({
   themes: ["vesper"],
-  langs: ["bash", "json", "javascript", "python", "yaml", "text"],
+  langs: ["rust", "bash", "json", "javascript", "python", "yaml", "text"],
 });
 
 /** Turns every fenced block into <CodeFrame title code html>, colored now and not in the browser. */

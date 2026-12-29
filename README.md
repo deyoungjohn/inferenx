@@ -124,7 +124,7 @@ Every link is a Mainnet transaction or the code that made it.
 claude mcp add inferenx-testnet -e CHAIN_NETWORK=testnet -- npx -y @inferenx/mcp-server
 ```
 
-The agent can then open a free channel, ask models and close it by itself. The [setup page](https://inferenx.incepture.dev/app/start) has the same for Codex, Cursor, TypeScript, Python, GitHub Actions and apps that speak OpenAI.
+The agent can then open a free channel, stream tokens and close it by itself. The [setup page](https://inferenx.incepture.dev/app/start) has the same for Codex, Cursor, TypeScript, Python, GitHub Actions and apps that speak OpenAI.
 
 ![The setup page: choose what will use Inferenx, set it up, watch it work](.github/images/setup.png)
 
@@ -143,7 +143,7 @@ Machines can read [`/llms.txt`](https://api.inferenx.incepture.dev/llms.txt), [`
 - **You trust the gateway for the answer.** The contract protects the money, not the quality. The receipt proves what you were billed, not which model ran.
 - **A refund without the gateway takes about a day on Mainnet.** The gateway needs that time to claim what you signed.
 - **Standard MPP clients cannot pay our gateway yet,** because there is no standard offer for this channel contract. Use our clients or the local proxy.
-- **Free answers on Testnet are shared:** 1,000 a day for everyone.
+- **Free answers on Testnet are shared:** 1,000 requests a day for everyone.
 
 The full list is under [known limitations](https://inferenx.incepture.dev/docs/resources/limitations).
 

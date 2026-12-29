@@ -28,6 +28,7 @@ import {
 
 import { MorphSelect } from "../ui/MorphSelect";
 import { CopyChannelToken, UnlockChannel } from "./ChannelKey";
+import { useToasts } from "../ui/Toasts";
 
 interface WalletSheetProps {
   open: boolean;
@@ -108,8 +109,6 @@ export function WalletSheet({
   channelAsset,
 }: WalletSheetProps) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [channelInput, setChannelInput] = useState(session?.channelId ?? "");
   const [commitSecretInput, setCommitSecretInput] = useState(session?.commitmentSecret ?? "");
   const [network, setNetwork] = useState<NetworkMode>(activeNetwork);
@@ -130,7 +129,7 @@ export function WalletSheet({
     explorerUrl: string;
   } | null>(null);
   const navigate = useNavigate();
-  const overlayRef = useRef<HTMLDivElement>(null);
+  const toasts = useToasts();
   const [stepHeight, setStepHeight] = useState<number | "auto">("auto");
   const [stepElement, setStepElement] = useState<HTMLDivElement | null>(null);
   /** Set when the visitor goes to another step than the one that is due. */
@@ -182,8 +181,6 @@ export function WalletSheet({
   useEffect(() => {
     if (!open) return;
     setChosenStep(null);
-    setError(null);
-    setNotice(null);
     setAdvancedOpen(false);
     setOpenedChannelInfo(null);
   }, [open]);
@@ -249,12 +246,6 @@ export function WalletSheet({
   }, [open, session, activeNetwork]);
 
 
-  useEffect(() => {
-    if (error || notice) {
-      overlayRef.current?.scrollTo({ top: 0, behavior: "smooth" });
-    }
-  }, [error, notice]);
-
   if (!open || kitModalOpen) return null;
 
   /** A connected account. The channel in use stays with its key, unless it belongs to another account. */
@@ -278,8 +269,6 @@ export function WalletSheet({
 
   async function handleEphemeralTestnet() {
     setBusy("ephemeral");
-    setError(null);
-    setNotice(null);
     try {
       const funder = Keypair.random();
       await claimTestnetFaucet(funder.publicKey());
@@ -293,7 +282,7 @@ export function WalletSheet({
         "testnet",
       );
     } catch (err) {
-      setError(extractWalletErrorMessage(err));
+      toasts.fail("The test account could not be created.", extractWalletErrorMessage(err));
     } finally {
       setBusy(null);
     }
@@ -302,8 +291,6 @@ export function WalletSheet({
   async function handleOpenWalletKitModal() {
     setBusy("kit-modal");
     setKitModalOpen(true);
-    setError(null);
-    setNotice(null);
     try {
       const result = await openChainWalletsModal(network);
       if (!result) {
@@ -311,7 +298,7 @@ export function WalletSheet({
       }
       startSession({ mode: "wallet", walletName: result.walletName, funderPublicKey: result.address }, network);
     } catch (err) {
-      setError(extractWalletErrorMessage(err));
+      toasts.fail("The wallet could not be connected.", extractWalletErrorMessage(err));
     } finally {
       setKitModalOpen(false);
       setBusy(null);
@@ -320,8 +307,6 @@ export function WalletSheet({
 
   async function handleWalletConnect(walletId: string, walletName: string) {
     setBusy(walletId);
-    setError(null);
-    setNotice(null);
     try {
       const result = await connectChainWalletById(walletId, walletName, network);
       if (!result) {
@@ -329,7 +314,7 @@ export function WalletSheet({
       }
       startSession({ mode: "wallet", walletName: result.walletName, funderPublicKey: result.address }, network);
     } catch (err) {
-      setError(extractWalletErrorMessage(err));
+      toasts.fail("The wallet could not be connected.", extractWalletErrorMessage(err));
     } finally {
       setBusy(null);
     }
@@ -352,22 +337,18 @@ export function WalletSheet({
 
   async function handleOpenChannel() {
     if (!session?.funderPublicKey) {
-      setError("Connect a wallet or create an ephemeral Testnet keypair first.");
+      toasts.fail("No wallet is connected.", "Connect one first, or use a test account.");
       return;
     }
     if (!parsedDepositUnits) {
-      setError(`Enter a valid ${selectedAsset} amount (up to 2 decimal places).`);
+      toasts.fail("The deposit is not a number.", `Enter an amount in ${selectedAsset}, with at most 2 decimals.`);
       return;
     }
     if (exceedsMaxDeposit && maxDepositUnits !== null) {
-      setError(
-        `Maximum channel deposit on ${network} is ${formatMaxTwoDecimals(maxDepositUnits)} ${selectedAsset}.`,
-      );
+      toasts.fail("The deposit is too high.", `This gateway accepts at most ${formatMaxTwoDecimals(maxDepositUnits)} ${selectedAsset}.`);
       return;
     }
     setBusy("open-channel");
-    setError(null);
-    setNotice(null);
     try {
       const result = await openChannelInBrowser({
         network,
@@ -409,7 +390,7 @@ export function WalletSheet({
       if (isWalletUserCancellation(err)) {
         return;
       }
-      setError(extractWalletErrorMessage(err));
+      toasts.fail("The channel could not be opened.", extractWalletErrorMessage(err));
     } finally {
       setBusy(null);
     }
@@ -417,30 +398,24 @@ export function WalletSheet({
 
   async function handleClaimTestTokens() {
     if (!session?.funderPublicKey) {
-      setError("Connect a Stellar wallet or create an ephemeral keypair first to claim Testnet XLM.");
+      toasts.fail("No wallet is connected.", "Connect one first, or use a test account.");
       return;
     }
     setBusy("faucet");
-    setError(null);
-    setNotice(null);
     try {
       await claimTestnetFaucet(session.funderPublicKey);
-      setNotice(
-        `Testnet account ${shortenAddress(session.funderPublicKey, 5, 4)} is funded with Testnet XLM via Stellar Friendbot.`,
-      );
+      toasts.done("Account funded", `${shortenAddress(session.funderPublicKey, 5, 4)} received free Testnet XLM.`);
     } catch (err) {
-      setError(extractWalletErrorMessage(err));
+      toasts.fail("The account could not be funded.", extractWalletErrorMessage(err));
     } finally {
       setBusy(null);
     }
   }
 
   function handleAttachChannel() {
-    setError(null);
-    setNotice(null);
     const trimmedChannel = channelInput.trim();
     if (!trimmedChannel.startsWith("C") || trimmedChannel.length !== 56) {
-      setError("Channel ID must be a 56-character Soroban contract ID (starts with C).");
+      toasts.fail("The channel ID is not valid.", "It starts with C and has 56 characters.");
       return;
     }
     let commitmentPublicKey = session?.commitmentPublicKey;
@@ -449,7 +424,7 @@ export function WalletSheet({
       try {
         commitmentPublicKey = Keypair.fromSecret(trimmedSecret).publicKey();
       } catch {
-        setError("Commitment secret key is invalid (must be a valid Stellar secret key).");
+        toasts.fail("The channel key is not valid.", "It starts with S and has 56 characters.");
         return;
       }
     }
@@ -774,7 +749,7 @@ export function WalletSheet({
   const title = { connect: "Connect a wallet", open: "Open a payment channel", ready: session?.commitmentSecret ? "Your channel is ready" : "Your channel is locked" }[step];
 
   return (
-    <div ref={overlayRef} className="fixed inset-0 z-50 overflow-y-auto" onClick={onClose}>
+    <div className="fixed inset-0 z-50 overflow-y-auto" onClick={onClose}>
       <div aria-hidden className="fixed inset-0 bg-black/75 backdrop-blur-sm" />
       <div className="relative flex min-h-full items-center justify-center p-4">
         <div
@@ -809,16 +784,6 @@ export function WalletSheet({
             </button>
           </div>
 
-          {error && (
-            <div role="alert" className="mt-4 break-words rounded-control border border-[var(--red-7)] bg-[var(--red-3)]/70 px-3.5 py-2.5 text-[12px] leading-relaxed text-danger">
-              {error}
-            </div>
-          )}
-          {notice && (
-            <div role="status" className="mt-4 rounded-control border border-[var(--green-7)] bg-[var(--green-3)]/70 px-3.5 py-2.5 text-[12px] leading-relaxed text-success">
-              {notice}
-            </div>
-          )}
 
           <MotionConfig reducedMotion="user" transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}>
             <motion.div initial={false} animate={{ height: stepHeight }} className="relative mt-4">

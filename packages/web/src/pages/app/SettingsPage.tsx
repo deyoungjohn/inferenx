@@ -1,16 +1,19 @@
 import { ExternalLink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
 import { setGatewayUrl } from "../../lib/gateway";
+import { useToasts } from "../../components/ui/Toasts";
 
 export function SettingsPage() {
   const { gatewayUrl, activeNetwork, health, refreshHealth, session, setSession } = useAppShell();
   const [urlInput, setUrlInput] = useState(gatewayUrl);
   const [saved, setSaved] = useState(false);
-  const [cleared, setCleared] = useState<{ session: NonNullable<typeof session>; network: typeof activeNetwork } | null>(null);
+  const toasts = useToasts();
+  const network = useRef(activeNetwork);
+  network.current = activeNetwork;
 
   useEffect(() => {
     setUrlInput(gatewayUrl);
@@ -89,8 +92,12 @@ export function SettingsPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setCleared({ session, network: activeNetwork });
                   setSession(null);
+                  toasts.tell("Session cleared", "This browser has forgotten the wallet and the channel.", {
+                    label: "Undo",
+                    // Sessions belong to a network, so it cannot come back on the other one.
+                    onClick: () => network.current === activeNetwork && setSession(session),
+                  });
                 }}
                 className="btn inline-flex h-8 items-center rounded-full bg-[var(--red-3)] px-4 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821]"
               >
@@ -98,25 +105,9 @@ export function SettingsPage() {
               </button>
             </div>
           ) : (
-            <div className="space-y-4 text-[12.5px]">
-              <p className="text-muted" role="status">
-                {cleared?.network === activeNetwork
-                  ? "Session cleared. You can undo this until you leave this page."
-                  : "No session currently stored in this browser."}
-              </p>
-              {cleared?.network === activeNetwork && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSession(cleared.session);
-                    setCleared(null);
-                  }}
-                  className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
-                >
-                  Undo
-                </button>
-              )}
-            </div>
+            <p className="text-[12.5px] text-muted">
+              No session currently stored in this browser.
+            </p>
           )}
         </SectionCard>
 

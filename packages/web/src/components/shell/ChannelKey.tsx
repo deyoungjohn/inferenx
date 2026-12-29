@@ -3,6 +3,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { Check, KeyRound } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { BrowserSession } from "../../lib/gateway";
+import { useToasts } from "../ui/Toasts";
 
 /** Reads a channel's key from what was pasted: an Agent Token or the commitment key itself. */
 export function readChannelKey(pasted: string, session: BrowserSession): string {
@@ -22,7 +23,7 @@ export function readChannelKey(pasted: string, session: BrowserSession): string 
   try {
     publicKey = Keypair.fromSecret(secret).publicKey();
   } catch {
-    throw new Error("Paste an Agent Token (ifx_tok_…) or the channel’s commitment key.");
+    throw new Error("Paste the whole Agent Token, or the key of the channel.");
   }
   if (session.commitmentPublicKey && publicKey !== session.commitmentPublicKey) {
     throw new Error("This key belongs to another channel.");
@@ -38,7 +39,7 @@ export function UnlockChannel({ session, onUnlock, children }: {
   children?: ReactNode;
 }) {
   const [value, setValue] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const toasts = useToasts();
   return (
     <form
       onSubmit={(e) => {
@@ -47,7 +48,7 @@ export function UnlockChannel({ session, onUnlock, children }: {
           const commitmentSecret = readChannelKey(value, session);
           onUnlock({ ...session, commitmentSecret, commitmentPublicKey: Keypair.fromSecret(commitmentSecret).publicKey() });
         } catch (err) {
-          setError((err as Error).message);
+          toasts.fail("The channel could not be unlocked.", err);
         }
       }}
     >
@@ -62,10 +63,7 @@ export function UnlockChannel({ session, onUnlock, children }: {
           aria-label="Agent Token or commitment key"
           placeholder="ifx_tok_…"
           value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            setError(null);
-          }}
+          onChange={(e) => setValue(e.target.value)}
           className="h-9 min-w-0 shrink-0 rounded-control sm:flex-1 sm:shrink border border-field bg-well px-3 text-[12.5px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
         />
         <div className="btn-row flex shrink-0 gap-2">
@@ -79,7 +77,6 @@ export function UnlockChannel({ session, onUnlock, children }: {
         {children}
         </div>
       </div>
-      {error && <p role="alert" className="mt-2 text-[12px] text-danger">{error}</p>}
       <p className="mt-2 text-[12px] leading-relaxed text-muted">
         No token? Your money is safe. Take it back with your wallet: Channels, “Advanced: Emergency exit”.
       </p>

@@ -1,7 +1,7 @@
 import { encodeAgentToken } from "@inferenx/shared/agent-token";
-import { Check, CheckCircle2, ExternalLink, KeyRound, ShieldAlert } from "lucide-react";
+import { Check, ExternalLink, KeyRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { SetupInstructions } from "../../components/setup/SetupInstructions";
 import { Tabs } from "../../components/ui/Tabs";
 import { useAppShell } from "../../components/shell/AppShellLayout";
@@ -24,6 +24,7 @@ import {
   isWalletUserCancellation,
   signWithChainWallet,
 } from "../../lib/wallets";
+import { useToasts } from "../../components/ui/Toasts";
 
 function formatExitWindow(ledgers: number): string {
   const totalSeconds = Math.max(0, ledgers) * 5;
@@ -78,32 +79,24 @@ export function ChannelsPage() {
       setCopiedMode(kind);
       window.setTimeout(() => setCopiedMode((prev) => (prev === kind ? null : prev)), 2500);
     } catch {
-      setError("Could not write to clipboard. Check browser clipboard permissions.");
+      toasts.fail("The Agent Token could not be copied.", "Allow this page to use the clipboard, then try again.");
     }
   }
-  const [message, setMessage] = useState<string | null>(null);
-  const [lastTxUrl, setLastTxUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const toasts = useToasts();
 
-  /** `keepResult` leaves the outcome of the last action on screen. */
-  async function inspect(id: string, keepResult = false) {
+  async function inspect(id: string) {
     const clean = id.trim();
     if (!clean) {
       setStatus(null);
       return;
     }
     setLoading(true);
-    setError(null);
-    if (!keepResult) {
-      setMessage(null);
-      setLastTxUrl(null);
-    }
     try {
       const data = await fetchChannelStatus(clean, gatewayUrl);
       setStatus(data);
     } catch (err) {
       setStatus(null);
-      setError(err instanceof Error ? err.message : String(err));
+      toasts.fail("The channel could not be loaded.", err);
     } finally {
       setLoading(false);
     }
@@ -116,7 +109,7 @@ export function ChannelsPage() {
         setWalletChannels([]);
         if (session?.channelId) {
           setSelectedChannelId(session.channelId);
-          void inspect(session.channelId, true);
+          void inspect(session.channelId);
         } else {
           setSelectedChannelId("");
           setStatus(null);
@@ -137,12 +130,12 @@ export function ChannelsPage() {
           "";
         setSelectedChannelId(preferred);
         if (preferred) {
-          void inspect(preferred, true);
+          void inspect(preferred);
         } else {
           setStatus(null);
         }
       } catch {
-        if (!cancelled) setError("Your channels could not be loaded, because the gateway did not answer. Try Refresh in a minute.");
+        if (!cancelled) toasts.fail("Your channels could not be loaded.", "The gateway did not answer. Press Refresh in a minute.");
       } finally {
         if (!cancelled) setLoadingList(false);
       }
@@ -182,9 +175,6 @@ export function ChannelsPage() {
   async function handleAction(action: "settle" | "close") {
     if (!status) return;
     setActionBusy(action);
-    setError(null);
-    setMessage(null);
-    setLastTxUrl(null);
     try {
       const res = await postChannelAction(
         status.channelId,
@@ -192,20 +182,19 @@ export function ChannelsPage() {
         gatewayUrl,
         session?.commitmentSecret,
       );
-      const txHash = typeof res.txHash === "string" ? res.txHash : "";
-      const explorerUrl = typeof res.explorerUrl === "string" ? res.explorerUrl : null;
-      setMessage(
-        `${action === "settle" ? "Incremental settlement" : "Cooperative close"} confirmed${txHash ? ` · tx ${txHash.slice(0, 14)}…` : ""}.`,
+      toasts.done(
+        action === "settle" ? "Settled" : "Channel closed",
+        action === "settle" ? "The gateway was paid for the answers so far. The channel stays open." : "The bill is paid, and the rest is back in the wallet.",
+        typeof res.explorerUrl === "string" ? res.explorerUrl : null,
       );
-      setLastTxUrl(explorerUrl);
-      await inspect(status.channelId, true);
+      await inspect(status.channelId);
       bumpChannelRevision();
       if (session?.funderPublicKey) {
         const refreshed = await fetchWalletChannels(session.funderPublicKey, gatewayUrl);
         setWalletChannels(refreshed);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      toasts.fail(action === "settle" ? "The channel could not be settled." : "The channel could not be closed.", err);
     } finally {
       setActionBusy(null);
     }
@@ -218,9 +207,6 @@ export function ChannelsPage() {
       return;
     }
     setActionBusy(action);
-    setError(null);
-    setMessage(null);
-    setLastTxUrl(null);
     try {
       const result = await disputeChannelInBrowser({
         action,
@@ -231,13 +217,12 @@ export function ChannelsPage() {
         funderSecret: session.mode === "ephemeral" ? session.funderSecret : undefined,
         signTransaction: session.mode === "ephemeral" ? undefined : signWithChainWallet,
       });
-      setMessage(
-        action === "close_start"
-          ? `Unilateral dispute exit started onchain (tx ${result.txHash.slice(0, 14)}…). Once the exit window elapses, click Claim Refund.`
-          : `Unilateral refund claimed onchain (tx ${result.txHash.slice(0, 14)}…). Remaining balance returned to your wallet.`,
+      toasts.done(
+        action === "close_start" ? "Exit started" : "Refund claimed",
+        action === "close_start" ? "When the exit window is over, press Claim refund." : "The rest of the deposit is back in your wallet.",
+        result.explorerUrl,
       );
-      setLastTxUrl(result.explorerUrl);
-      await inspect(status.channelId, true);
+      await inspect(status.channelId);
       bumpChannelRevision();
       if (session.funderPublicKey) {
         const refreshed = await fetchWalletChannels(session.funderPublicKey, gatewayUrl);
@@ -245,7 +230,7 @@ export function ChannelsPage() {
       }
     } catch (err) {
       if (isWalletUserCancellation(err)) return;
-      setError(extractWalletErrorMessage(err));
+      toasts.fail(action === "close_start" ? "The exit could not be started." : "The refund could not be claimed.", extractWalletErrorMessage(err));
     } finally {
       setActionBusy(null);
     }
@@ -388,31 +373,6 @@ export function ChannelsPage() {
           </form>
         )}
 
-        {error && (
-          <div className="mt-4 flex items-start gap-2 rounded-control border border-[var(--red-7)] bg-[var(--red-3)]/70 p-3 text-[12px] text-danger">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-        {message && (
-          <div className="mt-4 flex items-start justify-between gap-3 rounded-control border border-[var(--green-7)] bg-[var(--green-3)]/70 p-3 text-[12px] text-success">
-            <div className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{message}</span>
-            </div>
-            {lastTxUrl && (
-              <a
-                href={lastTxUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 underline"
-              >
-                View Tx
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
-          </div>
-        )}
       </SectionCard>
 
       {status && (

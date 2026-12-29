@@ -17,6 +17,7 @@ import {
   normalizeExplorerUrl,
   shortenAddress,
 } from "../lib/gateway";
+import { useToasts } from "../components/ui/Toasts";
 
 const TX_PAGE_SIZE = 10;
 const ACTION_FILTERS = ["all", "open", "settle", "close", "dispute"] as const;
@@ -45,7 +46,7 @@ export function ExplorerPage() {
   const [network, setNetwork] = useState<NetworkMode>(netParam);
   const [stats, setStats] = useState<GatewayStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const toasts = useToasts();
 
   useEffect(() => {
     setNetwork(netParam);
@@ -62,12 +63,11 @@ export function ExplorerPage() {
 
   async function load(targetNet: NetworkMode) {
     setLoading(true);
-    setError(null);
     try {
       const data = await fetchGatewayStats(getGatewayUrl(targetNet));
       setStats(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      toasts.fail("The figures could not be loaded.", err, { label: "Try again", onClick: () => void load(targetNet) });
       setStats(null);
     } finally {
       setLoading(false);
@@ -263,12 +263,6 @@ export function ExplorerPage() {
             />
           </div>
         </div>
-
-        {error && (
-          <div className="rounded-[12px] bg-[var(--red-3)]/70 p-4 text-[13px] text-danger">
-            The {network} gateway did not answer: {error}
-          </div>
-        )}
 
         {/* Paginated Transaction Table (max 10 rows per page invariant) */}
         <div className="overflow-x-auto rounded-[12px] border border-line-subtle bg-surface px-3.5 py-3 sm:px-5">

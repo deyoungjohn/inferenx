@@ -7,7 +7,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
@@ -27,6 +27,7 @@ import {
   fetchLiveOpenRouterModels,
   formatContextWindow,
 } from "../../lib/openrouter";
+import { useToasts } from "../../components/ui/Toasts";
 
 interface WireEntry {
   ts: string;
@@ -60,6 +61,9 @@ interface PaymentRequiredState {
 const DEFAULT_PROMPT =
   "Explain in two sentences how Stellar Soroban one-way payment channels enable pay-per-token AI.";
 
+const NO_ANSWER = "The answer did not come.";
+const REFUSED = "The payment signature was not accepted.";
+
 interface PlaygroundSnapshot {
   model: string;
   prompt: string;
@@ -67,7 +71,6 @@ interface PlaygroundSnapshot {
   wireLog: WireEntry[];
   receipt: ReceiptSummary | null;
   paymentRequired: PaymentRequiredState | null;
-  error: string | null;
 }
 
 function playgroundStorageKey(net: NetworkMode): string {
@@ -82,7 +85,6 @@ function loadPlaygroundSnapshot(net: NetworkMode, requestedModel: string | null)
     wireLog: [],
     receipt: null,
     paymentRequired: null,
-    error: null,
   };
   try {
     const raw = window.sessionStorage.getItem(playgroundStorageKey(net));
@@ -95,7 +97,6 @@ function loadPlaygroundSnapshot(net: NetworkMode, requestedModel: string | null)
       wireLog: Array.isArray(parsed.wireLog) ? parsed.wireLog : [],
       receipt: parsed.receipt ?? null,
       paymentRequired: parsed.paymentRequired ?? null,
-      error: typeof parsed.error === "string" ? parsed.error : null,
     };
   } catch {
     return fallback;
@@ -141,7 +142,7 @@ export function PlaygroundPage() {
   const [paymentRequired, setPaymentRequired] = useState<PaymentRequiredState | null>(
     initialSnap.paymentRequired,
   );
-  const [error, setError] = useState<string | null>(initialSnap.error);
+  const toasts = useToasts();
   const lastSignedUnitsRef = useRef<Map<string, bigint>>(new Map());
   const hydratedNetworkRef = useRef<NetworkMode>(network);
 
@@ -155,7 +156,6 @@ export function PlaygroundPage() {
     setWireLog(snap.wireLog);
     setReceipt(snap.receipt);
     setPaymentRequired(snap.paymentRequired);
-    setError(snap.error);
     setThinking(false);
     hydratedNetworkRef.current = network;
   }, [network, requestedModelParam]);
@@ -170,9 +170,8 @@ export function PlaygroundPage() {
       wireLog,
       receipt,
       paymentRequired,
-      error,
     });
-  }, [network, model, prompt, output, wireLog, receipt, paymentRequired, error]);
+  }, [network, model, prompt, output, wireLog, receipt, paymentRequired]);
 
   useEffect(() => {
     let cancelled = false;
@@ -210,13 +209,16 @@ export function PlaygroundPage() {
     setWireLog((prev) => [...prev, { ts: nowStamp(), tag, detail }]);
   }
 
+  // The button in a toast is pressed later, when the prompt, the model or the channel may have changed.
+  const send = useRef<() => Promise<void>>(async () => {});
+  const fail = (failed: string, why: unknown) => toasts.fail(failed, why, { label: "Try again", onClick: () => void send.current() });
+
   async function handleSend() {
     setStreaming(true);
     setThinking(false);
     setOutput("");
     setReceipt(null);
     setPaymentRequired(null);
-    setError(null);
     setWireLog([]);
 
     try {
@@ -362,7 +364,7 @@ export function PlaygroundPage() {
             if (!commitRes.ok) {
               const commitErr = await commitRes.text().catch(() => "");
               pushLog("ERROR", `Initial commit rejected (${commitRes.status}): ${commitErr}`);
-              setError(plainError(commitRes.status, parseBody(commitErr), "The gateway did not accept the payment signature."));
+              fail(REFUSED, plainError(commitRes.status, parseBody(commitErr), REFUSED));
               return;
             }
             lastSignedUnits = reqUnits;
@@ -392,7 +394,7 @@ export function PlaygroundPage() {
             const msg =
               commitErr instanceof Error ? commitErr.message : String(commitErr);
             pushLog("ERROR", `Initial commitment signing failed: ${msg}`);
-            setError(`Could not sign initial channel commitment: ${msg}`);
+            fail("The payment could not be signed.", commitErr);
             return;
           }
         }
@@ -421,7 +423,7 @@ export function PlaygroundPage() {
           if (errText && errText.length < 180) cleanMsg = errText;
         }
         pushLog("ERROR", `HTTP ${res.status}: ${cleanMsg}`);
-        setError(plainError(res.status, parseBody(errText), "The gateway could not answer."));
+        fail(NO_ANSWER, plainError(res.status, parseBody(errText), NO_ANSWER));
         return;
       }
 
@@ -550,7 +552,7 @@ export function PlaygroundPage() {
               if (dataStr && dataStr.length < 200) msg = dataStr;
             }
             pushLog("ERROR", msg);
-            setError(shown);
+            fail(NO_ANSWER, shown);
             continue;
           }
 
@@ -591,16 +593,19 @@ export function PlaygroundPage() {
       const msg = err instanceof Error ? err.message : String(err);
       pushLog("ERROR", msg);
       const isLocal = gatewayUrl.includes("localhost") || gatewayUrl.includes("127.0.0.1");
-      setError(
+      fail(
+        NO_ANSWER,
         isLocal
-          ? `Local gateway is offline at ${gatewayUrl}. Run "pnpm run dev" (or "pnpm run dev:gateway" in another terminal) to start it, or configure a hosted gateway URL in Settings.`
-          : `Could not reach the Inferenx gateway at ${gatewayUrl}. Check your gateway URL in Settings.`,
+          ? `Your local gateway at ${gatewayUrl} is not running. Start it with "pnpm run dev", or enter another gateway in Settings.`
+          : "The gateway cannot be reached. Check your connection and the gateway URL in Settings.",
       );
     } finally {
       setThinking(false);
       setStreaming(false);
     }
   }
+
+  send.current = handleSend;
 
   return (
     <div className="space-y-6">
@@ -735,32 +740,6 @@ export function PlaygroundPage() {
                   >
                     Connect Wallet
                   </button>
-                </div>
-              </div>
-            )}
-
-            {/* Non-402 error banner */}
-            {error && (
-              <div className="flex flex-wrap items-start justify-between gap-3 rounded-[14px] border border-[var(--red-7)] bg-[var(--red-3)]/60 p-3.5 text-[12px] text-danger">
-                <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span className="leading-relaxed">{error}</span>
-                </div>
-                <div className="btn-row flex gap-2">
-                  <button
-                    type="button"
-                    disabled={streaming || !prompt.trim()}
-                    onClick={() => void handleSend()}
-                    className="btn inline-flex shrink-0 items-center rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
-                  >
-                    Try again
-                  </button>
-                  <Link
-                    to="/app/settings"
-                    className="btn inline-flex shrink-0 items-center rounded-full border border-[var(--red-7)] bg-surface px-3 py-1 text-[11px] font-medium text-fg transition-colors hover:bg-surface-2"
-                  >
-                    Open Settings
-                  </Link>
                 </div>
               </div>
             )}

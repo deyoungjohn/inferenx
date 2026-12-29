@@ -13,6 +13,7 @@ import {
   normalizeExplorerUrl,
   shortenAddress,
 } from "../../lib/gateway";
+import { useToasts } from "../../components/ui/Toasts";
 
 const TX_PAGE_SIZE = 10;
 
@@ -20,7 +21,8 @@ export function OverviewPage() {
   const { health, gatewayUrl, session, activeNetwork, openWalletSheet, channelRevision } = useAppShell();
   const [stats, setStats] = useState<GatewayStatsResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const toasts = useToasts();
   const [txPage, setTxPage] = useState(1);
 
   const scopeFunder = session?.funderPublicKey?.trim() || undefined;
@@ -30,12 +32,12 @@ export function OverviewPage() {
   async function loadStats() {
     if (!hasConnectedIdentity) {
       setStats(null);
-      setError(null);
+      setFailed(false);
       setLoading(false);
       return;
     }
     setLoading(true);
-    setError(null);
+    setFailed(false);
     try {
       const data = await fetchGatewayStats(gatewayUrl, {
         from: scopeFunder,
@@ -43,7 +45,8 @@ export function OverviewPage() {
       });
       setStats(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setFailed(true);
+      toasts.fail("Your figures could not be loaded.", err, { label: "Try again", onClick: () => void loadStats() });
     } finally {
       setLoading(false);
     }
@@ -86,7 +89,7 @@ export function OverviewPage() {
         title="Overview"
         actions={
           <>
-            {(isGatewayOffline || error) && (
+            {(isGatewayOffline || failed) && (
               <Link
                 to="/app/settings"
                 className="btn inline-flex h-8 items-center gap-2 rounded-full bg-surface-3 px-3.5 text-[12px] font-medium text-warning transition-colors hover:bg-[#2d3036]"

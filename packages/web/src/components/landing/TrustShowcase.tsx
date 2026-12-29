@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { InferenxLogo } from "../brand/InferenxLogo";
+import { Reveal } from "./Reveal";
 
 const ADVANCE_MS = 6000;
 
@@ -236,7 +237,7 @@ export function TrustShowcase() {
     <section id="trust" className="mx-auto max-w-[1240px] px-4 py-16 sm:px-6 sm:py-20">
       <div className="grid items-center gap-10 lg:grid-cols-[1fr_1.1fr]">
         {/* Left column: Temper borderless list with full-row sweep fill */}
-        <div className="flex flex-col gap-6">
+        <Reveal className="flex flex-col gap-6">
           <p className="text-[12px] font-medium text-muted">
             Trust
           </p>
@@ -296,10 +297,10 @@ export function TrustShowcase() {
               );
             })}
           </ul>
-        </div>
+        </Reveal>
 
         {/* Right column: Dark showcase panel with dot-grid & rising visual */}
-        <div className="relative isolate flex min-h-[24rem] flex-col overflow-hidden rounded-[16px] border border-line bg-surface-2 p-6 text-fg shadow-card sm:min-h-[30rem] sm:p-8">
+        <Reveal delay={0.12} className="relative isolate flex min-h-[24rem] flex-col overflow-hidden rounded-[16px] border border-line bg-surface-2 p-6 text-fg shadow-card sm:min-h-[30rem] sm:p-8">
           {/* Subtle fading dot-grid pattern */}
           <div
             aria-hidden="true"
@@ -333,15 +334,15 @@ export function TrustShowcase() {
             </span>
           </div>
 
-          {/* Rising showcase card (unrotated so copy never clips) */}
+          {/* Rising showcase card, leaning slightly to the left */}
           <div className="flex flex-1 items-center justify-center py-8">
             <div key={point.id} className="temper-rise flex w-full justify-center">
-              <div className="flex w-full max-w-md justify-center drop-shadow-[0_24px_32px_rgba(0,0,0,0.45)]">
+              <div className="flex w-full max-w-md -rotate-2 justify-center drop-shadow-[0_30px_40px_rgba(0,0,0,0.55)]">
                 {point.visual}
               </div>
             </div>
           </div>
-        </div>
+        </Reveal>
       </div>
     </section>
   );

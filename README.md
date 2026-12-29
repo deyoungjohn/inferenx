@@ -174,7 +174,7 @@ We ran these ourselves and got paid answers, on Testnet or Mainnet, except where
 
 ## Verification results
 
-**On Mainnet, with real money: 372 of 373 checks passed** in one run of 26 minutes, on a gateway built from a fresh clone. [Full output with transaction links](scripts/verify/results/mainnet-local-gateway.md). The one that failed asks about a sound: the provider of that model returned an error, and the check did not try a second model. Now it does, and it passed on Mainnet the same evening.
+**On Mainnet, with real money: 400 of 401 checks passed** in one run of 25 minutes, on a gateway built from this code. Every check that uses the network or money passed. [Full output with transaction links](scripts/verify/results/mainnet-local-gateway.md). The one that failed is an offline test of ours: it compared the CLI's output with plain text, and a terminal shows it in colour. The test is fixed and passes in both cases.
 
 More on Mainnet:
 
@@ -187,28 +187,28 @@ On Testnet, which you can repeat for free:
 - 397 of 397 checks in 23 minutes, with a new gateway key and freshly deployed contracts, on a gateway built from the clone. [Full output](scripts/verify/results/testnet-own-stack.md)
 - 395 of 396 on our hosted gateway. [Full output](scripts/verify/results/testnet.md). One check had no result: every free model that can see images was busy at that moment. The same check passed when we repeated it, and in the run above.
 
-All of it was recorded on 28 and 29 December 2026: Mainnet with version 0.1.14, Testnet with 0.1.16.
+All of it was recorded on 28 and 29 December 2026: Mainnet with version 0.1.17, Testnet with 0.1.16.
 
 <details>
 <summary>Full 16-suite breakdown (Mainnet &amp; Testnet)</summary>
 
 | Suite | What it covers | Mainnet | Time | Testnet, own stack | Time | Testnet, hosted | Time |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `agents` | Two agents do real work and pay for it | 12 of 12 | 3m 11s | 12 of 12 | 2m 32s | 12 of 12 | 3m 19s |
-| `features` | Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio | 14 of 15 | 8m 20s | 15 of 15 | 5m 18s | 15 of 15 | 5m 32s |
-| `e2e` | One small agent: open, work, settle, close | 1 of 1 | 27s | 1 of 1 | 32s | 1 of 1 | 45s |
+| `agents` | Two agents do real work and pay for it | 12 of 12 | 2m 25s | 12 of 12 | 2m 32s | 12 of 12 | 3m 19s |
+| `features` | Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio | 15 of 15 | 8m 52s | 15 of 15 | 5m 18s | 15 of 15 | 5m 32s |
+| `e2e` | One small agent: open, work, settle, close | 1 of 1 | 32s | 1 of 1 | 32s | 1 of 1 | 45s |
 | `channel` | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 1m 03s | 10 of 10 | 1m 44s | 10 of 10 | 2m 26s |
-| `wallet` | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 42s | 7 of 7 | 1m 24s | 7 of 7 | 1m 28s |
-| `images` | Image generation, vision, and taking a deposit back without the gateway | 2 of 2 | 1m 20s | 3 of 3 | 1m 45s | 2 of 3 | 1m 15s |
-| `payments` | Real payments to x402 and MPP servers | 5 of 5 | 60s | 5 of 5 | 32s | 5 of 5 | 30s |
-| `python` | Python client on a real channel | 6 of 6 | 42s | 6 of 6 | 49s | 6 of 6 | 45s |
-| `action` | GitHub Action: a question, a pull request review and a cost limit | - | - | 4 of 4 | 42s | 4 of 4 | 40s |
-| `unit` | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 160 of 160 | 1m 29s | 164 of 164 | 1m 22s | 164 of 164 | 1m 22s |
+| `wallet` | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 47s | 7 of 7 | 1m 24s | 7 of 7 | 1m 28s |
+| `images` | Image generation, vision, and taking a deposit back without the gateway | 2 of 2 | 1m 21s | 3 of 3 | 1m 45s | 2 of 3 | 1m 15s |
+| `payments` | Real payments to x402 and MPP servers | 5 of 5 | 1m 09s | 5 of 5 | 32s | 5 of 5 | 30s |
+| `python` | Python client on a real channel | 6 of 6 | 43s | 6 of 6 | 49s | 6 of 6 | 45s |
+| `action` | GitHub Action: a question, a pull request review and a cost limit | 4 of 4 | 59s | 4 of 4 | 42s | 4 of 4 | 40s |
+| `unit` | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 169 of 170 | 1m 24s | 164 of 164 | 1m 22s | 164 of 164 | 1m 22s |
 | `python-unit` | Python client tests | 22 of 22 | 4s | 22 of 22 | 3s | 22 of 22 | 3s |
-| `contracts` | Agent wallet and wallet factory contracts, tested with the deployed channel contract | 11 of 11 | 3m 00s | 11 of 11 | 2s | 11 of 11 | 1s |
-| `adversarial` | Adversarial suite: every bug we fixed, repeated with injected faults | 55 of 55 | 1m 01s | 69 of 69 | 1m 04s | 68 of 68 | 54s |
-| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | 16 of 16 | 2m 02s | 17 of 17 | 4m 14s | 17 of 17 | 3m 11s |
-| `threats-code` | Attacks on the gateway code: forgery, replay, races, theft of fees, leaks | 39 of 39 | 6s | 39 of 39 | 7s | 39 of 39 | 6s |
+| `contracts` | Agent wallet and wallet factory contracts, tested with the deployed channel contract | 11 of 11 | 12s | 11 of 11 | 2s | 11 of 11 | 1s |
+| `adversarial` | Adversarial suite: every bug we fixed, repeated with injected faults | 69 of 69 | 1m 13s | 69 of 69 | 1m 04s | 68 of 68 | 54s |
+| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | 16 of 16 | 2m 09s | 17 of 17 | 4m 14s | 17 of 17 | 3m 11s |
+| `threats-code` | Attacks on the gateway code: forgery, replay, races, theft of fees, leaks | 39 of 39 | 7s | 39 of 39 | 7s | 39 of 39 | 6s |
 | `threats` | Attacks on the deployed gateway and on our client | 12 of 12 | 32s | 12 of 12 | 27s | 12 of 12 | 27s |
 
 </details>
@@ -253,7 +253,7 @@ The code is the same on both networks. SHA-256 of the channel: `3fa539813cd0aa12
 
 | What judges look for | Where to see it |
 | :--- | :--- |
-| A working product | Live on Mainnet with real money: [372 of 373 checks](scripts/verify/results/mainnet-local-gateway.md) in one run and [44 documented transactions](MAINNET_PROOFS.md). [397 of 397 on Testnet](scripts/verify/results/testnet-own-stack.md), which you can repeat for free |
+| A working product | Live on Mainnet with real money: [400 of 401 checks](scripts/verify/results/mainnet-local-gateway.md) in one run and [44 documented transactions](MAINNET_PROOFS.md). [397 of 397 on Testnet](scripts/verify/results/testnet-own-stack.md), which you can repeat for free |
 | Something new | Metering inside a running answer, paid by signature. Limits that also hold in the contract |
 | People who need it | It fits what agents already use: ElizaOS, Stellar Agent Kit, Daydreams, Rig, MCP, any OpenAI client, LangChain, n8n and [more](#what-it-works-with) |
 | Code quality | 16 test suites, [51 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 64 of our own old bugs, then their fixes |

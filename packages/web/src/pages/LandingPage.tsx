@@ -31,7 +31,7 @@ import {
 import { CountUp, HeroTitle, Reveal, RevealGroup, RevealItem } from "../components/landing/Reveal";
 import { TabPanel, Tabs } from "../components/ui/Tabs";
 import { TrustShowcase } from "../components/landing/TrustShowcase";
-import { VERIFIED_TESTNET_FACTORY, getGatewayUrl } from "../lib/gateway";
+import { VERIFIED_MAINNET_FACTORY, VERIFIED_TESTNET_FACTORY, getGatewayUrl } from "../lib/gateway";
 
 const INFRA_STACK = [
   { name: "Stellar", icon: chainSvg },
@@ -94,7 +94,7 @@ export function LandingPage() {
                 Channels
               </Link>
               <a
-                href={`https://stellar.expert/explorer/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
+                href={`https://stellar.expert/explorer/public/contract/${VERIFIED_MAINNET_FACTORY}`}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 transition-colors hover:text-fg"
@@ -169,7 +169,7 @@ export function LandingPage() {
                 Channels
               </Link>
               <a
-                href={`https://stellar.expert/explorer/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
+                href={`https://stellar.expert/explorer/public/contract/${VERIFIED_MAINNET_FACTORY}`}
                 target="_blank"
                 rel="noreferrer"
                 onClick={() => setMobileMenuOpen(false)}
@@ -263,7 +263,7 @@ export function LandingPage() {
                   The Inferenx SDK
                 </h3>
                 <p className="mx-auto mt-3.5 max-w-[320px] text-[16.5px] leading-[1.55] text-fg-secondary">
-                  One TypeScript package for HTTP 402 discovery, streaming checkpoints, and
+                  One TypeScript package for payment discovery, streaming checkpoints, and
                   cryptographic receipts.
                 </p>
                 <a
@@ -585,8 +585,8 @@ export function LandingPage() {
                       { t: "00:00.64", label: "Receipt verified", val: "Verified ✓" },
                     ]
                   : [
-                      { t: "Open", label: "Channel opened", val: "$10.00" },
-                      { t: "Top-Up", label: "Channel topped up", val: "+$5.00" },
+                      { t: "Open", label: "Channel opened", val: "$3.00" },
+                      { t: "Top-Up", label: "Channel topped up", val: "+$2.00" },
                       { t: "Settle", label: "Incremental settlement", val: "$0.0017" },
                       { t: "Close", label: "Cooperative close", val: "Refunded ✓" },
                     ]
@@ -804,8 +804,18 @@ export function LandingPage() {
           </div>
 
           <div>
-            <p className="text-[13px] font-semibold text-fg">Testnet</p>
+            <p className="text-[13px] font-semibold text-fg">Contracts</p>
             <ul className="mt-3 space-y-2.5 text-[13px] font-medium text-fg-secondary">
+              <li>
+                <a
+                  href={`https://stellar.expert/explorer/public/contract/${VERIFIED_MAINNET_FACTORY}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:text-fg"
+                >
+                  Mainnet channel factory
+                </a>
+              </li>
               <li>
                 <a
                   href={`https://stellar.expert/explorer/testnet/contract/${VERIFIED_TESTNET_FACTORY}`}
@@ -813,7 +823,7 @@ export function LandingPage() {
                   rel="noreferrer"
                   className="hover:text-fg"
                 >
-                  Channel Factory
+                  Testnet channel factory
                 </a>
               </li>
               <li>

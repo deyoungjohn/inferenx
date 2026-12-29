@@ -33,7 +33,7 @@ export function KpiCard({
   return (
     <Card className="p-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
+        <span className="text-[11px] font-medium text-muted">
           {label}
         </span>
         {chip ?? (Icon ? <Icon className="h-3.5 w-3.5 text-muted" /> : null)}

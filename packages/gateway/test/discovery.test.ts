@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createGatewayApp } from "../src/app.js";
 import { loadGatewayConfig } from "../src/config.js";
 import type { ChainChannelService } from "../src/chain-channel.js";
+import { ModelCatalog } from "../src/models.js";
 import { InMemoryChannelStore } from "../src/store.js";
 import { MockUpstreamProvider } from "../src/upstream.js";
 
@@ -46,6 +47,31 @@ describe("Agent Discovery (/llms.txt & /.well-known/agent.json)", () => {
     expect(text).toContain(config.channelFactoryContract);
     expect(text).toContain("/v1/chat/completions");
     expect(text).toContain("openai/gpt-4o-mini");
+  });
+
+  it("lists only the models that it answers with: Testnet leaves out paid ones", async () => {
+    const pricing = { prompt: "0.00000015", completion: "0.0000006" };
+    const list = async (network: "mainnet" | "testnet") => {
+      const app = createGatewayApp({
+        config: loadGatewayConfig({
+          NODE_ENV: "development",
+          CHAIN_NETWORK: network,
+          GATEWAY_RECIPIENT_PUBLIC_KEY: Keypair.random().publicKey(),
+          OPENROUTER_API_KEY: "test",
+        }),
+        store: new InMemoryChannelStore(),
+        chain: dummyL1,
+        upstream: new MockUpstreamProvider(),
+        modelCatalog: new ModelCatalog({
+          enableLiveOpenRouter: true,
+          fetchImpl: async () => Response.json({ data: [{ id: "a/paid", pricing }, { id: "a/open:free", pricing: { prompt: "0", completion: "0" } }] }),
+        }),
+      });
+      const { data } = (await (await app.request("/v1/models")).json()) as { data: Array<{ id: string }> };
+      return data.map((m) => m.id).sort();
+    };
+    expect(await list("testnet")).toEqual(["a/open:free"]);
+    expect(await list("mainnet")).toEqual(["a/open:free", "a/paid"]);
   });
 
   it("serves valid A2A Agent Card at /.well-known/agent.json", async () => {

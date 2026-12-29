@@ -137,10 +137,10 @@ export function MorphSelect({
         onClick={() => setOpen((p) => !p)}
         onKeyDown={handleKeyDown}
         className={cn(
-          "flex w-full items-center justify-between gap-3 border bg-well px-3.5 py-2.5 text-left transition-all disabled:opacity-60 duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          "flex w-full items-center justify-between gap-3 border bg-well px-3.5 py-2.5 text-left transition-[border-radius,border-color,background-color,box-shadow] disabled:opacity-60 duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
           open
-            ? "rounded-[16px] border-line bg-surface ring-1 ring-white/[0.08]"
-            : "rounded-[12px] border-line-subtle hover:border-line",
+            ? "rounded-[16px] border-field bg-surface ring-1 ring-white/[0.08]"
+            : "rounded-[12px] border-field hover:border-muted",
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5">
@@ -177,7 +177,7 @@ export function MorphSelect({
         className={cn(
           "absolute top-full right-0 left-0 z-40 mt-2 origin-top overflow-hidden rounded-[18px] border border-line bg-[#141518]",
           "shadow-[0_24px_60px_rgba(0,0,0,0.78)] ring-1 ring-white/[0.06]",
-          "transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          "transition-[opacity,transform,translate,scale] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
           open
             ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
             : "pointer-events-none -translate-y-1.5 scale-[0.98] opacity-0",

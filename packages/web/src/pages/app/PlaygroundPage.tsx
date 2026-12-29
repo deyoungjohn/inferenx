@@ -7,7 +7,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
@@ -20,12 +20,14 @@ import {
   signCommitmentBrowser,
   verifyReceiptBrowser,
 } from "../../lib/gateway";
+import { parseBody, plainError } from "../../lib/errors";
 import {
   FALLBACK_FREE_MODELS,
   type OpenRouterModel,
   fetchLiveOpenRouterModels,
   formatContextWindow,
 } from "../../lib/openrouter";
+import { useToasts } from "../../components/ui/Toasts";
 
 interface WireEntry {
   ts: string;
@@ -59,6 +61,9 @@ interface PaymentRequiredState {
 const DEFAULT_PROMPT =
   "Explain in two sentences how Stellar Soroban one-way payment channels enable pay-per-token AI.";
 
+const NO_ANSWER = "The answer did not come.";
+const REFUSED = "The payment signature was not accepted.";
+
 interface PlaygroundSnapshot {
   model: string;
   prompt: string;
@@ -66,7 +71,6 @@ interface PlaygroundSnapshot {
   wireLog: WireEntry[];
   receipt: ReceiptSummary | null;
   paymentRequired: PaymentRequiredState | null;
-  error: string | null;
 }
 
 function playgroundStorageKey(net: NetworkMode): string {
@@ -81,7 +85,6 @@ function loadPlaygroundSnapshot(net: NetworkMode, requestedModel: string | null)
     wireLog: [],
     receipt: null,
     paymentRequired: null,
-    error: null,
   };
   try {
     const raw = window.sessionStorage.getItem(playgroundStorageKey(net));
@@ -94,7 +97,6 @@ function loadPlaygroundSnapshot(net: NetworkMode, requestedModel: string | null)
       wireLog: Array.isArray(parsed.wireLog) ? parsed.wireLog : [],
       receipt: parsed.receipt ?? null,
       paymentRequired: parsed.paymentRequired ?? null,
-      error: typeof parsed.error === "string" ? parsed.error : null,
     };
   } catch {
     return fallback;
@@ -140,7 +142,7 @@ export function PlaygroundPage() {
   const [paymentRequired, setPaymentRequired] = useState<PaymentRequiredState | null>(
     initialSnap.paymentRequired,
   );
-  const [error, setError] = useState<string | null>(initialSnap.error);
+  const toasts = useToasts();
   const lastSignedUnitsRef = useRef<Map<string, bigint>>(new Map());
   const hydratedNetworkRef = useRef<NetworkMode>(network);
 
@@ -154,7 +156,6 @@ export function PlaygroundPage() {
     setWireLog(snap.wireLog);
     setReceipt(snap.receipt);
     setPaymentRequired(snap.paymentRequired);
-    setError(snap.error);
     setThinking(false);
     hydratedNetworkRef.current = network;
   }, [network, requestedModelParam]);
@@ -169,9 +170,8 @@ export function PlaygroundPage() {
       wireLog,
       receipt,
       paymentRequired,
-      error,
     });
-  }, [network, model, prompt, output, wireLog, receipt, paymentRequired, error]);
+  }, [network, model, prompt, output, wireLog, receipt, paymentRequired]);
 
   useEffect(() => {
     let cancelled = false;
@@ -209,13 +209,16 @@ export function PlaygroundPage() {
     setWireLog((prev) => [...prev, { ts: nowStamp(), tag, detail }]);
   }
 
+  // The button in a toast is pressed later, when the prompt, the model or the channel may have changed.
+  const send = useRef<() => Promise<void>>(async () => {});
+  const fail = (failed: string, why: unknown) => toasts.fail(failed, why, { label: "Try again", onClick: () => void send.current() });
+
   async function handleSend() {
     setStreaming(true);
     setThinking(false);
     setOutput("");
     setReceipt(null);
     setPaymentRequired(null);
-    setError(null);
     setWireLog([]);
 
     try {
@@ -361,7 +364,7 @@ export function PlaygroundPage() {
             if (!commitRes.ok) {
               const commitErr = await commitRes.text().catch(() => "");
               pushLog("ERROR", `Initial commit rejected (${commitRes.status}): ${commitErr}`);
-              setError(`Channel commitment rejected (${commitRes.status}): ${commitErr}`);
+              fail(REFUSED, plainError(commitRes.status, parseBody(commitErr), REFUSED));
               return;
             }
             lastSignedUnits = reqUnits;
@@ -391,7 +394,7 @@ export function PlaygroundPage() {
             const msg =
               commitErr instanceof Error ? commitErr.message : String(commitErr);
             pushLog("ERROR", `Initial commitment signing failed: ${msg}`);
-            setError(`Could not sign initial channel commitment: ${msg}`);
+            fail("The payment could not be signed.", commitErr);
             return;
           }
         }
@@ -420,7 +423,7 @@ export function PlaygroundPage() {
           if (errText && errText.length < 180) cleanMsg = errText;
         }
         pushLog("ERROR", `HTTP ${res.status}: ${cleanMsg}`);
-        setError(cleanMsg);
+        fail(NO_ANSWER, plainError(res.status, parseBody(errText), NO_ANSWER));
         return;
       }
 
@@ -530,22 +533,26 @@ export function PlaygroundPage() {
 
           if (currentEvent === "error") {
             let msg = "Upstream provider returned an error while streaming.";
+            let shown = "The model stopped before it was done. Try again, or choose another model.";
             try {
               const eObj = JSON.parse(dataStr) as { message?: string; error?: string };
               if (eObj.message) {
                 if (eObj.message.includes("(429)")) {
                   msg = "This free model is temporarily rate-limited upstream (HTTP 429). Try another model or Free Models Router.";
+                  shown = "This free model is busy right now. Try again, or choose another model.";
                 } else if (eObj.message.includes("(503)")) {
                   msg = "This model is temporarily experiencing high demand upstream (HTTP 503). Please retry or pick another model.";
+                  shown = "This model is in high demand right now. Try again, or choose another model.";
                 } else {
                   msg = eObj.message;
+                  shown = plainError(502, eObj, "The model stopped before it was done.");
                 }
               }
             } catch {
               if (dataStr && dataStr.length < 200) msg = dataStr;
             }
             pushLog("ERROR", msg);
-            setError(msg);
+            fail(NO_ANSWER, shown);
             continue;
           }
 
@@ -586,16 +593,19 @@ export function PlaygroundPage() {
       const msg = err instanceof Error ? err.message : String(err);
       pushLog("ERROR", msg);
       const isLocal = gatewayUrl.includes("localhost") || gatewayUrl.includes("127.0.0.1");
-      setError(
+      fail(
+        NO_ANSWER,
         isLocal
-          ? `Local gateway is offline at ${gatewayUrl}. Run "pnpm run dev" (or "pnpm run dev:gateway" in another terminal) to start it, or configure a hosted gateway URL in Settings.`
-          : `Could not reach the Inferenx gateway at ${gatewayUrl}. Check your gateway URL in Settings.`,
+          ? `Your local gateway at ${gatewayUrl} is not running. Start it with "pnpm run dev", or enter another gateway in Settings.`
+          : "The gateway cannot be reached. Check your connection and the gateway URL in Settings.",
       );
     } finally {
       setThinking(false);
       setStreaming(false);
     }
   }
+
+  send.current = handleSend;
 
   return (
     <div className="space-y-6">
@@ -673,7 +683,7 @@ export function PlaygroundPage() {
                 rows={4}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                className="w-full rounded-control border border-line bg-well px-3.5 py-2.5 text-[13px] text-fg focus:border-line focus:outline-none"
+                className="w-full rounded-control border border-field bg-well px-3.5 py-2.5 text-[13px] text-fg focus:border-fg focus:outline-none"
               />
             </div>
 
@@ -695,7 +705,7 @@ export function PlaygroundPage() {
               </button>
             </div>
 
-            {/* Clean HTTP 402 Payment Required Card */}
+            {/* Payment required */}
             {paymentRequired && (
               <div className="rounded-[16px] border border-line bg-well p-4 shadow-card">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -704,14 +714,9 @@ export function PlaygroundPage() {
                       <Wallet className="h-4 w-4" />
                     </span>
                     <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-[14px] font-semibold text-fg">
-                          Payment Channel Required
-                        </h3>
-                        <span className="rounded-full border border-[var(--amber-7)] bg-[var(--amber-3)] px-2 py-0.5 text-[10px] font-medium text-warning">
-                          HTTP 402
-                        </span>
-                      </div>
+                      <h3 className="text-[14px] font-semibold text-fg">
+                        Payment Channel Required
+                      </h3>
                       <p className="mt-1 text-[12.5px] leading-relaxed text-fg-secondary">
                         {paymentRequired.reason}
                       </p>
@@ -736,22 +741,6 @@ export function PlaygroundPage() {
                     Connect Wallet
                   </button>
                 </div>
-              </div>
-            )}
-
-            {/* Non-402 error banner */}
-            {error && (
-              <div className="flex flex-wrap items-start justify-between gap-3 rounded-[14px] border border-[var(--red-7)] bg-[var(--red-3)]/60 p-3.5 text-[12px] text-danger">
-                <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span className="leading-relaxed">{error}</span>
-                </div>
-                <Link
-                  to="/app/settings"
-                  className="shrink-0 rounded-full border border-[var(--red-7)] bg-surface px-3 py-1 text-[11px] font-medium text-fg transition-colors hover:bg-surface-2"
-                >
-                  Open Settings
-                </Link>
               </div>
             )}
 
@@ -825,13 +814,13 @@ export function PlaygroundPage() {
                 )}
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <div className="rounded-control border border-line-subtle bg-well p-2.5">
-                    <p className="text-[10px] uppercase text-muted">Tokens</p>
+                    <p className="text-[11px] text-muted">Tokens</p>
                     <p className="mt-0.5 tabular-nums text-fg">
                       {(receipt.promptTokens ?? 0) + (receipt.completionTokens ?? 0)}
                     </p>
                   </div>
                   <div className="rounded-control border border-line-subtle bg-well p-2.5">
-                    <p className="text-[10px] uppercase text-muted">Turn Cost</p>
+                    <p className="text-[11px] text-muted">Turn cost</p>
                     <p className="mt-0.5 tabular-nums text-link">
                       {formatWireCost(receipt.costUnits)}
                     </p>

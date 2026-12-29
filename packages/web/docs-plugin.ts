@@ -114,7 +114,7 @@ function docsIndex(): Plugin {
     name: "inferenx-docs-index",
     resolveId: (id) => (id === INDEX ? `\0${INDEX}` : undefined),
     load: (id) => (id === `\0${INDEX}` ? `export default ${JSON.stringify(readPages())}` : undefined),
-    /** Agents read plain text better: /docs/quickstart.md, and /docs/llms.txt with a list of all pages. */
+    /** Agents read plain text better: /docs/quickstart.md, and /docs/llms.txt with a list of all pages. Search engines get a sitemap. */
     generateBundle() {
       const pages = readPages();
       for (const page of pages) {
@@ -122,6 +122,13 @@ function docsIndex(): Plugin {
       }
       const list = pages.map((p) => `- [${p.title}](/${p.markdownPath}): ${p.description}`).join("\n");
       this.emitFile({ type: "asset", fileName: "docs/llms.txt", source: `# Inferenx documentation\n\n${list}\n` });
+      const paths = ["", "explorer", "app/start", "app/playground", "app/models", ...pages.map((p) => `docs/${p.slug}`.replace(/\/$/, ""))];
+      const urls = paths.map((path) => `  <url><loc>https://inferenx.incepture.dev/${path}</loc></url>`).join("\n");
+      this.emitFile({
+        type: "asset",
+        fileName: "sitemap.xml",
+        source: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`,
+      });
     },
   };
 }

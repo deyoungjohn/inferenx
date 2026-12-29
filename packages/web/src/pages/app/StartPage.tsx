@@ -19,6 +19,7 @@ import {
 import { type MethodProgress, type SetupProgress, loadSetupProgress, saveSetupProgress, startOnboarding } from "../../lib/onboarding";
 import { CHAT_MODELS, type MethodId, SETUP_METHODS, buildPrompt } from "../../lib/setup";
 import { claimTestnetFaucet, extractWalletErrorMessage } from "../../lib/wallets";
+import { useToasts } from "../../components/ui/Toasts";
 
 const POLL_MS = 4_000;
 const CHANNEL_ID = /^C[A-Z2-7]{55}$/;
@@ -60,7 +61,7 @@ export function StartPage() {
   const remember = (change: Partial<MethodProgress>) =>
     update((prev) => ({ ...prev, steps: { ...prev.steps, [stepKey]: { ...prev.steps?.[stepKey], ...change } } }));
   const [opening, setOpening] = useState<string | null>(null);
-  const [openError, setOpenError] = useState<string | null>(null);
+  const toasts = useToasts();
   const [status, setStatus] = useState<ChannelStatusResponse | null>(null);
 
   // A first visit starts on Testnet, where everything is free.
@@ -122,7 +123,6 @@ export function StartPage() {
   }, [watchedId, gatewayUrl, channelRevision]);
 
   async function openFreeChannel() {
-    setOpenError(null);
     try {
       setOpening("Funding a test account…");
       const funder = Keypair.random();
@@ -150,7 +150,7 @@ export function StartPage() {
       });
       bumpChannelRevision();
     } catch (err) {
-      setOpenError(extractWalletErrorMessage(err));
+      toasts.fail("The free channel could not be opened.", extractWalletErrorMessage(err));
     } finally {
       setOpening(null);
     }
@@ -269,11 +269,6 @@ export function StartPage() {
                   </button>
                 )}
               </div>
-              {openError && (
-                <p role="alert" className="rounded-control border border-[var(--red-7)] bg-[var(--red-3)]/70 p-3 text-[12.5px] text-danger">
-                  {openError}
-                </p>
-              )}
               <SetupInstructions method={method} locked={Boolean(connected && !ownChannel)} context={{ network: activeNetwork, gatewayUrl, channel: opening ? undefined : ownChannel }} />
             </div>
           )}
@@ -289,7 +284,7 @@ export function StartPage() {
                 placeholder="C…"
                 spellCheck={false}
                 aria-invalid={pasted !== "" && !CHANNEL_ID.test(pasted)}
-                className="h-10 w-full rounded-control border border-line-subtle bg-well px-3.5 text-[13px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
+                className="h-10 w-full rounded-control border border-field bg-well px-3.5 text-[13px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
               />
               {pasted !== "" && !CHANNEL_ID.test(pasted) && (
                 <span className="mt-1.5 block text-[12px] text-warning">A channel ID starts with C and has 56 characters.</span>

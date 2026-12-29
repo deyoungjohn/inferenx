@@ -151,9 +151,9 @@ export function LiquidGlassSearch({
       {/* Fixed-height liquid-glass input pill */}
       <div
         className={cn(
-          "flex min-h-[48px] items-center gap-2 rounded-[20px] border border-white/[0.11] bg-[#16171a]/85 px-3.5 backdrop-blur-xl transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          "flex min-h-[48px] items-center gap-2 rounded-[20px] border border-field bg-[#16171a]/85 px-3.5 backdrop-blur-xl transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
           "shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_10px_28px_rgba(0,0,0,0.4)]",
-          focused && "border-white/[0.20] bg-[#1a1c20]/95",
+          focused && "border-fg bg-[#1a1c20]/95",
         )}
       >
         <Search className="h-4 w-4 shrink-0 text-muted" />
@@ -221,7 +221,7 @@ export function LiquidGlassSearch({
         className={cn(
           "absolute top-full right-0 left-0 z-50 mt-2 origin-top overflow-hidden rounded-[20px] border border-white/[0.14] bg-[#141518]/95 backdrop-blur-2xl",
           "shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_24px_60px_rgba(0,0,0,0.75)]",
-          "transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          "transition-[opacity,transform,translate,scale] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
           showResults
             ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
             : "pointer-events-none -translate-y-1.5 scale-[0.98] opacity-0",

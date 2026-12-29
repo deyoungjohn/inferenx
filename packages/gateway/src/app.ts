@@ -610,8 +610,14 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
   });
 
-  app.get("/llms.txt", async (c) => {
+  /** The models that this gateway answers with. Testnet refuses paid ones, so it does not list them. */
+  const listOfferedModels = async () => {
     const models = await modelCatalog.listModels();
+    return config.network === "testnet" && config.openRouterApiKey ? models.filter(isFreeModel) : models;
+  };
+
+  app.get("/llms.txt", async (c) => {
+    const models = await listOfferedModels();
     const origin = resolvePublicOrigin(c.req.url);
     return c.text(renderLlmsTxt(config, models, origin), 200, {
       "Content-Type": "text/plain; charset=utf-8",
@@ -619,33 +625,33 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   });
 
   app.get("/.well-known/agent.json", async (c) => {
-    const models = await modelCatalog.listModels();
+    const models = await listOfferedModels();
     const origin = resolvePublicOrigin(c.req.url);
     return c.json(buildAgentCard(config, models, origin));
   });
 
   app.get("/.well-known/agent-card.json", async (c) => {
-    const models = await modelCatalog.listModels();
+    const models = await listOfferedModels();
     const origin = resolvePublicOrigin(c.req.url);
     return c.json(buildAgentCard(config, models, origin));
   });
 
   app.get("/.well-known/mpp.json", async (c) => {
-    const models = await modelCatalog.listModels();
+    const models = await listOfferedModels();
     const origin = resolvePublicOrigin(c.req.url);
     return c.json(buildMppDiscovery(config, models, origin));
   });
 
   app.post("/a2a", async (c) => {
     const body = await c.req.json().catch(() => null);
-    const models = await modelCatalog.listModels();
+    const models = await listOfferedModels();
     const origin = resolvePublicOrigin(c.req.url);
     const { status, payload } = handleA2aRpc(body, config, models, origin);
     return c.json(payload, status as 200 | 400);
   });
 
   app.get("/v1/models", async (c) => {
-    const models = await modelCatalog.listModels();
+    const models = await listOfferedModels();
     return c.json({
       object: "list",
       network: config.network,
@@ -1471,7 +1477,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     const body = parsed.data;
     const model = await modelCatalog.resolveModel(body.model);
     if (!model) {
-      const available = await modelCatalog.listModels();
+      const available = await listOfferedModels();
       return c.json(
         {
           error: "MODEL_NOT_FOUND",

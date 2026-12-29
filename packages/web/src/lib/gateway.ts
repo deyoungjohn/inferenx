@@ -1,3 +1,4 @@
+import { getJson, plainError, refusedTransaction } from "./errors";
 import {
   Account,
   Address,
@@ -485,15 +486,11 @@ export function formatBaseUnits(unitsStr: string | bigint): string {
 }
 
 export async function fetchGatewayHealth(baseUrl = getGatewayUrl()): Promise<GatewayHealth> {
-  const res = await fetch(`${baseUrl}/health`);
-  if (!res.ok) throw new Error(`Gateway /health returned ${res.status}`);
-  return (await res.json()) as GatewayHealth;
+  return getJson<GatewayHealth>(`${baseUrl}/health`, "The gateway could not be checked.");
 }
 
 export async function fetchGatewayModels(baseUrl = getGatewayUrl()): Promise<ModelItem[]> {
-  const res = await fetch(`${baseUrl}/v1/models`);
-  if (!res.ok) throw new Error(`Gateway /v1/models returned ${res.status}`);
-  const json = (await res.json()) as { data?: ModelItem[] };
+  const json = await getJson<{ data?: ModelItem[] }>(`${baseUrl}/v1/models`, "The models could not be loaded.");
   return json.data ?? [];
 }
 
@@ -512,18 +509,14 @@ export async function fetchGatewayStats(
   if (scope?.from?.trim()) params.set("from", scope.from.trim());
   if (scope?.channelId?.trim()) params.set("channelId", scope.channelId.trim());
   const qs = params.toString();
-  const res = await fetch(`${baseUrl}/v1/stats${qs ? `?${qs}` : ""}`);
-  if (!res.ok) throw new Error(`Gateway /v1/stats returned ${res.status}`);
-  return (await res.json()) as GatewayStatsResponse;
+  return getJson<GatewayStatsResponse>(`${baseUrl}/v1/stats${qs ? `?${qs}` : ""}`, "The figures could not be loaded.");
 }
 
 export async function fetchChannelStatus(
   channelId: string,
   baseUrl = getGatewayUrl(),
 ): Promise<ChannelStatusResponse> {
-  const res = await fetch(`${baseUrl}/v1/channels/${encodeURIComponent(channelId)}`);
-  if (!res.ok) throw new Error(`Channel lookup failed (${res.status}): ${await res.text()}`);
-  return (await res.json()) as ChannelStatusResponse;
+  return getJson<ChannelStatusResponse>(`${baseUrl}/v1/channels/${encodeURIComponent(channelId)}`, "The channel could not be loaded.");
 }
 
 export async function fetchWalletChannels(
@@ -602,7 +595,7 @@ export async function postChannelAction(
     if (res.ok) return json;
     // An answer that finished after the status was read raises the bill: sign the new total.
     if (attempt < 3 && json.error === "FINAL_COMMITMENT_BELOW_BILLED") continue;
-    throw new Error(String(json.error ?? json.message ?? `${action} failed (${res.status})`));
+    throw new Error(plainError(res.status, json, `The gateway could not ${action} the channel.`));
   }
 }
 
@@ -637,13 +630,13 @@ export async function openChannelInBrowser(
   }
 
   if (!health.channelFactoryContract) {
-    throw new Error("Gateway /health did not return a channel factory contract ID.");
+    throw new Error("This gateway does not say which contract opens channels. Nothing was sent. Check the gateway URL in Settings.");
   }
   if (!health.gatewayRecipientPublicKey) {
-    throw new Error("Gateway /health did not return a recipient public key.");
+    throw new Error("This gateway does not say who gets paid. Nothing was sent. Check the gateway URL in Settings.");
   }
   if (!health.defaultAssetContract) {
-    throw new Error("Gateway /health did not return a default asset contract ID.");
+    throw new Error("This gateway does not say which asset it accepts. Nothing was sent. Check the gateway URL in Settings.");
   }
 
   const rpcUrl = getChainRpcUrl(health.network);
@@ -684,7 +677,7 @@ export async function openChannelInBrowser(
           nativeToScVal(refundWaitingPeriodLedgers, { type: "u32" }),
         ),
       )
-      .setTimeout(60)
+      .setTimeout(SIGNING_SECONDS)
       .build();
     return server.prepareTransaction(rawTx);
   }));
@@ -701,51 +694,18 @@ export async function openChannelInBrowser(
     });
     signedTx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
   } else {
-    throw new Error("No signing method available for this wallet session.");
+    throw new Error("Connect your wallet again to sign.");
   }
 
-  const sendRes = await retryNewAccount(health.network, () => withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
-    const res = await server.sendTransaction(signedTx);
-    if (res.status === "TRY_AGAIN_LATER") {
-      throw new Error("RPC_UNAVAILABLE: TRY_AGAIN_LATER");
-    }
-    if (res.status === "ERROR" && res.errorResult?.result.type === "txNoAccount") {
-      throw new Error(`Account not found: ${params.funderPublicKey}`);
-    }
-    return res;
-  }));
-  if (sendRes.status === "ERROR") {
-    throw new Error("Could not submit the channel open transaction to the network.");
-  }
-
-  let channelId = "";
-  for (let i = 0; i < 30; i += 1) {
-    const status = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
-      server.getTransaction(sendRes.hash),
-    );
-    if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-      if (!status.returnValue) {
-        throw new Error("Channel transaction confirmed without returning a contract ID.");
-      }
-      channelId = String(scValToNative(status.returnValue));
-      break;
-    }
-    if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`Channel open transaction failed onchain (${sendRes.hash}).`);
-    }
-    await new Promise((r) => setTimeout(r, 1500));
-  }
-
-  if (!channelId) {
-    throw new Error(`Timed out waiting for channel open confirmation (${sendRes.hash}).`);
-  }
+  const confirmed = await sendTransaction(signedTx, health.network, rpcUrl, fallbackRpcUrl);
+  const channelId = confirmed.returnValue ? String(scValToNative(confirmed.returnValue)) : "";
   if (!channelId.startsWith("C") || channelId.length !== 56) {
-    throw new Error(`Unexpected channel contract ID returned: ${channelId}`);
+    throw new Error("Stellar confirmed the channel but did not say where it is. Look at your wallet's last transaction before you try again.");
   }
 
   const opened: OpenChannelInBrowserResult = {
     channelId,
-    txHash: sendRes.hash,
+    txHash: confirmed.hash,
     commitmentPublicKey: commitmentKeypair.publicKey(),
     commitmentSecret: commitmentKeypair.secret(),
     network: health.network,
@@ -777,7 +737,7 @@ async function registerChannelInBrowser(
       });
       if (res.ok) return;
       const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-      reason = data.message ?? data.error ?? `HTTP ${res.status}`;
+      reason = plainError(res.status, data, "It gave no reason.");
       if (res.status < 500 && res.status !== 404 && res.status !== 429) break;
     } catch {
       reason = "the gateway could not be reached";
@@ -815,7 +775,7 @@ export async function disputeChannelInBrowser(params: {
       networkPassphrase,
     })
       .addOperation(ch.call(params.action))
-      .setTimeout(60)
+      .setTimeout(SIGNING_SECONDS)
       .build();
     return server.prepareTransaction(rawTx);
   });
@@ -832,38 +792,49 @@ export async function disputeChannelInBrowser(params: {
     });
     signedTx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
   } else {
-    throw new Error("Connect your funder wallet to sign this unilateral exit transaction.");
+    throw new Error("Connect the wallet that opened this channel to sign the exit.");
   }
 
-  const sendRes = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
-    const res = await server.sendTransaction(signedTx);
-    if (res.status === "TRY_AGAIN_LATER") {
-      throw new Error("RPC_UNAVAILABLE: TRY_AGAIN_LATER");
-    }
-    return res;
-  });
-  if (sendRes.status === "ERROR") {
-    throw new Error(`Could not submit ${params.action}() transaction to Stellar.`);
-  }
+  const { hash, explorerUrl } = await sendTransaction(signedTx, params.network, rpcUrl, fallbackRpcUrl);
+  return { txHash: hash, explorerUrl };
+}
 
+/** Time to read and confirm in a wallet. After that, Stellar refuses the transaction. */
+const SIGNING_SECONDS = 300;
+
+/** Sends a signed transaction and waits until Stellar has confirmed it. */
+async function sendTransaction(
+  signedTx: ReturnType<typeof TransactionBuilder.fromXDR>,
+  network: NetworkMode,
+  rpcUrl: string,
+  fallbackRpcUrl: string | undefined,
+): Promise<{ hash: string; explorerUrl: string; returnValue?: xdr.ScVal }> {
+  const sent = await retryNewAccount(network, () =>
+    withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
+      const res = await server.sendTransaction(signedTx);
+      if (res.status === "TRY_AGAIN_LATER") throw new Error("RPC_UNAVAILABLE: TRY_AGAIN_LATER");
+      if (res.status === "ERROR") {
+        const code = res.errorResult?.result.type;
+        throw new Error(code === "txNoAccount" ? "Account not found" : refusedTransaction(code));
+      }
+      return res;
+    }),
+  );
   for (let i = 0; i < 30; i += 1) {
-    const status = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
-      server.getTransaction(sendRes.hash),
-    );
+    const status = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) => server.getTransaction(sent.hash));
     if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-      const seg = params.network === "mainnet" ? "public" : "testnet";
       return {
-        txHash: sendRes.hash,
-        explorerUrl: `https://stellar.expert/explorer/${seg}/tx/${sendRes.hash}`,
+        hash: sent.hash,
+        explorerUrl: `https://stellar.expert/explorer/${network === "mainnet" ? "public" : "testnet"}/tx/${sent.hash}`,
+        returnValue: status.returnValue,
       };
     }
     if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`${params.action}() transaction failed onchain (${sendRes.hash}).`);
+      throw new Error("Stellar ran the transaction, but the contract refused it. No money moved except the network fee.");
     }
     await new Promise((r) => setTimeout(r, 1500));
   }
-
-  throw new Error(`Timed out waiting for ${params.action}() confirmation (${sendRes.hash}).`);
+  throw new Error("Stellar has not confirmed the transaction yet. It can still go through, so look at your wallet's last transactions before you try again.");
 }
 
 function isTransientBrowserRpcError(err: unknown): boolean {
@@ -1227,17 +1198,17 @@ export async function createAgentWalletInBrowser(
       networkPassphrase,
     })
       .addOperation(operation)
-      .setTimeout(60)
+      .setTimeout(SIGNING_SECONDS)
       .build();
     const sim = await server.simulateTransaction(rawTx);
     if (rpc.Api.isSimulationError(sim)) {
       throw new Error(`Wallet deployment simulation failed: ${sim.error}`);
     }
     if ((sim.result?.auth ?? []).length > 0) {
-      throw new Error("Security check failed: unexpected authorization entries returned during wallet creation.");
+      throw new Error("The Stellar server asked for more permissions than needed, so nothing was signed. Try again later.");
     }
     if (BigInt(sim.minResourceFee ?? 0) > MAX_BROWSER_RESOURCE_FEE_STROOPS) {
-      throw new Error("Security check failed: RPC quoted an excessive resource fee.");
+      throw new Error("The Stellar server asked for an unusually high fee, so nothing was signed. Try again later.");
     }
     return rpc.assembleTransaction(rawTx, sim).build();
   });
@@ -1257,44 +1228,17 @@ export async function createAgentWalletInBrowser(
     throw new Error("Connect your Stellar wallet to sign wallet creation.");
   }
 
-  const sendRes = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
-    const res = await server.sendTransaction(signedTx);
-    if (res.status === "TRY_AGAIN_LATER") {
-      throw new Error("RPC_UNAVAILABLE: TRY_AGAIN_LATER");
-    }
-    return res;
-  });
-  if (sendRes.status === "ERROR") {
-    throw new Error("Could not submit the Agent Wallet creation transaction.");
-  }
-
-  let walletContractId = "";
-  for (let i = 0; i < 30; i += 1) {
-    const status = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
-      server.getTransaction(sendRes.hash),
-    );
-    if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-      if (!status.returnValue) {
-        throw new Error("Wallet deployment confirmed without returning a contract address.");
-      }
-      walletContractId = String(scValToNative(status.returnValue));
-      break;
-    }
-    if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`Wallet deployment failed onchain (${sendRes.hash}).`);
-    }
-    await new Promise((r) => setTimeout(r, 1500));
-  }
-
-  if (!walletContractId || !/^C[A-Z2-7]{55}$/.test(walletContractId)) {
-    throw new Error(`Timed out waiting for Agent Wallet deployment (${sendRes.hash}).`);
+  const { hash, explorerUrl, returnValue } = await sendTransaction(signedTx, params.network, rpcUrl, fallbackRpcUrl);
+  const walletContractId = returnValue ? String(scValToNative(returnValue)) : "";
+  if (!/^C[A-Z2-7]{55}$/.test(walletContractId)) {
+    throw new Error("Stellar confirmed the wallet but did not say where it is. Look at your wallet's last transaction before you try again.");
   }
 
   const seg = params.network === "mainnet" ? "public" : "testnet";
   return {
     walletContractId,
-    txHash: sendRes.hash,
-    explorerUrl: `https://stellar.expert/explorer/${seg}/tx/${sendRes.hash}`,
+    txHash: hash,
+    explorerUrl,
     contractUrl: `https://stellar.expert/explorer/${seg}/contract/${walletContractId}`,
     ownerPublicKey: params.ownerPublicKey,
     agentPublicKey: agentKeypair.publicKey(),
@@ -1337,14 +1281,14 @@ export async function fundAgentWalletInBrowser(params: {
       networkPassphrase,
     })
       .addOperation(operation)
-      .setTimeout(60)
+      .setTimeout(SIGNING_SECONDS)
       .build();
     const sim = await server.simulateTransaction(rawTx);
     if (rpc.Api.isSimulationError(sim)) {
       throw new Error(`Funding simulation failed: ${sim.error}`);
     }
     if (BigInt(sim.minResourceFee ?? 0) > MAX_BROWSER_RESOURCE_FEE_STROOPS) {
-      throw new Error("Security check failed: RPC quoted an excessive resource fee.");
+      throw new Error("The Stellar server asked for an unusually high fee, so nothing was signed. Try again later.");
     }
     return rpc.assembleTransaction(rawTx, sim).build();
   });
@@ -1364,33 +1308,6 @@ export async function fundAgentWalletInBrowser(params: {
     throw new Error("Connect your Stellar wallet to fund this Agent Wallet.");
   }
 
-  const sendRes = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
-    const res = await server.sendTransaction(signedTx);
-    if (res.status === "TRY_AGAIN_LATER") {
-      throw new Error("RPC_UNAVAILABLE: TRY_AGAIN_LATER");
-    }
-    return res;
-  });
-  if (sendRes.status === "ERROR") {
-    throw new Error("Could not submit the funding transaction.");
-  }
-
-  for (let i = 0; i < 30; i += 1) {
-    const status = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
-      server.getTransaction(sendRes.hash),
-    );
-    if (status.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-      const seg = params.network === "mainnet" ? "public" : "testnet";
-      return {
-        txHash: sendRes.hash,
-        explorerUrl: `https://stellar.expert/explorer/${seg}/tx/${sendRes.hash}`,
-      };
-    }
-    if (status.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`Funding transaction failed onchain (${sendRes.hash}).`);
-    }
-    await new Promise((r) => setTimeout(r, 1500));
-  }
-
-  throw new Error(`Timed out waiting for funding confirmation (${sendRes.hash}).`);
+  const { hash, explorerUrl } = await sendTransaction(signedTx, params.network, rpcUrl, fallbackRpcUrl);
+  return { txHash: hash, explorerUrl };
 }

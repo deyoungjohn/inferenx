@@ -1,15 +1,19 @@
 import { ExternalLink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
 import { setGatewayUrl } from "../../lib/gateway";
+import { useToasts } from "../../components/ui/Toasts";
 
 export function SettingsPage() {
   const { gatewayUrl, activeNetwork, health, refreshHealth, session, setSession } = useAppShell();
   const [urlInput, setUrlInput] = useState(gatewayUrl);
   const [saved, setSaved] = useState(false);
+  const toasts = useToasts();
+  const network = useRef(activeNetwork);
+  network.current = activeNetwork;
 
   useEffect(() => {
     setUrlInput(gatewayUrl);
@@ -43,7 +47,7 @@ export function SettingsPage() {
                     ? "https://api.inferenx.incepture.dev"
                     : "https://testnet-api.inferenx.incepture.dev"
                 }
-                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12.5px] text-fg focus:border-fg focus:outline-none"
+                className="w-full rounded-control border border-field bg-well px-3 py-2 text-[12.5px] text-fg focus:border-fg focus:outline-none"
               />
             </div>
             <div className="flex items-center gap-3">
@@ -87,7 +91,14 @@ export function SettingsPage() {
               </p>
               <button
                 type="button"
-                onClick={() => setSession(null)}
+                onClick={() => {
+                  setSession(null);
+                  toasts.tell("Session cleared", "This browser has forgotten the wallet and the channel.", {
+                    label: "Undo",
+                    // Sessions belong to a network, so it cannot come back on the other one.
+                    onClick: () => network.current === activeNetwork && setSession(session),
+                  });
+                }}
                 className="btn inline-flex h-8 items-center rounded-full bg-[var(--red-3)] px-4 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821]"
               >
                 Clear stored session

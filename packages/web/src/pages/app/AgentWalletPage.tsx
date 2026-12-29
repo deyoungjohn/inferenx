@@ -24,6 +24,7 @@ import {
   isWalletUserCancellation,
   signWithChainWallet,
 } from "../../lib/wallets";
+import { useToasts } from "../../components/ui/Toasts";
 
 function parseDecimalToUnits(raw: string): bigint | null {
   const clean = raw.trim();
@@ -66,9 +67,7 @@ export function AgentWalletPage() {
   );
   const [funding, setFunding] = useState(false);
 
-  const [notice, setNotice] = useState<string | null>(null);
-  const [lastTxUrl, setLastTxUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const toasts = useToasts();
 
   // Sync sensible per-network defaults when switching Mainnet / Testnet
   useEffect(() => {
@@ -78,9 +77,6 @@ export function AgentWalletPage() {
     setFundAmountInput(activeNetwork === "mainnet" ? "1.00" : "5.00");
     setCreatedWallet(null);
     setWalletState(null);
-    setNotice(null);
-    setLastTxUrl(null);
-    setError(null);
   }, [activeNetwork]);
 
   // Load enabled gateway assets
@@ -153,13 +149,12 @@ export function AgentWalletPage() {
     const clean = id.trim();
     if (!clean) return;
     setLoadingState(true);
-    setError(null);
     try {
       const state = await fetchAgentWalletStateInBrowser(clean, activeNetwork, gatewayUrl);
       setWalletState(state);
     } catch (err) {
       setWalletState(null);
-      setError(err instanceof Error ? err.message : String(err));
+      toasts.fail("The agent wallet could not be loaded.", err);
     } finally {
       setLoadingState(false);
     }
@@ -180,18 +175,15 @@ export function AgentWalletPage() {
       openWalletSheet();
       return;
     }
-    setError(null);
-    setNotice(null);
-    setLastTxUrl(null);
 
     const dailyUnits = parseDecimalToUnits(dailyLimitInput);
     const maxTxUnits = maxTxInput.trim() === "" ? 0n : parseDecimalToUnits(maxTxInput);
     if (dailyUnits === null || dailyUnits <= 0n) {
-      setError("Enter a valid positive daily spend limit (for example, 5.00).");
+      toasts.fail("The daily limit is not a number.", "Enter an amount above zero, for example 5.00.");
       return;
     }
     if (maxTxUnits === null || maxTxUnits < 0n) {
-      setError("Enter a valid per-transaction cap (or 0 to use the daily limit).");
+      toasts.fail("The limit per payment is not a number.", "Enter an amount, or 0 to use the daily limit.");
       return;
     }
 
@@ -202,7 +194,7 @@ export function AgentWalletPage() {
     const gatewayRecipient = health?.gatewayRecipientPublicKey;
 
     if (!tokenContractId || !gatewayRecipient) {
-      setError("Gateway metadata is still loading. Please try again in a moment.");
+      toasts.fail("The gateway has not answered yet.", "Try again in a moment.");
       return;
     }
 
@@ -210,7 +202,7 @@ export function AgentWalletPage() {
     const extraClean = extraMerchant.trim();
     if (extraClean) {
       if (!/^[GC][A-Z2-7]{55}$/.test(extraClean)) {
-        setError("Additional merchant address must be a valid 56-character Stellar address.");
+        toasts.fail("The extra seller address is not valid.", "A Stellar address starts with G or C and has 56 characters.");
         return;
       }
       if (!approvedMerchants.includes(extraClean)) {
@@ -236,8 +228,7 @@ export function AgentWalletPage() {
 
       setCreatedWallet(result);
       setInspectId(result.walletContractId);
-      setNotice(`Agent Wallet deployed on Stellar ${activeNetwork === "mainnet" ? "Mainnet" : "Testnet"}.`);
-      setLastTxUrl(result.explorerUrl);
+      toasts.done("Agent wallet created", `It is on Stellar ${activeNetwork === "mainnet" ? "Mainnet" : "Testnet"}, with your limits.`, result.explorerUrl);
       try {
         sessionStorage.setItem(
           savedWalletStorageKey(activeNetwork, session.funderPublicKey),
@@ -249,7 +240,7 @@ export function AgentWalletPage() {
       await loadWalletState(result.walletContractId);
     } catch (err) {
       if (isWalletUserCancellation(err)) return;
-      setError(extractWalletErrorMessage(err));
+      toasts.fail("The agent wallet could not be created.", extractWalletErrorMessage(err));
     } finally {
       setCreating(false);
     }
@@ -263,19 +254,16 @@ export function AgentWalletPage() {
     const targetId = walletState?.walletContractId || inspectId.trim();
     const tokenId = walletState?.approvedTokens[0] || activeAsset?.contractId || "";
     if (!targetId || !tokenId) {
-      setError("Load or create an Agent Wallet first.");
+      toasts.fail("There is no agent wallet to fund.", "Create one, or look one up first.");
       return;
     }
     const units = parseDecimalToUnits(fundAmountInput);
     if (units === null || units <= 0n) {
-      setError("Enter a valid positive funding amount.");
+      toasts.fail("The amount is not a number.", "Enter an amount above zero, for example 1.00.");
       return;
     }
 
     setFunding(true);
-    setError(null);
-    setNotice(null);
-    setLastTxUrl(null);
     try {
       const res = await fundAgentWalletInBrowser({
         network: activeNetwork,
@@ -287,12 +275,11 @@ export function AgentWalletPage() {
         amountUnits: units,
         signTransaction: session.mode === "ephemeral" ? undefined : signWithChainWallet,
       });
-      setNotice(`Funded Agent Wallet with ${formatAssetAmount(units, assetDisplayCode, activeNetwork)}.`);
-      setLastTxUrl(res.explorerUrl);
+      toasts.done("Agent wallet funded", `It received ${formatAssetAmount(units, assetDisplayCode, activeNetwork)}.`, res.explorerUrl);
       await loadWalletState(targetId);
     } catch (err) {
       if (isWalletUserCancellation(err)) return;
-      setError(extractWalletErrorMessage(err));
+      toasts.fail("The agent wallet could not be funded.", extractWalletErrorMessage(err));
     } finally {
       setFunding(false);
     }
@@ -340,35 +327,6 @@ export function AgentWalletPage() {
           )
         }
       />
-
-      {error && (
-        <div
-          role="alert"
-          className="rounded-card border border-[#8c333a] bg-[#3b1219]/60 px-4 py-3 text-[12px] text-danger"
-        >
-          {error}
-        </div>
-      )}
-
-      {notice && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-[#28684a] bg-[#132d21]/60 px-4 py-3 text-[12px] text-success"
-        >
-          <span>{notice}</span>
-          {lastTxUrl && (
-            <a
-              href={lastTxUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[12px] font-medium text-fg underline-offset-2 hover:underline"
-            >
-              View transaction
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          )}
-        </div>
-      )}
 
       {/* 1-Click Browser Smart Account Creation */}
       <SectionCard
@@ -432,7 +390,7 @@ export function AgentWalletPage() {
                   value={dailyLimitInput}
                   onChange={(e) => setDailyLimitInput(e.target.value)}
                   placeholder="5.00"
-                  className="w-full rounded-control border border-line bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
+                  className="w-full rounded-control border border-field bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
                 />
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {presetAmounts.map((preset) => (
@@ -459,7 +417,7 @@ export function AgentWalletPage() {
                   value={maxTxInput}
                   onChange={(e) => setMaxTxInput(e.target.value)}
                   placeholder="0.50"
-                  className="w-full rounded-control border border-line bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
+                  className="w-full rounded-control border border-field bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
                 />
                 <p className="text-caption mt-1.5 text-[11px] text-muted">
                   Set 0 to allow up to the remaining daily limit.
@@ -477,7 +435,7 @@ export function AgentWalletPage() {
                 value={extraMerchant}
                 onChange={(e) => setExtraMerchant(e.target.value)}
                 placeholder="G... or C... (Inferenx gateway is approved automatically)"
-                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
+                className="w-full rounded-control border border-field bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
               />
             </div>
 
@@ -596,7 +554,7 @@ export function AgentWalletPage() {
               value={inspectId}
               onChange={(e) => setInspectId(e.target.value)}
               placeholder="Paste any 56-character Agent Wallet contract ID (C...)"
-              className="flex-1 rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
+              className="flex-1 rounded-control border border-field bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
             />
             <button
               type="submit"
@@ -664,7 +622,7 @@ export function AgentWalletPage() {
                   value={fundAmountInput}
                   onChange={(e) => setFundAmountInput(e.target.value)}
                   placeholder="1.00"
-                  className="w-full rounded-control border border-line bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
+                  className="w-full rounded-control border border-field bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
                 />
               </div>
               <button

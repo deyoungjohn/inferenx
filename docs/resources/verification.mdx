@@ -12,7 +12,7 @@ pnpm run verify --testnet      # everything, on the hosted gateway; funds itself
 pnpm run reproduce             # everything, with your own OpenRouter key and gateway
 ```
 
-On Mainnet, with real money, 400 of 401 checks passed in one run, and every check that uses the network or money passed. The other one was an offline test that did not expect coloured terminal output. It is fixed. On Testnet, 397 of 397 passed.
+On Mainnet, with real money, 326 of 326 checks passed on our hosted gateway. A later run of all 16 suites, on a gateway built from the code, passed 400 of 401: all 90 checks on the live network, and all but one offline. That one did not expect coloured terminal output, and it is fixed. On Testnet, 397 of 397 passed.
 
 16 suites cover the product at work, the code, every bug we fixed, and attacks on the gateway and the contracts. Real payments on Mainnet, each with its transaction, are in [`MAINNET_PROOFS.md`](https://github.com/deyoungjohn/inferenx/blob/main/MAINNET_PROOFS.md). The recorded runs, with links to their transactions, are in [`scripts/verify/results`](https://github.com/deyoungjohn/inferenx/tree/main/scripts/verify/results).
 

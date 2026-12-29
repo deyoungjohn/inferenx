@@ -174,12 +174,14 @@ We ran these ourselves and got paid answers, on Testnet or Mainnet, except where
 
 ## Verification results
 
-**On Mainnet, with real money: 400 of 401 checks passed** in one run of 25 minutes, on a gateway built from this code. Every check that uses the network or money passed. [Full output with transaction links](scripts/verify/results/mainnet-local-gateway.md). The one that failed is an offline test of ours: it compared the CLI's output with plain text, and a terminal shows it in colour. The test is fixed and passes in both cases.
+**On Mainnet, with real money: 326 of 326 checks passed** on our hosted gateway, the one you can use now. 13 suites in 11 minutes. [Full output with transaction links](scripts/verify/results/mainnet.md).
+
+Then we ran all 16 suites on Mainnet, on a gateway built from this code: 400 of 401. All 90 checks that use the live network passed, agents and every asset included. The one that failed is an offline test of ours: it compared the CLI's output with plain text, and a terminal shows it in colour. The test is fixed and passes in both cases. [Full output with transaction links](scripts/verify/results/mainnet-local-gateway.md).
 
 More on Mainnet:
 
 - [44 transactions with their times](MAINNET_PROOFS.md): six assets, an agent without XLM, a smart wallet with limits, x402 and MPP sellers, and a refund without the gateway
-- [Two agents at work](scripts/verify/results/mainnet-agents.md), [our hosted gateway](scripts/verify/results/mainnet.md), and [a dispute with its refund a day later](scripts/verify/results/mainnet-dispute.md)
+- [Two agents at work](scripts/verify/results/mainnet-agents.md) and [a dispute with its refund a day later](scripts/verify/results/mainnet-dispute.md)
 - Live numbers: [`/v1/stats`](https://api.inferenx.incepture.dev/v1/stats) and the [explorer](https://inferenx.incepture.dev/explorer)
 
 On Testnet, which you can repeat for free:
@@ -187,12 +189,12 @@ On Testnet, which you can repeat for free:
 - 397 of 397 checks in 23 minutes, with a new gateway key and freshly deployed contracts, on a gateway built from the clone. [Full output](scripts/verify/results/testnet-own-stack.md)
 - 395 of 396 on our hosted gateway. [Full output](scripts/verify/results/testnet.md). One check had no result: every free model that can see images was busy at that moment. The same check passed when we repeated it, and in the run above.
 
-All of it was recorded on 28 and 29 December 2026: Mainnet with version 0.1.17, Testnet with 0.1.16.
+All of it was recorded on 28 and 29 December 2026: Mainnet with versions 0.1.12 (hosted gateway) and 0.1.17 (all 16 suites), Testnet with 0.1.16.
 
 <details>
 <summary>Full 16-suite breakdown (Mainnet &amp; Testnet)</summary>
 
-| Suite | What it covers | Mainnet | Time | Testnet, own stack | Time | Testnet, hosted | Time |
+| Suite | What it covers | Mainnet, all suites | Time | Testnet, own stack | Time | Testnet, hosted | Time |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `agents` | Two agents do real work and pay for it | 12 of 12 | 2m 25s | 12 of 12 | 2m 32s | 12 of 12 | 3m 19s |
 | `features` | Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio | 15 of 15 | 8m 52s | 15 of 15 | 5m 18s | 15 of 15 | 5m 32s |
@@ -253,7 +255,7 @@ The code is the same on both networks. SHA-256 of the channel: `3fa539813cd0aa12
 
 | What judges look for | Where to see it |
 | :--- | :--- |
-| A working product | Live on Mainnet with real money: [400 of 401 checks](scripts/verify/results/mainnet-local-gateway.md) in one run and [44 documented transactions](MAINNET_PROOFS.md). [397 of 397 on Testnet](scripts/verify/results/testnet-own-stack.md), which you can repeat for free |
+| A working product | Live on Mainnet with real money: [326 of 326 checks](scripts/verify/results/mainnet.md) on our hosted gateway and [44 documented transactions](MAINNET_PROOFS.md). [397 of 397 on Testnet](scripts/verify/results/testnet-own-stack.md), which you can repeat for free |
 | Something new | Metering inside a running answer, paid by signature. Limits that also hold in the contract |
 | People who need it | It fits what agents already use: ElizaOS, Stellar Agent Kit, Daydreams, Rig, MCP, any OpenAI client, LangChain, n8n and [more](#what-it-works-with) |
 | Code quality | 16 test suites, [51 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 64 of our own old bugs, then their fixes |

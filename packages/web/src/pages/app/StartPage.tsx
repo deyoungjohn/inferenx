@@ -16,7 +16,7 @@ import {
   openChannelInBrowser,
   shortenAddress,
 } from "../../lib/gateway";
-import { loadSetupProgress, saveSetupProgress, startOnboarding } from "../../lib/onboarding";
+import { type MethodProgress, type SetupProgress, loadSetupProgress, saveSetupProgress, startOnboarding } from "../../lib/onboarding";
 import { CHAT_MODELS, type MethodId, SETUP_METHODS, buildPrompt } from "../../lib/setup";
 import { claimTestnetFaucet, extractWalletErrorMessage } from "../../lib/wallets";
 
@@ -47,12 +47,18 @@ export function StartPage() {
   const { session, setSession, activeNetwork, switchNetwork, gatewayUrl, openWalletSheet, channelRevision, bumpChannelRevision } = useAppShell();
   const [progress, setProgress] = useState(loadSetupProgress);
   const method: MethodId = SETUP_METHODS.find((m) => m.id === progress.method)?.id ?? "mcp";
-  const setupBy = progress.setupBy === "self" ? "self" : "prompt";
-  const pastedId = progress.pasted?.[activeNetwork] ?? "";
-  const remember = (change: Partial<typeof progress>) => {
-    setProgress((prev) => ({ ...prev, ...change }));
-    saveSetupProgress(change);
-  };
+  const stepKey = `${method}:${activeNetwork}`;
+  const steps = progress.steps?.[stepKey] ?? {};
+  const setupBy = steps.setupBy === "prompt" ? "prompt" : "self";
+  const pastedId = steps.pasted ?? "";
+  const update = (change: (prev: SetupProgress) => SetupProgress) =>
+    setProgress((prev) => {
+      const next = change(prev);
+      saveSetupProgress({ method: next.method, steps: next.steps });
+      return next;
+    });
+  const remember = (change: Partial<MethodProgress>) =>
+    update((prev) => ({ ...prev, steps: { ...prev.steps, [stepKey]: { ...prev.steps?.[stepKey], ...change } } }));
   const [opening, setOpening] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const [status, setStatus] = useState<ChannelStatusResponse | null>(null);
@@ -67,7 +73,8 @@ export function StartPage() {
   const testnet = activeNetwork === "testnet";
   const pasted = pastedId.trim();
   // On Mainnet the agent gets the channel of this page, so there may be nothing to paste.
-  const watchedId = setupBy === "prompt" && (pasted || testnet) ? (CHANNEL_ID.test(pasted) ? pasted : undefined) : session?.channelId;
+  const ownsWatched = setupBy === "self" || (!pasted && !testnet);
+  const watchedId = steps.doneWith ?? (ownsWatched ? session?.channelId : CHANNEL_ID.test(pasted) ? pasted : undefined);
   const current = status?.channelId === watchedId ? status : null;
   const assetCode = current?.assetCode === "NATIVE" ? "XLM" : (current?.assetCode ?? (testnet ? "XLM" : "USDC"));
   // The channel of this page. A reload keeps it, and on Mainnet it takes the key away.
@@ -76,7 +83,22 @@ export function StartPage() {
     connected?.channelId && connected.commitmentSecret
       ? { channelId: connected.channelId, commitmentSecret: connected.commitmentSecret, assetCode }
       : undefined;
-  const running = (current?.tokensMetered ?? 0) > 0;
+  const running = steps.doneWith !== undefined;
+
+  // One channel serves every option, so each one counts only what was used while it was chosen.
+  const used = current?.tokensMetered;
+  useEffect(() => {
+    if (running || used === undefined || !watchedId) return;
+    const before = ownsWatched ? steps.before : { channelId: watchedId, tokens: 0 };
+    if (before?.channelId !== watchedId) remember({ before: { channelId: watchedId, tokens: used } });
+    else if (used > before.tokens) remember({ doneWith: watchedId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, used, watchedId, ownsWatched, stepKey, steps.before?.channelId]);
+
+  function choose(id: MethodId) {
+    const key = `${id}:${activeNetwork}`;
+    update((prev) => ({ ...prev, method: id, steps: { ...prev.steps, [key]: { ...prev.steps?.[key], before: undefined } } }));
+  }
 
   useEffect(() => {
     if (!watchedId) return;
@@ -107,6 +129,7 @@ export function StartPage() {
       await claimTestnetFaucet(funder.publicKey());
       setOpening("Opening the channel on Stellar…");
       await openChannelInBrowser({
+        network: "testnet",
         gatewayUrl,
         funderPublicKey: funder.publicKey(),
         funderSecret: funder.secret(),
@@ -162,7 +185,7 @@ export function StartPage() {
                   type="button"
                   role="radio"
                   aria-checked={active}
-                  onClick={() => remember({ method: m.id })}
+                  onClick={() => m.id !== method && choose(m.id)}
                   className={cn(
                     "flex items-start gap-3 rounded-card border p-4 text-left transition-colors",
                     active ? "border-fg-secondary bg-surface-2" : "border-line-subtle bg-surface hover:border-line hover:bg-surface-2",
@@ -179,12 +202,12 @@ export function StartPage() {
           </div>
         </Step>
 
-        <Step number={2} title="Set it up" done={Boolean(current)}>
+        <Step number={2} title="Set it up" done={running}>
           <Tabs
             label="Who does the setup"
             options={[
-              { id: "prompt", label: "Ask a coding agent to do it" },
               { id: "self", label: "Do it myself" },
+              { id: "prompt", label: "Coding Agent" },
             ]}
             value={setupBy}
             onChange={(id) => remember({ setupBy: id })}
@@ -210,7 +233,13 @@ export function StartPage() {
                       : "Open a payment channel"}
                   </p>
                   {connected && !ownChannel && !opening ? (
-                    <div className="mt-2"><UnlockChannel session={connected} onUnlock={setSession} /></div>
+                    <div className="mt-2">
+                      <UnlockChannel session={connected} onUnlock={setSession}>
+                        <Link to="/app/channels" className="btn inline-flex h-9 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
+                          Manage
+                        </Link>
+                      </UnlockChannel>
+                    </div>
                   ) : (
                   <p className="mt-1 text-[12.5px] leading-relaxed text-fg-secondary">
                     {ownChannel && !opening
@@ -221,10 +250,10 @@ export function StartPage() {
                   </p>
                   )}
                 </div>
-                {connected && !opening ? (
-                  <div className="flex flex-wrap items-center gap-2">
+                {connected && !ownChannel && !opening ? null : connected && !opening ? (
+                  <div className="btn-row flex flex-wrap items-center gap-2">
                     {ownChannel && !testnet && <CopyChannelToken session={connected} assetCode={assetCode} gatewayUrl={gatewayUrl} />}
-                    <Link to="/app/channels" className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
+                    <Link to="/app/channels" className="btn inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
                       Manage
                     </Link>
                   </div>
@@ -233,7 +262,7 @@ export function StartPage() {
                     type="button"
                     disabled={opening !== null}
                     onClick={() => (testnet ? void openFreeChannel() : openWalletSheet())}
-                    className="inline-flex h-9 items-center gap-2 rounded-full bg-white px-5 text-[12.5px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-60"
+                    className="btn inline-flex h-9 w-full items-center justify-center gap-2 rounded-full bg-white px-5 sm:w-auto text-[12.5px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-60"
                   >
                     {opening && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                     <span aria-live="polite">{opening ?? (testnet ? "Open a free channel" : session?.funderPublicKey ? "Open a channel" : "Connect a wallet")}</span>
@@ -256,7 +285,7 @@ export function StartPage() {
               <span className="mb-2 block text-[13px] text-fg-secondary">Paste the channel ID that your agent gives you:</span>
               <input
                 value={pastedId}
-                onChange={(e) => remember({ pasted: { ...progress.pasted, [activeNetwork]: e.target.value } })}
+                onChange={(e) => remember({ pasted: e.target.value, doneWith: undefined })}
                 placeholder="C…"
                 spellCheck={false}
                 aria-invalid={pasted !== "" && !CHANNEL_ID.test(pasted)}
@@ -286,9 +315,9 @@ export function StartPage() {
                 <p className="mt-4 text-[13px] text-fg-secondary">
                   When you are done, close the channel to get the rest of the deposit back.
                 </p>
-                <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                <div className="btn-row mt-4 flex flex-wrap items-center gap-2.5">
                   {session?.channelId === current.channelId ? (
-                    <Link to="/app/channels" className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90">
+                    <Link to="/app/channels" className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90">
                       Close or manage the channel
                     </Link>
                   ) : null}
@@ -296,11 +325,11 @@ export function StartPage() {
                     href={`https://stellar.expert/explorer/${testnet ? "testnet" : "public"}/contract/${current.channelId}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+                    className="btn inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
                   >
                     See it on Stellar <ExternalLink className="h-3 w-3" />
                   </a>
-                  <a href={selected.docs} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
+                  <a href={selected.docs} target="_blank" rel="noreferrer" className="btn inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
                     What to do next <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>

@@ -105,7 +105,7 @@ function printWalletHelp(io: WalletCmdIo): void {
       "Inferenx Agent Wallet — Policy-Enforced Soroban Smart Account",
       "",
       "Usage: inferenx wallet <subcommand> [options]",
-      "   or: stellar checkout wallet <subcommand> [options]",
+      "   or: stellar inferenx wallet <subcommand> [options]",
       "",
       "Subcommands:",
       "  deploy               Deploy a new AgentWallet smart account with daily budget & merchant allowlist",

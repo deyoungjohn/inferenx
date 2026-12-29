@@ -605,7 +605,7 @@ export function PlaygroundPage() {
           <button
             type="button"
             onClick={openWalletSheet}
-            className="inline-flex items-center rounded-full bg-surface-3 px-4 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+            className="btn inline-flex items-center rounded-full bg-surface-3 px-4 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
           >
             {session?.channelId
               ? `Channel ${shortenAddress(session.channelId, 5, 4)}`
@@ -689,7 +689,7 @@ export function PlaygroundPage() {
                 type="button"
                 disabled={streaming || !prompt.trim()}
                 onClick={() => void handleSend()}
-                className="inline-flex items-center rounded-full bg-white px-5 py-2 text-[13px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="btn inline-flex items-center rounded-full bg-white px-5 py-2 text-[13px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 {streaming ? "Streaming…" : "Send Stream"}
               </button>
@@ -731,7 +731,7 @@ export function PlaygroundPage() {
                   <button
                     type="button"
                     onClick={openWalletSheet}
-                    className="inline-flex items-center rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                    className="btn inline-flex items-center rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
                   >
                     Connect Wallet
                   </button>

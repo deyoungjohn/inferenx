@@ -17,3 +17,11 @@ Agent wallet  0749e331c3fc3a081b31254cc271ffaa5ffe6945e3a3bcee81485872ae03d7b8
 ```
 
 The channel contract is written by Stellar and published as `stellar-experimental/one-way-channel`. The agent wallet and its factory are ours, in `contracts/` of the repository. None of them has been audited.
+
+## Check them yourself
+
+```bash Terminal
+pnpm run verify:contracts
+```
+
+It rebuilds all four contracts from source with the original versions of Rust and the Stellar CLI, and compares them, byte for byte, with what runs on Mainnet and Testnet. It needs git and Rust with rustup.

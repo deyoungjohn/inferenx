@@ -1,3 +1,4 @@
+import { cn } from "../../lib/cn";
 import { ArrowUpRight } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { type NetworkMode, formatAssetAmount, shortenAddress } from "../../lib/gateway";
@@ -73,25 +74,31 @@ export function X402Payments({ network }: { network: NetworkMode }) {
       </div>
       {payments.length > 0 && <AssetAmounts title="Paid by asset" totals={totals} network={network} />}
 
-      <div className="overflow-x-auto rounded-[12px] border border-line-subtle bg-surface px-5 py-3">
+      <div className="overflow-x-auto rounded-[12px] border border-line-subtle bg-surface px-3.5 py-3 sm:px-5">
         <table className="w-full whitespace-nowrap text-left text-[13px]">
           <thead>
             <tr className="border-b border-line-subtle text-[12px] text-muted">
               {["Amount", "Payer", "Seller", "Facilitator", "Time"].map((label) => (
-                <th key={label} className="pb-3 pr-4 font-medium">{label}</th>
+                <th key={label} className={cn("pb-3 font-medium sm:pr-4", (label === "Facilitator" || label === "Payer") && "hidden sm:table-cell", label === "Time" ? "max-sm:text-right" : "pr-3")}>{label}</th>
               ))}
-              <th className="pb-3 text-right font-medium">Transaction</th>
+              <th className="hidden pb-3 text-right sm:table-cell font-medium">Transaction</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line-subtle">
             {payments.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((p) => (
               <tr key={p.hash}>
                 <td className="py-3 pr-4 tabular-nums text-fg">{p.asset ? formatAssetAmount(p.units, p.asset, network) : "Another token"}</td>
-                <td className="py-3 pr-4 tabular-nums text-fg-secondary">{shortenAddress(p.from, 5, 4)}</td>
-                <td className="py-3 pr-4 tabular-nums text-fg-secondary">{shortenAddress(p.to, 5, 4)}</td>
-                <td className="py-3 pr-4 text-fg-secondary">{p.facilitator}</td>
-                <td className="py-3 pr-4 tabular-nums text-muted">{new Date(p.time).toLocaleString()}</td>
-                <td className="py-3 text-right">
+                <td className="hidden py-3 pr-4 tabular-nums text-fg-secondary sm:table-cell">{shortenAddress(p.from, 5, 4)}</td>
+                <td className="py-3 pr-3 tabular-nums text-fg-secondary sm:pr-4">{shortenAddress(p.to, 5, 4)}</td>
+                <td className="hidden py-3 pr-4 text-fg-secondary sm:table-cell">{p.facilitator}</td>
+                <td className="py-3 tabular-nums text-muted max-sm:text-right sm:pr-4">
+                  <span className="hidden sm:inline">{new Date(p.time).toLocaleString()}</span>
+                  <a href={explorer + p.hash} target="_blank" rel="noreferrer" aria-label="Open the transaction" className="inline-flex items-center gap-1 sm:hidden">
+                    {new Date(p.time).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
+                </td>
+                <td className="hidden py-3 text-right sm:table-cell">
                   <a href={explorer + p.hash} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 tabular-nums text-fg-secondary hover:text-fg">
                     {p.hash.slice(0, 12)}…
                     <ArrowUpRight className="h-3.5 w-3.5 text-muted" />

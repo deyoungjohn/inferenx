@@ -59,7 +59,7 @@ function CopyPage({ page }: { page: DocsPageInfo }) {
   const question = encodeURIComponent(`Read ${file} and help me with it.`);
   const item = "flex items-center gap-3 rounded-[10px] px-3 py-2 text-[13.5px] text-fg-secondary hover:bg-surface-3 hover:text-fg";
   return (
-    <div className="relative flex h-[34px] shrink-0 rounded-[12px] border border-line text-[14px] font-medium text-fg">
+    <div className="relative flex h-[34px] shrink-0 max-sm:w-full rounded-[12px] border border-line text-[14px] font-medium text-fg">
       <button
         type="button"
         onClick={() => {
@@ -68,7 +68,7 @@ function CopyPage({ page }: { page: DocsPageInfo }) {
             window.setTimeout(() => setCopied(false), 2000);
           });
         }}
-        className="flex items-center gap-2 rounded-l-[11px] px-3 transition-colors hover:bg-surface-2"
+        className="flex items-center gap-2 max-sm:flex-1 max-sm:justify-center rounded-l-[11px] px-3 transition-colors hover:bg-surface-2"
       >
         {copied ? <Check className="h-4 w-4 text-success" /> : <Clipboard className="h-4 w-4" />}
         <span aria-live="polite">{copied ? "Copied" : "Copy page"}</span>

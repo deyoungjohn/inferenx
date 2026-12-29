@@ -18,7 +18,7 @@ export function SettingsPage() {
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setGatewayUrl(urlInput, activeNetwork);
-    await refreshHealth(activeNetwork);
+    await refreshHealth();
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   }
@@ -49,7 +49,7 @@ export function SettingsPage() {
             <div className="flex items-center gap-3">
               <button
                 type="submit"
-                className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
               >
                 {saved ? "Saved" : "Save endpoint"}
               </button>
@@ -88,7 +88,7 @@ export function SettingsPage() {
               <button
                 type="button"
                 onClick={() => setSession(null)}
-                className="inline-flex h-8 items-center rounded-full bg-[var(--red-3)] px-4 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821]"
+                className="btn inline-flex h-8 items-center rounded-full bg-[var(--red-3)] px-4 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821]"
               >
                 Clear stored session
               </button>
@@ -107,7 +107,7 @@ export function SettingsPage() {
             </p>
             <Link
               to="/app/start"
-              className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+              className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
             >
               Open setup guide
             </Link>

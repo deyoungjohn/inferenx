@@ -1,7 +1,7 @@
 import { decodeAgentToken, encodeAgentToken } from "@inferenx/shared/agent-token";
 import { Keypair } from "@stellar/stellar-sdk";
 import { Check, KeyRound } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { BrowserSession } from "../../lib/gateway";
 
 /** Reads a channel's key from what was pasted: an Agent Token or the commitment key itself. */
@@ -31,7 +31,12 @@ export function readChannelKey(pasted: string, session: BrowserSession): string 
 }
 
 /** For a channel whose key is gone, as after a reload on Mainnet, where the page never stores it. */
-export function UnlockChannel({ session, onUnlock }: { session: BrowserSession; onUnlock: (session: BrowserSession) => void }) {
+export function UnlockChannel({ session, onUnlock, children }: {
+  session: BrowserSession;
+  onUnlock: (session: BrowserSession) => void;
+  /** Another button for the same row. */
+  children?: ReactNode;
+}) {
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   return (
@@ -50,7 +55,7 @@ export function UnlockChannel({ session, onUnlock }: { session: BrowserSession; 
         The channel is still open. For safety, this site does not store its key on Mainnet, so a reload clears it. Paste the
         Agent Token you saved to go on.
       </p>
-      <div className="mt-3 flex gap-2">
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
         <input
           type="password"
           autoComplete="off"
@@ -61,15 +66,18 @@ export function UnlockChannel({ session, onUnlock }: { session: BrowserSession; 
             setValue(e.target.value);
             setError(null);
           }}
-          className="h-9 min-w-0 flex-1 rounded-control border border-line-subtle bg-well px-3 text-[12.5px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
+          className="h-9 min-w-0 shrink-0 rounded-control sm:flex-1 sm:shrink border border-line-subtle bg-well px-3 text-[12.5px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
         />
+        <div className="btn-row flex shrink-0 gap-2">
         <button
           type="submit"
           disabled={!value.trim()}
-          className="h-9 shrink-0 rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="btn h-9 shrink-0 rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           Unlock
         </button>
+        {children}
+        </div>
       </div>
       {error && <p role="alert" className="mt-2 text-[12px] text-danger">{error}</p>}
       <p className="mt-2 text-[12px] leading-relaxed text-muted">
@@ -91,7 +99,7 @@ export function CopyChannelToken({ session, assetCode, gatewayUrl }: { session: 
         const token = encodeAgentToken({ network: session.network, gatewayUrl, channelId, assetCode, commitmentSecret });
         navigator.clipboard.writeText(token).then(() => setState("copied"), () => setState("failed"));
       }}
-      className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+      className="btn inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
     >
       {state === "copied" ? <Check className="h-3.5 w-3.5 text-success" /> : <KeyRound className="h-3.5 w-3.5" />}
       <span aria-live="polite">{state === "copied" ? "Copied" : state === "failed" ? "Could not copy" : "Copy Agent Token"}</span>

@@ -27,7 +27,7 @@ export function PageHeader({
           </h1>
           {desc && <p className="mt-1.5 text-[13px] text-fg-secondary">{desc}</p>}
         </div>
-        {right && <div className="flex flex-wrap items-center gap-2">{right}</div>}
+        {right && <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">{right}</div>}
       </div>
     </div>
   );

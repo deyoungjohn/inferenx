@@ -14,5 +14,13 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // `pnpm run local` reaches the hosted Mainnet gateway through here, because that gateway only answers our own websites.
+    proxy: {
+      "/gateway/mainnet": {
+        target: "https://api.inferenx.incepture.dev",
+        changeOrigin: true,
+        rewrite: (path) => path.replace("/gateway/mainnet", ""),
+      },
+    },
   },
 });

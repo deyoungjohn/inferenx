@@ -68,7 +68,7 @@ export type McpClient = "claude" | "codex" | "json";
 export const MCP_CLIENTS: Array<{ id: McpClient; label: string }> = [
   { id: "claude", label: "Claude Code" },
   { id: "codex", label: "Codex" },
-  { id: "json", label: "Cursor and others" },
+  { id: "json", label: "Cursor & more" },
 ];
 
 const TS_AGENT = (model: string) => `import OpenAI from "openai";

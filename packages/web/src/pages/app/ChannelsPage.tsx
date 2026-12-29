@@ -273,7 +273,7 @@ export function ChannelsPage() {
             <button
               type="button"
               onClick={openWalletSheet}
-              className="rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
+              className="btn rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
             >
               Connect Wallet
             </button>
@@ -282,7 +282,7 @@ export function ChannelsPage() {
               type="button"
               onClick={() => selectedChannelId && void inspect(selectedChannelId)}
               disabled={loading || !selectedChannelId}
-              className="rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
+              className="btn rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
             >
               {loading ? "Refreshing…" : "Refresh"}
             </button>
@@ -302,7 +302,7 @@ export function ChannelsPage() {
           <button
             type="button"
             onClick={() => setManualOpen((v) => !v)}
-            className="rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+            className="btn rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
           >
             {manualOpen ? "Hide manual lookup" : "Lookup by ID"}
           </button>
@@ -317,7 +317,7 @@ export function ChannelsPage() {
             <button
               type="button"
               onClick={openWalletSheet}
-              className="mt-4 rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
+              className="btn mt-4 rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
             >
               Connect Wallet
             </button>
@@ -354,7 +354,7 @@ export function ChannelsPage() {
               <button
                 type="button"
                 onClick={openWalletSheet}
-                className="rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
+                className="btn rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
               >
                 Open Channel
               </button>
@@ -383,7 +383,7 @@ export function ChannelsPage() {
             <button
               type="submit"
               disabled={loading || !manualInput.trim()}
-              className="rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="btn rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {loading ? "Inspecting…" : "Inspect"}
             </button>
@@ -492,7 +492,7 @@ export function ChannelsPage() {
                 href={`${explorerPrefix}/contract/${status.channelId}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+                className="btn inline-flex items-center gap-1 rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
               >
                 Stellar Expert
                 <ExternalLink className="h-3 w-3" />
@@ -513,7 +513,7 @@ export function ChannelsPage() {
                     : undefined
                 }
                 onClick={() => void handleAction("settle")}
-                className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 {actionBusy === "settle" ? "Settling…" : "Settle now"}
               </button>
@@ -526,7 +526,7 @@ export function ChannelsPage() {
                     : "Available for open channels created or attached with a commitment secret in this session"
                 }
                 onClick={() => void handleCopyAgentToken("token")}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-40"
+                className="btn inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-40"
               >
                 {copiedMode === "token" ? (
                   <>
@@ -544,7 +544,7 @@ export function ChannelsPage() {
                 type="button"
                 disabled={actionBusy !== null || status.status === "CLOSED"}
                 onClick={() => void handleAction("close")}
-                className="inline-flex h-8 items-center rounded-full bg-[var(--red-3)] px-4 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821] disabled:opacity-50"
+                className="btn inline-flex h-8 items-center rounded-full bg-[var(--red-3)] px-4 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821] disabled:opacity-50"
               >
                 {actionBusy === "close" ? "Closing…" : "Close channel"}
               </button>
@@ -577,7 +577,7 @@ export function ChannelsPage() {
                     type="button"
                     disabled={actionBusy !== null || status.status !== "OPEN"}
                     onClick={() => void handleDisputeAction("close_start")}
-                    className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
+                    className="btn inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
                   >
                     {actionBusy === "close_start" ? "Starting exit…" : "Start dispute exit"}
                   </button>
@@ -585,7 +585,7 @@ export function ChannelsPage() {
                     type="button"
                     disabled={actionBusy !== null || status.status !== "CLOSING"}
                     onClick={() => void handleDisputeAction("refund")}
-                    className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-40"
+                    className="btn inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-40"
                   >
                     {actionBusy === "refund" ? "Claiming refund…" : "Claim refund"}
                   </button>

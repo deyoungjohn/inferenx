@@ -370,6 +370,7 @@ export function WalletSheet({
     setNotice(null);
     try {
       const result = await openChannelInBrowser({
+        network,
         gatewayUrl: getGatewayUrl(network),
         funderPublicKey: session.funderPublicKey,
         funderSecret: session.mode === "ephemeral" ? session.funderSecret : undefined,
@@ -483,7 +484,7 @@ export function WalletSheet({
 
   const account = session?.funderPublicKey;
   const usesWallet = session?.mode === "wallet";
-  const button = "inline-flex items-center justify-center rounded-full px-5 py-2.5 text-[13px] font-semibold transition disabled:opacity-50";
+  const button = "btn inline-flex items-center justify-center rounded-full px-5 py-2.5 text-[13px] font-semibold transition disabled:opacity-50";
   const primary = cn(button, "bg-white text-[#111113] hover:opacity-90");
   const secondary = cn(button, "bg-surface-3 text-fg hover:bg-[#2d3036]");
 
@@ -534,7 +535,7 @@ export function WalletSheet({
       </div>
 
       {network === "testnet" && (
-        <div className="mt-5 flex items-center justify-between gap-3 rounded-[14px] border border-line-subtle bg-well p-4">
+        <div className="mt-5 flex items-center justify-between gap-3 rounded-[14px] max-sm:flex-col max-sm:items-stretch border border-line-subtle bg-well p-4">
           <div>
             <p className="text-[13px] font-semibold text-fg">No wallet?</p>
             <p className="mt-0.5 text-[12px] text-muted">Use a new test account, already funded with Testnet XLM.</p>
@@ -602,7 +603,7 @@ export function WalletSheet({
               <button
                 type="button"
                 onClick={handleAttachChannel}
-                className="inline-flex w-full items-center justify-center rounded-full bg-surface-3 px-4 py-2.5 text-[13px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+                className="btn inline-flex w-full items-center justify-center rounded-full bg-surface-3 px-4 py-2.5 text-[13px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
               >
                 Attach Channel Session
               </button>
@@ -661,7 +662,7 @@ export function WalletSheet({
         </label>
       </div>
 
-      <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+      <div className="mt-4 flex justify-center gap-1.5 max-sm:grid max-sm:grid-cols-5">
         {DEPOSIT_PRESET_AMOUNTS.map((amt) => {
           const presetUnits = BigInt(amt) * 10_000_000n;
           return (
@@ -671,7 +672,7 @@ export function WalletSheet({
               disabled={busy !== null || (maxDepositUnits !== null && presetUnits > maxDepositUnits)}
               onClick={() => setDepositInput(String(amt))}
               className={cn(
-                "rounded-full px-3 py-1 text-[12px] font-medium tabular-nums transition-colors disabled:opacity-40",
+                "whitespace-nowrap rounded-full px-3 py-1 text-[12px] font-medium tabular-nums max-sm:px-0 max-sm:py-2 max-sm:text-[11px] transition-colors disabled:opacity-40",
                 parsedDepositUnits === presetUnits
                   ? "bg-white text-[#0b0c0d]"
                   : "bg-surface-3 text-fg-secondary hover:bg-[#2d3036] hover:text-fg",

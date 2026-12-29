@@ -110,6 +110,8 @@ export interface BrowserSession {
 }
 
 export interface OpenChannelInBrowserParams {
+  /** The network that the user chose. Another one is refused before anything is signed. */
+  network: NetworkMode;
   gatewayUrl?: string;
   funderPublicKey: string;
   funderSecret?: string;
@@ -608,11 +610,31 @@ export async function postChannelAction(
  * Opens a new one-way payment channel directly from the browser matching
  * `packages/sdk-client/src/channel-rpc.ts`, then registers it with the gateway.
  */
+/**
+ * On Testnet the account was often created a second ago, and the next RPC node has not seen it yet.
+ * Asks again for up to 24 seconds. On Mainnet a missing account is one that was never funded.
+ */
+export async function retryNewAccount<T>(network: string, run: () => Promise<T>, waitMs = 1_500): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (err) {
+      if (!/account not found/i.test(err instanceof Error ? err.message : String(err))) throw err;
+      if (network === "mainnet") throw new Error("This wallet is not active on Stellar Mainnet yet. Send it a few XLM first.");
+      if (attempt >= 16) throw new Error("Stellar Testnet has not shown the new test account yet. Try again in a minute.");
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+  }
+}
+
 export async function openChannelInBrowser(
   params: OpenChannelInBrowserParams,
 ): Promise<OpenChannelInBrowserResult> {
   const gatewayUrl = (params.gatewayUrl ?? getGatewayUrl()).replace(/\/+$/, "");
   const health = await fetchGatewayHealth(gatewayUrl);
+  if (health.network !== params.network) {
+    throw new Error(`This gateway works on ${health.network}, not on ${params.network}. Nothing was sent. Check the gateway URL in Settings.`);
+  }
 
   if (!health.channelFactoryContract) {
     throw new Error("Gateway /health did not return a channel factory contract ID.");
@@ -644,7 +666,7 @@ export async function openChannelInBrowser(
   const fallbackRpcUrl = health.rpcProxyAvailable ? `${gatewayUrl}/v1/rpc` : undefined;
   const factory = new Contract(health.channelFactoryContract);
 
-  const prepared = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
+  const prepared = await retryNewAccount(health.network, () => withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
     const account = await server.getAccount(params.funderPublicKey);
     const rawTx = new TransactionBuilder(account, {
       fee: health.network === "mainnet" ? "100000" : "10000",
@@ -665,7 +687,7 @@ export async function openChannelInBrowser(
       .setTimeout(60)
       .build();
     return server.prepareTransaction(rawTx);
-  });
+  }));
 
   let signedTx: ReturnType<typeof TransactionBuilder.fromXDR>;
   if (params.funderSecret) {
@@ -682,13 +704,16 @@ export async function openChannelInBrowser(
     throw new Error("No signing method available for this wallet session.");
   }
 
-  const sendRes = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
+  const sendRes = await retryNewAccount(health.network, () => withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
     const res = await server.sendTransaction(signedTx);
     if (res.status === "TRY_AGAIN_LATER") {
       throw new Error("RPC_UNAVAILABLE: TRY_AGAIN_LATER");
     }
+    if (res.status === "ERROR" && res.errorResult?.result.type === "txNoAccount") {
+      throw new Error(`Account not found: ${params.funderPublicKey}`);
+    }
     return res;
-  });
+  }));
   if (sendRes.status === "ERROR") {
     throw new Error("Could not submit the channel open transaction to the network.");
   }

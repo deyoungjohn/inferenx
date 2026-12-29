@@ -89,7 +89,7 @@ export function OverviewPage() {
             {(isGatewayOffline || error) && (
               <Link
                 to="/app/settings"
-                className="inline-flex h-8 items-center gap-2 rounded-full bg-surface-3 px-3.5 text-[12px] font-medium text-warning transition-colors hover:bg-[#2d3036]"
+                className="btn inline-flex h-8 items-center gap-2 rounded-full bg-surface-3 px-3.5 text-[12px] font-medium text-warning transition-colors hover:bg-[#2d3036]"
               >
                 <span className="h-2 w-2 rounded-full bg-warning" />
                 Gateway offline
@@ -97,7 +97,7 @@ export function OverviewPage() {
             )}
             <Link
               to="/app/playground"
-              className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+              className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
             >
               Open Playground
             </Link>
@@ -144,7 +144,7 @@ export function OverviewPage() {
           className="lg:col-span-8"
           title="Onchain channel activity"
           action={
-            <div className="flex items-center gap-3">
+            <div className="flex w-full items-center justify-between gap-3">
               {hasConnectedIdentity && (
                 <button
                   type="button"
@@ -172,7 +172,7 @@ export function OverviewPage() {
               <button
                 type="button"
                 onClick={openWalletSheet}
-                className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
               >
                 Connect wallet
               </button>
@@ -224,7 +224,7 @@ export function OverviewPage() {
                           <td className="py-2.5 pr-3 tabular-nums text-fg-secondary">
                             {shortenAddress(tx.channelId, 6, 5)}
                           </td>
-                          <td className="py-2.5 pr-3 tabular-nums text-fg">
+                          <td className="whitespace-nowrap py-2.5 pr-3 tabular-nums text-fg">
                             {formatAssetAmount(
                               tx.amountUnits,
                               tx.assetCode,
@@ -239,7 +239,8 @@ export function OverviewPage() {
                               onClick={(e) => e.stopPropagation()}
                               className="inline-flex items-center gap-1 tabular-nums text-fg-secondary group-hover:text-fg"
                             >
-                              {tx.txHash.slice(0, 10)}…
+                              <span className="max-sm:hidden">{tx.txHash.slice(0, 10)}…</span>
+                              <span className="sm:hidden">View</span>
                               <ArrowUpRight className="h-3.5 w-3.5 text-muted group-hover:text-fg" />
                             </a>
                           </td>
@@ -295,7 +296,7 @@ export function OverviewPage() {
               <button
                 type="button"
                 onClick={openWalletSheet}
-                className="inline-flex h-8 w-full items-center justify-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+                className="btn inline-flex h-8 w-full items-center justify-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
               >
                 Switch wallet
               </button>
@@ -309,7 +310,7 @@ export function OverviewPage() {
               <button
                 type="button"
                 onClick={openWalletSheet}
-                className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
               >
                 Connect channel
               </button>

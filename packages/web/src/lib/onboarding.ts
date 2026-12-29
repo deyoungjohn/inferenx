@@ -2,12 +2,21 @@
 const KEY = "inferenx.onboarding";
 const PROGRESS_KEY = "inferenx.onboarding.progress";
 
+export interface MethodProgress {
+  setupBy?: string;
+  /** The channel ID that was pasted. */
+  pasted?: string;
+  /** The channel on which this way of connecting was seen at work. */
+  doneWith?: string;
+  /** Tokens that the open channel had used before this option was chosen. Those belong to another one. */
+  before?: { channelId: string; tokens: number };
+}
+
 export interface SetupProgress {
   method?: string;
-  setupBy?: string;
   client?: string;
-  /** The channel ID that was pasted, for each network. */
-  pasted?: Partial<Record<"testnet" | "mainnet", string>>;
+  /** What was done for each option, by `method:network`. */
+  steps?: Record<string, MethodProgress>;
 }
 
 function read(): string | null {

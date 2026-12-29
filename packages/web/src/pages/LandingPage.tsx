@@ -201,13 +201,13 @@ export function LandingPage() {
               <Reveal delay={0.35} className="mt-8 flex flex-wrap items-center gap-3.5">
                 <Link
                   to="/app/start"
-                  className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-[14px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                  className="btn inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-[14px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
                 >
                   Set up your first agent
                 </Link>
                 <Link
                   to="/docs"
-                  className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-6 py-3 text-[14px] font-medium text-fg transition-colors hover:bg-surface-2"
+                  className="btn inline-flex items-center gap-2 rounded-full border border-line bg-surface px-6 py-3 text-[14px] font-medium text-fg transition-colors hover:bg-surface-2"
                 >
                   Read Docs
                 </Link>
@@ -270,7 +270,7 @@ export function LandingPage() {
                   href="https://github.com/deyoungjohn/inferenx"
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-8 inline-flex items-center justify-center rounded-full bg-white px-7 py-3 text-[14.5px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                  className="btn mt-8 inline-flex items-center justify-center rounded-full bg-white px-7 py-3 text-[14.5px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
                 >
                   deyoungjohn/inferenx
                 </a>
@@ -293,7 +293,7 @@ export function LandingPage() {
                     </p>
                     <Link
                       to="/docs/agents/overview"
-                      className="mt-3 inline-flex items-center rounded-full bg-[#26282d]/90 px-4 py-1.5 text-[13.5px] font-medium text-fg transition-colors hover:bg-[#31343b]"
+                      className="btn mt-3 inline-flex items-center rounded-full bg-[#26282d]/90 px-4 py-1.5 text-[13.5px] font-medium text-fg transition-colors hover:bg-[#31343b]"
                     >
                       Connect MCP or CLI
                     </Link>
@@ -359,7 +359,7 @@ export function LandingPage() {
           </RevealGroup>
           <Link
             to="/docs"
-            className="mt-8 inline-flex items-center gap-2 rounded-full bg-white px-6 py-2.5 text-[14px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+            className="btn mt-8 inline-flex items-center gap-2 rounded-full bg-white px-6 py-2.5 text-[14px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
           >
             Read Architecture Docs
           </Link></Reveal>
@@ -381,7 +381,7 @@ export function LandingPage() {
               <h3 className="mb-4 flex h-[30px] items-center justify-center text-center text-[20px] font-semibold tracking-[-0.01em] text-muted">
                 Per-Request x402 Exact &amp; Upto
               </h3>
-              <div className="flex h-[408px] items-center rounded-[16px] border border-line-subtle bg-[#111214] p-7 sm:p-8 md:h-[440px] lg:h-[400px]">
+              <div className="flex min-h-[408px] items-center rounded-[16px] border border-line-subtle bg-[#111214] p-7 sm:p-8 md:min-h-[440px] lg:min-h-[400px]">
                 <RevealGroup as="ul" className="space-y-5 text-[15px] text-muted">
                   {[
                     "Onchain or facilitator settlement on every API call",
@@ -409,7 +409,7 @@ export function LandingPage() {
                   Inferenx
                 </h3>
               </div>
-              <div className="flex h-[408px] items-center rounded-[16px] border border-line bg-[#141517] p-7 sm:p-8 md:h-[440px] lg:h-[400px]">
+              <div className="flex min-h-[408px] items-center rounded-[16px] border border-line bg-[#141517] p-7 sm:p-8 md:min-h-[440px] lg:min-h-[400px]">
                 <RevealGroup as="ul" className="space-y-5 text-[15px] font-medium text-fg">
                   {[
                     "1 channel open funds hundreds of calls with zero per-request settlement",
@@ -593,7 +593,7 @@ export function LandingPage() {
                 ).map((row) => (
                   <div
                     key={row.label}
-                    className="flex items-center justify-between border-b border-line-subtle/60 pb-2.5 last:border-0 last:pb-0"
+                    className="flex items-center justify-between gap-2 border-b border-line-subtle/60 pb-2.5 last:border-0 last:pb-0"
                   >
                     <div>
                       <span className="mr-2 font-mono text-[11px] text-muted">
@@ -722,13 +722,13 @@ export function LandingPage() {
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3.5">
             <Link
               to="/app"
-              className="inline-flex items-center gap-2 rounded-full bg-white px-7 py-3 text-[14.5px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+              className="btn inline-flex items-center gap-2 rounded-full bg-white px-7 py-3 text-[14.5px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
             >
               Open App
             </Link>
             <Link
               to="/docs"
-              className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-7 py-3 text-[14.5px] font-medium text-fg transition-colors hover:bg-surface-2"
+              className="btn inline-flex items-center gap-2 rounded-full border border-line bg-surface px-7 py-3 text-[14.5px] font-medium text-fg transition-colors hover:bg-surface-2"
             >
               Read Quickstart
             </Link>

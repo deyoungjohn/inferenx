@@ -301,7 +301,7 @@ const checks: Array<Check<Live>> = [
   {
     id: "F07",
     area: "CLI",
-    title: "`stellar checkout` pays for an answer with one command and closes the channel",
+    title: "`stellar inferenx checkout` pays for an answer with one command and closes the channel",
     run: async (live) => {
       const body = JSON.stringify({ model: live.model, stream: true, max_tokens: 400, messages: [{ role: "user", content: "Say hello." }] });
       const output = await live.whenModelAnswers(() =>

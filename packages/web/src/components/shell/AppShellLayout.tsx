@@ -1,5 +1,5 @@
 import { AlertTriangle, ExternalLink, X } from "lucide-react";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Outlet } from "react-router-dom";
 import {
   type BrowserSession,
@@ -26,7 +26,7 @@ interface AppShellContextValue {
   gatewayUrl: string;
   activeNetwork: NetworkMode;
   switchNetwork: (next: NetworkMode) => void;
-  refreshHealth: (overrideNetwork?: NetworkMode) => Promise<void>;
+  refreshHealth: () => Promise<void>;
   channelRevision: number;
   bumpChannelRevision: () => void;
 }
@@ -54,20 +54,24 @@ export function AppShellLayout() {
   const [channelRevision, setChannelRevision] = useState(0);
   const bumpChannelRevision = () => setChannelRevision((n) => n + 1);
 
-  async function refreshHealth(overrideNetwork?: NetworkMode) {
-    const net = overrideNetwork ?? activeNetwork;
+  /**
+   * The network as it is now. A page can switch it while this layout is still mounting, as the setup
+   * page does on a first visit, and `activeNetwork` is the old one until the next render.
+   */
+  const currentNetwork = useRef(activeNetwork);
+
+  async function refreshHealth() {
+    const net = currentNetwork.current;
     const url = getGatewayUrl(net);
     setGatewayUrlState(url);
-    try {
-      const h = await fetchGatewayHealth(url);
-      setHealth(h);
-    } catch {
-      setHealth(null);
-    }
+    const h = await fetchGatewayHealth(url).catch(() => null);
+    // The answer of a gateway that was left in the meantime says nothing about the new one.
+    if (currentNetwork.current === net) setHealth(h);
   }
 
   function switchNetwork(next: NetworkMode) {
-    if (next === activeNetwork) return;
+    if (next === currentNetwork.current) return;
+    currentNetwork.current = next;
     setActiveNetwork(next);
     setActiveNetworkState(next);
     setSessionState(loadBrowserSession(next));
@@ -75,13 +79,11 @@ export function AppShellLayout() {
     setPrepaidAssetCode(null);
     setPrepaidChannelStatus(null);
     setHealth(null);
-    const nextUrl = getGatewayUrl(next);
-    setGatewayUrlState(nextUrl);
-    void refreshHealth(next);
+    void refreshHealth();
   }
 
   useEffect(() => {
-    void refreshHealth(activeNetwork);
+    void refreshHealth();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -107,7 +109,7 @@ export function AppShellLayout() {
 
   function setSession(next: BrowserSession | null) {
     setSessionState(next);
-    saveBrowserSession(next, activeNetwork);
+    saveBrowserSession(next, currentNetwork.current);
     setChannelRevision((n) => n + 1);
   }
 
@@ -145,7 +147,7 @@ export function AppShellLayout() {
           onSwitchNetwork={switchNetwork}
           onOpenWalletSheet={() => setWalletOpen(true)}
         />
-        <div className="flex min-w-0 flex-1 flex-col md:py-2 md:pr-2">
+        <div className="flex min-h-dvh min-w-0 flex-1 flex-col md:min-h-0 md:py-2 md:pr-2">
           <MobileNav
             session={session}
             network={activeNetwork}
@@ -159,7 +161,7 @@ export function AppShellLayout() {
           <main className="mx-auto w-full min-w-0 max-w-[1240px] flex-1 px-4 py-5 sm:px-6 md:px-8 md:py-7">
             {/* Compact Dismissible Contract Safety Banner */}
             {!bannerDismissed && (
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-control bg-well/90 px-3.5 py-2 text-[12px] text-fg-secondary">
+              <div className="relative mb-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-control bg-well/90 px-3.5 py-2 text-[12px] text-fg-secondary">
                 <div className="flex items-center gap-2">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />
                   <span>
@@ -168,7 +170,7 @@ export function AppShellLayout() {
                       : "Testnet mode — only free models are enabled."}
                   </span>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 max-sm:pl-[22px]">
                   <a
                     href={`${explorerPrefix}/contract/${factoryId}`}
                     target="_blank"
@@ -182,7 +184,7 @@ export function AppShellLayout() {
                     type="button"
                     onClick={() => setBannerDismissed(true)}
                     aria-label="Dismiss notice"
-                    className="text-muted transition-colors hover:text-fg"
+                    className="text-muted transition-colors hover:text-fg max-sm:absolute max-sm:right-1 max-sm:top-0.5 max-sm:p-2"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>

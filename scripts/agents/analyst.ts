@@ -23,8 +23,8 @@ const HORIZON = "https://horizon.stellar.org";
 const USDC = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 const PAYMENTS = 100_000;
 const MAX_STEPS = 16;
-/** A model that is not done by then hands over to the next one in the list. */
-const HAND_OVER_AFTER = 8;
+/** A model that wasted this many steps hands over to the next one in the list. */
+const HAND_OVER_AFTER = 3;
 /** More than the agent may spend, so that its limits are what stops it and not an empty wallet. */
 const WALLET_UNITS = (DEPOSIT_UNITS * 5n) / 2n;
 
@@ -43,25 +43,14 @@ async function horizon(path: string): Promise<any> {
   }
 }
 
-/** Plain arithmetic only: numbers, + - * / and brackets. */
-function calculate(input: string): string {
-  const expression = input.replace(/(\d),(?=\d{3})/g, "$1");
-  if (!/^[\d\s.+\-*/()eE]{1,200}$/.test(expression) || /[eE](?![-+]?\d)|\*\*|\/\//.test(expression)) {
-    return "Only numbers and + - * / ( ) are allowed.";
-  }
-  try {
-    const value = Number(new Function(`"use strict"; return (${expression});`)());
-    return Number.isFinite(value) ? String(value) : "That has no finite result.";
-  } catch {
-    return "That expression is not valid.";
-  }
-}
-
-const TOOLS = `ledger        {}                     the newest Stellar ledger
-fees          {}                     what recent transactions paid, in stroops (1 XLM = 10,000,000 stroops)
-xlm_price     {}                     the best bid for 1 XLM in USDC on the Stellar exchange
-calculate     {"expression": "..."}  arithmetic with + - * / ( )
-publish       {"markdown": "..."}    hand in the finished briefing`;
+/** What the agent can look up, in the order in which it makes sense. */
+const SOURCES = {
+  ledger: "the newest Stellar ledger",
+  fees: "what recent transactions paid, in stroops (1 XLM = 10,000,000 stroops)",
+  xlm_price: "the best bid for 1 XLM in USDC on the Stellar exchange",
+  total_cost: `the fees of ${PAYMENTS} payments in XLM and in USDC, from the fee and the price above`,
+} as const;
+type Source = keyof typeof SOURCES;
 
 /**
  * Reads the first JSON object of a reply. Small models put text or more objects around it, break lines
@@ -93,24 +82,32 @@ export function parseAction(text: string): { tool: string; args: Record<string, 
   }
 }
 
-/** The named argument, or the only text there is if the model gave it another name. */
-const textArgument = (args: Record<string, unknown>, name: string) =>
-  String(args[name] ?? Object.values(args).find((value) => typeof value === "string") ?? "");
+/** The briefing in a reply: plain Markdown, or the text of a JSON object if the model still sends one. */
+export function readBriefing(answer: string): string {
+  const args = parseAction(answer)?.args ?? {};
+  const text = Object.values(args).find((value): value is string => typeof value === "string" && value.length > 100) ?? answer;
+  return text.trim().replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n?```$/, "$1").trim();
+}
+
+const totalCost = (feeStroops: number, price: number) => {
+  const inXlm = (PAYMENTS * feeStroops) / 1e7;
+  return { inXlm, inUsdc: inXlm * price };
+};
 
 /** Compares the numbers in the briefing with the data that was served. Returns what is wrong. */
 function review(markdown: string, facts: Facts): string[] {
   const { ledger, feeStroops, price } = facts;
-  if (!ledger || !feeStroops || !price) return ["Fetch ledger, fees and xlm_price first."];
+  if (!ledger || !feeStroops || !price) return ["The data is not complete."];
   const numbers = (markdown.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => Number(n.replace(/,/g, "")));
   const has = (value: number, tolerance: number) => numbers.some((n) => Math.abs(n - value) <= value * tolerance);
-  const costXlm = (PAYMENTS * feeStroops) / 1e7;
+  const { inXlm, inUsdc } = totalCost(feeStroops, price);
   const wrong: string[] = [];
   if (!has(ledger, 0)) wrong.push(`It must name the ledger it is based on (${ledger}).`);
   if (!has(price, 0.005)) wrong.push(`It must state the XLM price in USDC (${price}).`);
-  if (!has(costXlm, 0.01)) wrong.push(`The fees for ${PAYMENTS} payments in XLM are missing or wrong. Formula: ${PAYMENTS} * fee / 10000000.`);
-  if (!has(costXlm * price, 0.02)) wrong.push("The same fees in USDC are missing or wrong. Formula: XLM amount * price. Give at least 4 decimals.");
+  if (!has(inXlm, 0.01)) wrong.push(`It must state the total fees in XLM (${inXlm}).`);
+  if (!has(inUsdc, 0.02)) wrong.push(`It must state the total fees in USDC (${inUsdc.toFixed(4)}).`);
   const words = markdown.trim().split(/\s+/).length;
-  if (words < 60) wrong.push(`It has ${words} words and needs at least 80. Explain what each number means and why you recommend that amount.`);
+  if (words < 60) wrong.push(`It has ${words} words and needs at least 60. Explain what each number means and why you recommend that amount.`);
   return wrong;
 }
 
@@ -202,75 +199,91 @@ export async function analyst(run: Run, out: string): Promise<void> {
     run.prove("The agent connected over MCP", `${tools.length} tools: ${tools.map((t: { name: string }) => t.name.replace("inferenx_", "")).join(", ")}`);
 
     const facts: Facts = {};
-    const log: string[] = [];
     /** Each source is read once, so that its number cannot change while the agent writes about it. */
-    const served = new Map<string, string>();
-    let briefing: string | undefined;
-    for (let step = 1; step <= MAX_STEPS && !briefing; step += 1) {
-      const answer = await run.withModel(async (model) => {
-        const r = await call("inferenx_chat", {
-          model,
-          maxTokens: 4000,
-          maxCostUnits: "2000000",
-          systemPrompt: `You are a treasury analyst who uses tools. Reply with exactly one JSON object and nothing else: {"tool": "<name>", "args": {...}}\n\nTools:\n${TOOLS}\n\nNever invent a number. Fetch the data, calculate, then publish.`,
-          prompt: `Task: write a briefing of 80 to 200 words in Markdown, with a title, for a company that will send ${PAYMENTS.toLocaleString("en")} payments on Stellar. State the ledger number the data is from, the typical (p50) fee per payment in stroops, the XLM price in USDC, the total fees in XLM and in USDC (4 decimals), and recommend how much XLM to hold.\n\nWhat you did so far:\n${log.join("\n") || "nothing yet"}\n\nYour next JSON object:`,
-        });
+    const served = new Map<Source, string>();
+    const look: Record<Source, () => Promise<string>> = {
+      ledger: async () => {
+        const l = (await horizon("/ledgers?order=desc&limit=1"))._embedded.records[0];
+        facts.ledger = Number(l.sequence);
+        return `ledger ${l.sequence}, closed ${l.closed_at}, ${l.successful_transaction_count} transactions`;
+      },
+      fees: async () => {
+        const f = await horizon("/fee_stats");
+        facts.feeStroops = Number(f.fee_charged.p50);
+        return `typical fee (p50) ${f.fee_charged.p50} stroops, high fee (p95) ${f.fee_charged.p95} stroops, minimum ${f.last_ledger_base_fee} stroops`;
+      },
+      xlm_price: async () => {
+        const b = await horizon(
+          `/order_book?selling_asset_type=native&buying_asset_type=credit_alphanum4&buying_asset_code=USDC&buying_asset_issuer=${USDC}&limit=1`,
+        );
+        facts.price = Number(b.bids[0].price);
+        return `best bid ${b.bids[0].price} USDC per XLM`;
+      },
+      total_cost: async () => {
+        if (!facts.feeStroops || !facts.price) return "It needs fees and xlm_price first.";
+        const { inXlm, inUsdc } = totalCost(facts.feeStroops, facts.price);
+        return `${PAYMENTS} payments x ${facts.feeStroops} stroops = ${inXlm} XLM = ${inUsdc.toFixed(4)} USDC`;
+      },
+    };
+    const ask = (systemPrompt: string, prompt: string, first: number) =>
+      run.withModel(async (model) => {
+        const r = await call("inferenx_chat", { model, maxTokens: 4000, maxCostUnits: "2000000", systemPrompt, prompt });
         if (r.receipt) {
           account(r.receipt, r.receiptVerified);
           run.paid(BigInt(r.receipt.costUnits), `${r.receipt.promptTokens}+${r.receipt.completionTokens} tokens · receipt verified`);
         }
         if (!String(r.content).trim()) throw new Error("empty answer");
         return String(r.content);
-      }, step > HAND_OVER_AFTER ? 1 : 0);
-      const action = parseAction(answer);
-      if (!action) {
-        log.push("- Your last reply was not one valid JSON object. Escape line breaks in strings as \\n.");
-        run.result(`The reply was not valid JSON. Asking again. It began with: ${answer.slice(0, 120)}`, false);
+      }, first);
+
+    // Two kinds of steps, so that a small model does one thing at a time: look something up, then write.
+    let briefing: string | undefined;
+    let remarks = "";
+    let wasted = 0;
+    for (let step = 1; step <= MAX_STEPS && !briefing; step += 1) {
+      const known = [...served].map(([name, value]) => `- ${name}: ${value}`).join("\n");
+      const missing = (Object.keys(SOURCES) as Source[]).filter((name) => !served.has(name));
+      const model = Math.floor(wasted / HAND_OVER_AFTER);
+
+      if (missing.length > 0) {
+        const answer = await ask(
+          'You are a treasury analyst who collects data with tools. Reply with exactly one JSON object and nothing else: {"tool": "<name>"}',
+          `Goal: find out what ${PAYMENTS.toLocaleString("en")} payments on Stellar cost.\n\nYou know:\n${known || "nothing yet"}\n\nTools you have not used yet:\n${missing.map((name) => `- ${name}: ${SOURCES[name]}`).join("\n")}\n\nYour next JSON object:`,
+          model,
+        );
+        const wanted = parseAction(answer)?.tool ?? missing.find((name) => answer.trim().replace(/[`"'.]/g, "") === name);
+        const source = missing.find((name) => name === wanted);
+        if (!source) {
+          wasted += 1;
+          run.result(`That is not one of the tools it still needs. Asking again. The reply began with: ${answer.slice(0, 120)}`, false);
+          continue;
+        }
+        run.act(source);
+        const seen = await look[source]();
+        const ready = !seen.startsWith("It needs");
+        if (ready) served.set(source, seen);
+        else wasted += 1;
+        run.result(seen, ready);
         continue;
       }
-      let seen = served.get(action.tool);
-      const expression = action.tool === "calculate" ? textArgument(action.args, "expression") : "";
-      if (seen === undefined) switch (action.tool) {
-        case "ledger": {
-          const l = (await horizon("/ledgers?order=desc&limit=1"))._embedded.records[0];
-          facts.ledger = Number(l.sequence);
-          seen = `ledger ${l.sequence}, closed ${l.closed_at}, ${l.successful_transaction_count} transactions`;
-          break;
-        }
-        case "fees": {
-          const f = await horizon("/fee_stats");
-          facts.feeStroops = Number(f.fee_charged.p50);
-          seen = `p50 ${f.fee_charged.p50} stroops, p95 ${f.fee_charged.p95} stroops, minimum ${f.last_ledger_base_fee} stroops`;
-          break;
-        }
-        case "xlm_price": {
-          const b = await horizon(
-            `/order_book?selling_asset_type=native&buying_asset_type=credit_alphanum4&buying_asset_code=USDC&buying_asset_issuer=${USDC}&limit=1`,
-          );
-          facts.price = Number(b.bids[0].price);
-          seen = `best bid ${b.bids[0].price} USDC per XLM`;
-          break;
-        }
-        case "calculate":
-          seen = calculate(expression);
-          break;
-        case "publish": {
-          const markdown = textArgument(action.args, "markdown");
-          const wrong = review(markdown, facts);
-          if (wrong.length === 0) briefing = markdown;
-          seen = wrong.length ? `rejected by the reviewer: ${wrong.join(" ")}` : "accepted: every number matches the data";
-          // Without its own draft, a model writes the same one again.
-          if (wrong.length) log.push(`- Your draft was:\n"""\n${markdown.slice(0, 2_500)}\n"""\nKeep what is good, change what the reviewer asks for, and publish it again.`);
-          break;
-        }
-        default:
-          seen = "there is no such tool";
+
+      const draft = readBriefing(
+        await ask(
+          "You are a treasury analyst. Reply with the finished briefing in Markdown and nothing else. Use only the numbers you are given, and copy them exactly.",
+          `Write a briefing for a company that will send ${PAYMENTS.toLocaleString("en")} payments on Stellar. Use 100 to 200 words, with a title.\n\nThe data:\n${known}\n\nInclude:\n1. the ledger number that the data is from\n2. the typical fee per payment, in stroops\n3. the price of XLM in USDC\n4. the total fees in XLM, and in USDC\n5. how much XLM you recommend to hold, and why${remarks}`,
+          model,
+        ),
+      );
+      run.act("publish");
+      const wrong = review(draft, facts);
+      if (wrong.length === 0) {
+        briefing = draft;
+        run.result("accepted: every number matches the data");
+      } else {
+        wasted += 1;
+        run.result(`rejected by the reviewer: ${wrong.join(" ")}`, false);
+        remarks = `\n\nYour last draft was rejected:\n"""\n${draft.slice(0, 2_500)}\n"""\nKeep what is good and change this:\n${wrong.map((w) => `- ${w}`).join("\n")}`;
       }
-      if (["ledger", "fees", "xlm_price"].includes(action.tool)) served.set(action.tool, seen);
-      const shown = `${action.tool} ${expression}`.trim();
-      run.act(shown);
-      run.result(seen, !/^(rejected|there is no|Only|That)/.test(seen));
-      log.push(`- ${shown} -> ${seen}`);
     }
     if (!briefing) throw new Error(`The Analyst did not finish its briefing in ${MAX_STEPS} steps.`);
     writeFileSync(join(out, "briefing.md"), `${briefing.trim()}\n`);

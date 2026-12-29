@@ -62,7 +62,7 @@ async function main(): Promise<number> {
   const started = Date.now();
   const run = new Run({
     network,
-    models: values.has("--model") ? [values.get("--model")!] : network === "mainnet" ? ["openai/gpt-4o-mini", "openai/gpt-4o"] : TESTNET_MODELS,
+    models: values.has("--model") ? [values.get("--model")!] : network === "mainnet" ? ["openai/gpt-4.1-mini", "openai/gpt-4.1", "openai/gpt-4o"] : TESTNET_MODELS,
     gatewayUrl: values.get("--gateway"),
     returnTo,
     askForFunds: network === "mainnet" || flags.has("--ask-for-funds") || flags.has("--collect"),

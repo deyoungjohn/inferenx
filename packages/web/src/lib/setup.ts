@@ -127,7 +127,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: deyoungjohn/inferenx/.github/actions/inferenx-run@v0.1.16
+      - uses: deyoungjohn/inferenx/.github/actions/inferenx-run@v0.1.17
         with:
           agent-token: \${{ secrets.INFERENX_AGENT_TOKEN }}
           mode: pr-review

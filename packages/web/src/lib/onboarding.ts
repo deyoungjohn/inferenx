@@ -1,5 +1,14 @@
-/** Remembers in this browser whether the visitor has seen the setup page. Holds nothing else. */
+/** Remembers in this browser how far the visitor is on the setup page. Holds choices and channel IDs, never a key. */
 const KEY = "inferenx.onboarding";
+const PROGRESS_KEY = "inferenx.onboarding.progress";
+
+export interface SetupProgress {
+  method?: string;
+  setupBy?: string;
+  client?: string;
+  /** The channel ID that was pasted, for each network. */
+  pasted?: Partial<Record<"testnet" | "mainnet", string>>;
+}
 
 function read(): string | null {
   try {
@@ -23,4 +32,21 @@ export function startOnboarding(): boolean {
     // ignore storage errors
   }
   return true;
+}
+
+export function loadSetupProgress(): SetupProgress {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? "{}");
+    return saved && typeof saved === "object" ? (saved as SetupProgress) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveSetupProgress(change: SetupProgress): void {
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ ...loadSetupProgress(), ...change }));
+  } catch {
+    // ignore storage errors
+  }
 }

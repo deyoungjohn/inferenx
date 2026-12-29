@@ -21,7 +21,7 @@ npx -y @inferenx/cli open --network mainnet --asset USDC --deposit 0.50 --sponso
 
 On Mainnet, set `INFERENX_FUNDER_SECRET` to the account that pays.
 
-The channel is saved as the active one. A channel that was saved before is kept in a backup file next to it, and the command prints where.
+The channel is saved as the active one. A channel that was saved before is kept in a backup file next to it. [`sessions`](#sessions) switches back to it.
 
 ## Status
 
@@ -60,3 +60,23 @@ npx -y @inferenx/cli register
 ```
 
 Tells the gateway about a channel that it missed, for example because your connection broke after the deposit.
+
+## Sessions
+
+The keys of your channels are saved on your computer. One session is active. The others are backups.
+
+```bash Terminal
+npx -y @inferenx/cli sessions
+npx -y @inferenx/cli sessions backup
+npx -y @inferenx/cli sessions restore CBLRSQTB
+npx -y @inferenx/cli sessions delete CBLRSQTB
+```
+
+| Command | What it does |
+| :--- | :--- |
+| `sessions` | Lists every saved channel with its state and balance. `--offline` does not ask the gateway |
+| `sessions backup` | Copies the active session to a backup file |
+| `sessions restore <channel>` | Makes a backup the active session. The active one becomes a backup |
+| `sessions delete <channel>` | Deletes the keys of a closed channel. Needs `--force` for any other |
+
+`<channel>` is the start of the channel ID or the path of a backup file. Keys are never printed. A backup file can spend from its channel, so keep it private.

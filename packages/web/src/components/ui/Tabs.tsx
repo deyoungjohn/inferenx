@@ -132,7 +132,7 @@ export function Tabs<T extends string>({
           ref={viewportRef}
           layoutScroll
           onScroll={measure}
-          className="no-scrollbar overflow-x-auto"
+          className="overflow-x-auto"
           style={edges.left || edges.right ? { maskImage: mask } : undefined}
         >
           <div

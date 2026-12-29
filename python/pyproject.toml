@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "inferenx"
-version = "0.1.16"
+version = "0.1.17"
 description = "Drop-in httpx transport for pay-per-token AI inference over Stellar Soroban MPP payment channels (OpenAI SDK, LangChain, LangGraph)."
 readme = "README.md"
 license = { text = "MIT" }

@@ -21,6 +21,9 @@ interface MorphSelectProps {
   emptyLabel?: string;
   searchable?: boolean;
   searchPlaceholder?: string;
+  disabled?: boolean;
+  /** Names the field for screen readers. */
+  label?: string;
   className?: string;
 }
 
@@ -36,6 +39,8 @@ export function MorphSelect({
   emptyLabel = "No models available",
   searchable = false,
   searchPlaceholder = "Search…",
+  disabled,
+  label,
   className,
 }: MorphSelectProps) {
   const [open, setOpen] = useState(false);
@@ -125,12 +130,14 @@ export function MorphSelect({
       <button
         type="button"
         role="combobox"
+        aria-label={label}
+        disabled={disabled}
         aria-expanded={open}
         aria-haspopup="listbox"
         onClick={() => setOpen((p) => !p)}
         onKeyDown={handleKeyDown}
         className={cn(
-          "flex w-full items-center justify-between gap-3 border bg-well px-3.5 py-2.5 text-left transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          "flex w-full items-center justify-between gap-3 border bg-well px-3.5 py-2.5 text-left transition-all disabled:opacity-60 duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]",
           open
             ? "rounded-[16px] border-line bg-surface ring-1 ring-white/[0.08]"
             : "rounded-[12px] border-line-subtle hover:border-line",
@@ -166,8 +173,9 @@ export function MorphSelect({
 
       {/* Floating dropdown menu (position: absolute — zero layout shift) */}
       <div
+        inert={!open}
         className={cn(
-          "absolute top-full right-0 left-0 z-40 mt-2 origin-top overflow-hidden rounded-[18px] border border-line bg-[#141518]/98 backdrop-blur-xl",
+          "absolute top-full right-0 left-0 z-40 mt-2 origin-top overflow-hidden rounded-[18px] border border-line bg-[#141518]",
           "shadow-[0_24px_60px_rgba(0,0,0,0.78)] ring-1 ring-white/[0.06]",
           "transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
           open
@@ -192,7 +200,7 @@ export function MorphSelect({
             </div>
           </div>
         )}
-        <ul role="listbox" className="no-scrollbar max-h-72 overflow-y-auto p-1.5">
+        <ul role="listbox" className="max-h-[330px] overflow-y-auto p-1.5">
           {pageOptions.length === 0 ? (
             <li className="px-3 py-4 text-center text-[12px] text-muted">{emptyLabel}</li>
           ) : (

@@ -11,6 +11,7 @@ npx -y @inferenx/cli close                               # pays the exact bill, 
 - `inferenx proxy --port 4020` gives Cline, Aider, OpenCode, n8n, Open WebUI and CrewAI an OpenAI-compatible endpoint.
 - `inferenx checkout <url>` pays any Stellar x402 or MPP endpoint.
 - `inferenx agent run "<goal>"` runs a tool-using agent within a spending limit.
+- `inferenx sessions` lists your saved channels. `sessions backup`, `restore` and `delete` manage their keys.
 - `inferenx help` lists everything.
 
 On Mainnet, pass `--network mainnet` and set `INFERENX_FUNDER_SECRET`. The payment channel contract is experimental and unaudited, so keep deposits small.

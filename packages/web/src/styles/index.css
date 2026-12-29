@@ -245,8 +245,9 @@
   .scrollbar-on-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }
   .scrollbar-on-scroll[data-scrolling] { scrollbar-color: var(--slate-7) transparent; }
 }
-.no-scrollbar { scrollbar-width: none; }
-.no-scrollbar::-webkit-scrollbar { display: none; }
+/* Only the page itself has a scroll bar. Everything inside it scrolls without one. */
+body *:not(.scrollbar-on-scroll) { scrollbar-width: none; }
+body *:not(.scrollbar-on-scroll)::-webkit-scrollbar { display: none; }
 
 /* Landing page: slow, endless motion. Everything else moves once, when it is scrolled into view. */
 @keyframes spin-slow { to { transform: rotate(360deg); } }

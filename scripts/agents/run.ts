@@ -296,6 +296,9 @@ export class Run {
           for (let attempt = 1; ; attempt += 1) {
             try {
               await this.client.closeChannel(channel.id, key);
+              // The agent stopped before it got here, but its answers were paid for.
+              const { billedUnits } = (await this.client.getChannelStatus(channel.id).catch(() => ({}))) as { billedUnits?: string };
+              if (billedUnits) await this.paidOnChain(channel.id, BigInt(billedUnits)).catch(() => 0n);
               break;
             } catch (err) {
               if (attempt >= 20 || !errorText(err).includes("STREAM_IN_FLIGHT")) throw err;

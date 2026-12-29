@@ -87,7 +87,8 @@ function runInSandbox(dir: string, file: string): { ok: boolean; output: string 
   const permission = process.allowedNodeEnvironmentFlags.has("--permission") ? "--permission" : "--experimental-permission";
   const run = spawnSync(process.execPath, ["--no-warnings", permission, `--allow-fs-read=${dir}`, join(dir, file)], {
     cwd: dir,
-    env: {},
+    // In a zone east of Greenwich, the usual `new Date(y, m, d).toISOString()` is a day early, and right code fails.
+    env: { TZ: "UTC" },
     encoding: "utf8",
     timeout: 10_000,
   });
@@ -170,7 +171,7 @@ export async function engineer(run: Run, out: string): Promise<void> {
     {
       role: "system",
       content:
-        "You are a careful software engineer. Work with the tools only. Read the README, the code and the tests first, then run the tests, then fix every bug in billing.mjs and run the tests again. Repeat until all pass. Follow the README, not only the tests. billing.mjs is a plain ES module without imports. Do not ask questions.",
+        "You are a careful software engineer. Work with the tools only. Read the README, the code and the tests first, then run the tests, then fix every bug in billing.mjs and run the tests again. Repeat until all pass. You can call several tools in one reply. Follow the README, not only the tests. billing.mjs is a plain ES module without imports. Do not ask questions.",
     },
     { role: "user", content: "The billing library is broken and customers get wrong invoices. Fix it." },
   ];

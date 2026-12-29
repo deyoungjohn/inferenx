@@ -33,7 +33,7 @@ To skip the question, set `INFERENX_FUNDER_SECRET` to a funded key. It is used o
 ## Good to know
 
 - The model's code runs in a separate Node process that can read only the project folder. It cannot write files, start programs or see your environment, and code that uses modules or global objects is refused.
-- If a model is not done halfway, the next one takes over. On Mainnet that is `gpt-4o` after `gpt-4o-mini`.
+- If a model gets stuck, the next one takes over. On Mainnet that is `gpt-4.1` after `gpt-4.1-mini`.
 - `run.log` in the output folder has everything that was printed.
 - Free Testnet models are sometimes busy. The agents then try two others.
 - Models differ from run to run, so the number of steps and the cost do too.

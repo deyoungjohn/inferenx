@@ -20,6 +20,7 @@ import {
   signCommitmentBrowser,
   verifyReceiptBrowser,
 } from "../../lib/gateway";
+import { parseBody, plainError } from "../../lib/errors";
 import {
   FALLBACK_FREE_MODELS,
   type OpenRouterModel,
@@ -361,7 +362,7 @@ export function PlaygroundPage() {
             if (!commitRes.ok) {
               const commitErr = await commitRes.text().catch(() => "");
               pushLog("ERROR", `Initial commit rejected (${commitRes.status}): ${commitErr}`);
-              setError(`Channel commitment rejected (${commitRes.status}): ${commitErr}`);
+              setError(plainError(commitRes.status, parseBody(commitErr), "The gateway did not accept the payment signature."));
               return;
             }
             lastSignedUnits = reqUnits;
@@ -420,7 +421,7 @@ export function PlaygroundPage() {
           if (errText && errText.length < 180) cleanMsg = errText;
         }
         pushLog("ERROR", `HTTP ${res.status}: ${cleanMsg}`);
-        setError(cleanMsg);
+        setError(plainError(res.status, parseBody(errText), "The gateway could not answer."));
         return;
       }
 
@@ -530,22 +531,26 @@ export function PlaygroundPage() {
 
           if (currentEvent === "error") {
             let msg = "Upstream provider returned an error while streaming.";
+            let shown = "The model stopped before it was done. Try again, or choose another model.";
             try {
               const eObj = JSON.parse(dataStr) as { message?: string; error?: string };
               if (eObj.message) {
                 if (eObj.message.includes("(429)")) {
                   msg = "This free model is temporarily rate-limited upstream (HTTP 429). Try another model or Free Models Router.";
+                  shown = "This free model is busy right now. Try again, or choose another model.";
                 } else if (eObj.message.includes("(503)")) {
                   msg = "This model is temporarily experiencing high demand upstream (HTTP 503). Please retry or pick another model.";
+                  shown = "This model is in high demand right now. Try again, or choose another model.";
                 } else {
                   msg = eObj.message;
+                  shown = plainError(502, eObj, "The model stopped before it was done.");
                 }
               }
             } catch {
               if (dataStr && dataStr.length < 200) msg = dataStr;
             }
             pushLog("ERROR", msg);
-            setError(msg);
+            setError(shown);
             continue;
           }
 
@@ -673,7 +678,7 @@ export function PlaygroundPage() {
                 rows={4}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                className="w-full rounded-control border border-line bg-well px-3.5 py-2.5 text-[13px] text-fg focus:border-line focus:outline-none"
+                className="w-full rounded-control border border-field bg-well px-3.5 py-2.5 text-[13px] text-fg focus:border-fg focus:outline-none"
               />
             </div>
 
@@ -695,7 +700,7 @@ export function PlaygroundPage() {
               </button>
             </div>
 
-            {/* Clean HTTP 402 Payment Required Card */}
+            {/* Payment required */}
             {paymentRequired && (
               <div className="rounded-[16px] border border-line bg-well p-4 shadow-card">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -704,14 +709,9 @@ export function PlaygroundPage() {
                       <Wallet className="h-4 w-4" />
                     </span>
                     <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-[14px] font-semibold text-fg">
-                          Payment Channel Required
-                        </h3>
-                        <span className="rounded-full border border-[var(--amber-7)] bg-[var(--amber-3)] px-2 py-0.5 text-[10px] font-medium text-warning">
-                          HTTP 402
-                        </span>
-                      </div>
+                      <h3 className="text-[14px] font-semibold text-fg">
+                        Payment Channel Required
+                      </h3>
                       <p className="mt-1 text-[12.5px] leading-relaxed text-fg-secondary">
                         {paymentRequired.reason}
                       </p>
@@ -746,12 +746,22 @@ export function PlaygroundPage() {
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
                   <span className="leading-relaxed">{error}</span>
                 </div>
-                <Link
-                  to="/app/settings"
-                  className="shrink-0 rounded-full border border-[var(--red-7)] bg-surface px-3 py-1 text-[11px] font-medium text-fg transition-colors hover:bg-surface-2"
-                >
-                  Open Settings
-                </Link>
+                <div className="btn-row flex gap-2">
+                  <button
+                    type="button"
+                    disabled={streaming || !prompt.trim()}
+                    onClick={() => void handleSend()}
+                    className="btn inline-flex shrink-0 items-center rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    Try again
+                  </button>
+                  <Link
+                    to="/app/settings"
+                    className="btn inline-flex shrink-0 items-center rounded-full border border-[var(--red-7)] bg-surface px-3 py-1 text-[11px] font-medium text-fg transition-colors hover:bg-surface-2"
+                  >
+                    Open Settings
+                  </Link>
+                </div>
               </div>
             )}
 
@@ -825,13 +835,13 @@ export function PlaygroundPage() {
                 )}
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <div className="rounded-control border border-line-subtle bg-well p-2.5">
-                    <p className="text-[10px] uppercase text-muted">Tokens</p>
+                    <p className="text-[11px] text-muted">Tokens</p>
                     <p className="mt-0.5 tabular-nums text-fg">
                       {(receipt.promptTokens ?? 0) + (receipt.completionTokens ?? 0)}
                     </p>
                   </div>
                   <div className="rounded-control border border-line-subtle bg-well p-2.5">
-                    <p className="text-[10px] uppercase text-muted">Turn Cost</p>
+                    <p className="text-[11px] text-muted">Turn cost</p>
                     <p className="mt-0.5 tabular-nums text-link">
                       {formatWireCost(receipt.costUnits)}
                     </p>

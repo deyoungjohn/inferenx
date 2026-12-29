@@ -553,7 +553,7 @@ export function WalletSheet({
             aria-expanded={advancedOpen}
             className="flex w-full items-center justify-between gap-2 rounded-control px-1 py-1 text-left transition-colors hover:text-fg"
           >
-            <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
+            <span className="text-[11px] font-medium text-muted">
               Attach existing channel (CLI or SDK)
             </span>
             <ChevronDown
@@ -585,7 +585,7 @@ export function WalletSheet({
                   value={channelInput}
                   onChange={(e) => setChannelInput(e.target.value)}
                   placeholder="CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL"
-                  className="w-full rounded-control border border-line bg-surface px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
+                  className="w-full rounded-control border border-field bg-surface px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
                 />
               </div>
               <div>
@@ -597,7 +597,7 @@ export function WalletSheet({
                   value={commitSecretInput}
                   onChange={(e) => setCommitSecretInput(e.target.value)}
                   placeholder="S…"
-                  className="w-full rounded-control border border-line bg-surface px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-line focus:outline-none"
+                  className="w-full rounded-control border border-field bg-surface px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
                 />
               </div>
               <button
@@ -790,7 +790,7 @@ export function WalletSheet({
                 {step !== "ready" && (
                   <span aria-hidden className="flex gap-1">
                     {(["connect", "open"] as const).map((s) => (
-                      <span key={s} className={cn("h-1.5 rounded-full transition-all duration-300", s === step ? "w-5 bg-white" : "w-1.5 bg-surface-3")} />
+                      <span key={s} className={cn("h-1.5 rounded-full transition-[width,background-color] duration-300", s === step ? "w-5 bg-white" : "w-1.5 bg-surface-3")} />
                     ))}
                   </span>
                 )}

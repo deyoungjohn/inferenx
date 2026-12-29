@@ -20,7 +20,7 @@
   --slate-7: #43484e;
   --slate-8: #5a6169;
   --slate-9: #696e77;
-  --slate-10: #777b84;
+  --slate-10: #9196a0;
   --slate-11: #b0b4ba;
   --slate-12: #edeef0;
 
@@ -34,6 +34,8 @@
   --bg-selected: #282b30;
   --border-default: #26292e;
   --border-secondary: #1e2024;
+  /* The edge of a field has to stand out by 3:1 (WCAG 1.4.11). Cards and dividers do not. */
+  --border-field: var(--slate-9);
 
   /* Functional scales, for status and errors only */
   --green-3: #132d21;
@@ -69,6 +71,7 @@
   --color-well: var(--bg-default);
   --color-line: var(--border-default);
   --color-line-subtle: var(--border-secondary);
+  --color-field: var(--border-field);
 
   --color-fg: var(--slate-12);
   --color-fg-secondary: var(--slate-11);

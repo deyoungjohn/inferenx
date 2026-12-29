@@ -112,7 +112,7 @@ function MeteringBreakdownCard() {
   return (
     <div className="flex w-full max-w-md flex-col gap-3 rounded-[12px] border border-line bg-surface p-5 text-left text-sm text-fg shadow-card">
       <p className="font-mono text-[11px] font-medium text-muted">
-        Live · 1,000 tokens · Claude Sonnet 4
+        Example · 1 million tokens
       </p>
       <dl className="flex flex-col gap-2.5 text-[13px]">
         <div className="flex items-center justify-between gap-3">
@@ -120,25 +120,25 @@ function MeteringBreakdownCard() {
             <span className="size-2 rounded-full bg-fg-secondary" aria-hidden="true" />
             OpenRouter upstream rate
           </dt>
-          <dd className="font-medium tabular-nums text-fg">$0.0030</dd>
+          <dd className="font-medium tabular-nums text-fg">$3.00</dd>
         </div>
         <div className="flex items-center justify-between gap-3">
           <dt className="flex items-center gap-2 text-muted">
             <span className="size-2 rounded-full bg-success" aria-hidden="true" />
             Per-token Soroban gas
           </dt>
-          <dd className="font-medium tabular-nums text-fg">$0.0000</dd>
+          <dd className="font-medium tabular-nums text-fg">$0.00</dd>
         </div>
         <div className="flex items-center justify-between gap-3 text-muted">
           <dt className="flex items-center gap-2">
             <span className="size-2 rounded-full bg-preview" aria-hidden="true" />
-            Inferenx gateway markup
+            Inferenx fee (3%)
           </dt>
-          <dd className="font-medium tabular-nums text-success">0%</dd>
+          <dd className="font-medium tabular-nums text-fg">$0.09</dd>
         </div>
         <div className="mt-1 flex items-center justify-between border-t border-line pt-3 font-medium">
           <dt className="text-fg">Total billed on channel</dt>
-          <dd className="tabular-nums text-success">$0.0030</dd>
+          <dd className="tabular-nums text-success">$3.09</dd>
         </div>
       </dl>
     </div>
@@ -199,7 +199,7 @@ export function TrustShowcase() {
           <GuardTimeline
             reduced={still}
             steps={[
-              { id: "challenge", title: "HTTP 402 challenge verified", state: "done" },
+              { id: "challenge", title: "Payment challenge verified", state: "done" },
               { id: "cap", title: "Voucher above channel cap blocked", state: "failed" },
               { id: "receipt", title: "Signed payment receipt issued", state: "done" },
             ]}

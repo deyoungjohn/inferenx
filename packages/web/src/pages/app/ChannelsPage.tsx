@@ -38,6 +38,9 @@ function formatExitWindow(ledgers: number): string {
   return `${ledgers.toLocaleString()} ledgers`;
 }
 
+/** "OPEN" as "Open". */
+const statusLabel = (status: string) => status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
+
 export function ChannelsPage() {
   const { gatewayUrl, session, health, activeNetwork, openWalletSheet, channelRevision, bumpChannelRevision } = useAppShell();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -160,7 +163,7 @@ export function ChannelsPage() {
       opts.push({
         value: ch.channelId,
         label: shortenAddress(ch.channelId, 8, 6),
-        provider: `${ch.status} · ${assetTag} · Deposited ${formatAssetAmount(ch.depositedUnits, ch.assetCode, ch.network)}`,
+        provider: `${statusLabel(ch.status)} · ${assetTag} · Deposited ${formatAssetAmount(ch.depositedUnits, ch.assetCode, ch.network)}`,
         meta: `${formatAssetAmount(ch.balanceUnits, ch.assetCode, ch.network)} left`,
         badge: ch.status === "CLOSING" ? "Closing" : ch.status === "CLOSED" ? "Closed" : undefined,
       });
@@ -202,12 +205,7 @@ export function ChannelsPage() {
         setWalletChannels(refreshed);
       }
     } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : String(err);
-      if (rawMsg.includes("SETTLE_THRESHOLD_NOT_MET")) {
-        setError("Unsettled balance is below the onchain settlement threshold. Stream more tokens or close the channel to settle.");
-      } else {
-        setError(rawMsg);
-      }
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setActionBusy(null);
     }
@@ -378,7 +376,7 @@ export function ChannelsPage() {
               value={manualInput}
               onChange={(e) => setManualInput(e.target.value)}
               placeholder="Paste any 56-character channel contract ID (C...)"
-              className="flex-1 rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
+              className="flex-1 rounded-control border border-field bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
             />
             <button
               type="submit"
@@ -422,7 +420,7 @@ export function ChannelsPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <KpiCard
               label="State"
-              value={status.status}
+              value={statusLabel(status.status)}
               tone={
                 status.status === "OPEN"
                   ? "success"

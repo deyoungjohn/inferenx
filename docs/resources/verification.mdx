@@ -12,6 +12,8 @@ pnpm run verify --testnet      # everything, on the hosted gateway; funds itself
 pnpm run reproduce             # everything, with your own OpenRouter key and gateway
 ```
 
+On Mainnet, with real money, 372 of 373 checks passed in one run. The last one, about a sound, hit an error at the model's provider and passed the same evening. On Testnet, 397 of 397 passed.
+
 16 suites cover the product at work, the code, every bug we fixed, and attacks on the gateway and the contracts. Real payments on Mainnet, each with its transaction, are in [`MAINNET_PROOFS.md`](https://github.com/deyoungjohn/inferenx/blob/main/MAINNET_PROOFS.md). The recorded runs, with links to their transactions, are in [`scripts/verify/results`](https://github.com/deyoungjohn/inferenx/tree/main/scripts/verify/results).
 
 `pnpm adversarial --before` runs the checks for fixed bugs against the old code, where they must fail. That shows that they test something.

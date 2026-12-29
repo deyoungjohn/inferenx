@@ -10,6 +10,7 @@ export function SettingsPage() {
   const { gatewayUrl, activeNetwork, health, refreshHealth, session, setSession } = useAppShell();
   const [urlInput, setUrlInput] = useState(gatewayUrl);
   const [saved, setSaved] = useState(false);
+  const [cleared, setCleared] = useState<{ session: NonNullable<typeof session>; network: typeof activeNetwork } | null>(null);
 
   useEffect(() => {
     setUrlInput(gatewayUrl);
@@ -43,7 +44,7 @@ export function SettingsPage() {
                     ? "https://api.inferenx.incepture.dev"
                     : "https://testnet-api.inferenx.incepture.dev"
                 }
-                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12.5px] text-fg focus:border-fg focus:outline-none"
+                className="w-full rounded-control border border-field bg-well px-3 py-2 text-[12.5px] text-fg focus:border-fg focus:outline-none"
               />
             </div>
             <div className="flex items-center gap-3">
@@ -87,16 +88,35 @@ export function SettingsPage() {
               </p>
               <button
                 type="button"
-                onClick={() => setSession(null)}
+                onClick={() => {
+                  setCleared({ session, network: activeNetwork });
+                  setSession(null);
+                }}
                 className="btn inline-flex h-8 items-center rounded-full bg-[var(--red-3)] px-4 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821]"
               >
                 Clear stored session
               </button>
             </div>
           ) : (
-            <p className="text-[12.5px] text-muted">
-              No session currently stored in this browser.
-            </p>
+            <div className="space-y-4 text-[12.5px]">
+              <p className="text-muted" role="status">
+                {cleared?.network === activeNetwork
+                  ? "Session cleared. You can undo this until you leave this page."
+                  : "No session currently stored in this browser."}
+              </p>
+              {cleared?.network === activeNetwork && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSession(cleared.session);
+                    setCleared(null);
+                  }}
+                  className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+                >
+                  Undo
+                </button>
+              )}
+            </div>
           )}
         </SectionCard>
 

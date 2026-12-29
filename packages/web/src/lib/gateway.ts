@@ -1,3 +1,4 @@
+import { getJson, plainError } from "./errors";
 import {
   Account,
   Address,
@@ -485,15 +486,11 @@ export function formatBaseUnits(unitsStr: string | bigint): string {
 }
 
 export async function fetchGatewayHealth(baseUrl = getGatewayUrl()): Promise<GatewayHealth> {
-  const res = await fetch(`${baseUrl}/health`);
-  if (!res.ok) throw new Error(`Gateway /health returned ${res.status}`);
-  return (await res.json()) as GatewayHealth;
+  return getJson<GatewayHealth>(`${baseUrl}/health`, "The gateway could not be checked.");
 }
 
 export async function fetchGatewayModels(baseUrl = getGatewayUrl()): Promise<ModelItem[]> {
-  const res = await fetch(`${baseUrl}/v1/models`);
-  if (!res.ok) throw new Error(`Gateway /v1/models returned ${res.status}`);
-  const json = (await res.json()) as { data?: ModelItem[] };
+  const json = await getJson<{ data?: ModelItem[] }>(`${baseUrl}/v1/models`, "The models could not be loaded.");
   return json.data ?? [];
 }
 
@@ -512,18 +509,14 @@ export async function fetchGatewayStats(
   if (scope?.from?.trim()) params.set("from", scope.from.trim());
   if (scope?.channelId?.trim()) params.set("channelId", scope.channelId.trim());
   const qs = params.toString();
-  const res = await fetch(`${baseUrl}/v1/stats${qs ? `?${qs}` : ""}`);
-  if (!res.ok) throw new Error(`Gateway /v1/stats returned ${res.status}`);
-  return (await res.json()) as GatewayStatsResponse;
+  return getJson<GatewayStatsResponse>(`${baseUrl}/v1/stats${qs ? `?${qs}` : ""}`, "The figures could not be loaded.");
 }
 
 export async function fetchChannelStatus(
   channelId: string,
   baseUrl = getGatewayUrl(),
 ): Promise<ChannelStatusResponse> {
-  const res = await fetch(`${baseUrl}/v1/channels/${encodeURIComponent(channelId)}`);
-  if (!res.ok) throw new Error(`Channel lookup failed (${res.status}): ${await res.text()}`);
-  return (await res.json()) as ChannelStatusResponse;
+  return getJson<ChannelStatusResponse>(`${baseUrl}/v1/channels/${encodeURIComponent(channelId)}`, "The channel could not be loaded.");
 }
 
 export async function fetchWalletChannels(
@@ -602,7 +595,7 @@ export async function postChannelAction(
     if (res.ok) return json;
     // An answer that finished after the status was read raises the bill: sign the new total.
     if (attempt < 3 && json.error === "FINAL_COMMITMENT_BELOW_BILLED") continue;
-    throw new Error(String(json.error ?? json.message ?? `${action} failed (${res.status})`));
+    throw new Error(plainError(res.status, json, `The gateway could not ${action} the channel.`));
   }
 }
 
@@ -637,7 +630,7 @@ export async function openChannelInBrowser(
   }
 
   if (!health.channelFactoryContract) {
-    throw new Error("Gateway /health did not return a channel factory contract ID.");
+    throw new Error("This gateway does not say which contract opens channels. Nothing was sent. Check the gateway URL in Settings.");
   }
   if (!health.gatewayRecipientPublicKey) {
     throw new Error("Gateway /health did not return a recipient public key.");
@@ -777,7 +770,7 @@ async function registerChannelInBrowser(
       });
       if (res.ok) return;
       const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-      reason = data.message ?? data.error ?? `HTTP ${res.status}`;
+      reason = plainError(res.status, data, "It gave no reason.");
       if (res.status < 500 && res.status !== 404 && res.status !== 429) break;
     } catch {
       reason = "the gateway could not be reached";

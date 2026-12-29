@@ -525,7 +525,7 @@ export function ConsoleWorkflowMockup() {
 
           <RevealGroup stagger={0.22} className="mt-7 grid grid-cols-1 items-center gap-4 sm:grid-cols-4">
             {[
-              { title: "Open channel", sub: "$10.00 locked", time: "4.2s", monoTitle: false },
+              { title: "Open channel", sub: "$3.00 locked", time: "4.2s", monoTitle: false },
               { title: "Mode A Stream", sub: "96 tokens · 17 units", time: "0.82ms", monoTitle: false },
               { title: "Channel::settle", sub: "Incremental claim", time: "4.2s", monoTitle: true },
               { title: "Close / Refund", sub: "Non-custodial exit", time: "10 ledgers", monoTitle: false },

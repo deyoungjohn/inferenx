@@ -432,7 +432,7 @@ export function AgentWalletPage() {
                   value={dailyLimitInput}
                   onChange={(e) => setDailyLimitInput(e.target.value)}
                   placeholder="5.00"
-                  className="w-full rounded-control border border-line bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
+                  className="w-full rounded-control border border-field bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
                 />
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {presetAmounts.map((preset) => (
@@ -459,7 +459,7 @@ export function AgentWalletPage() {
                   value={maxTxInput}
                   onChange={(e) => setMaxTxInput(e.target.value)}
                   placeholder="0.50"
-                  className="w-full rounded-control border border-line bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
+                  className="w-full rounded-control border border-field bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
                 />
                 <p className="text-caption mt-1.5 text-[11px] text-muted">
                   Set 0 to allow up to the remaining daily limit.
@@ -477,7 +477,7 @@ export function AgentWalletPage() {
                 value={extraMerchant}
                 onChange={(e) => setExtraMerchant(e.target.value)}
                 placeholder="G... or C... (Inferenx gateway is approved automatically)"
-                className="w-full rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
+                className="w-full rounded-control border border-field bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
               />
             </div>
 
@@ -596,7 +596,7 @@ export function AgentWalletPage() {
               value={inspectId}
               onChange={(e) => setInspectId(e.target.value)}
               placeholder="Paste any 56-character Agent Wallet contract ID (C...)"
-              className="flex-1 rounded-control border border-line bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
+              className="flex-1 rounded-control border border-field bg-well px-3 py-2 text-[12px] text-fg placeholder:text-muted focus:border-fg focus:outline-none"
             />
             <button
               type="submit"
@@ -664,7 +664,7 @@ export function AgentWalletPage() {
                   value={fundAmountInput}
                   onChange={(e) => setFundAmountInput(e.target.value)}
                   placeholder="1.00"
-                  className="w-full rounded-control border border-line bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
+                  className="w-full rounded-control border border-field bg-well px-3 py-2 text-[13px] tabular-nums text-fg placeholder:text-muted focus:border-fg focus:outline-none"
                 />
               </div>
               <button

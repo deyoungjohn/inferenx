@@ -363,7 +363,7 @@ export async function claimTestnetFaucet(publicKey: string): Promise<void> {
     // Already funded. A first try whose answer got lost also ends here.
     if (/createAccountAlreadyExist|already funded/i.test(body)) return;
     if (attempt === 3 || (res && res.status < 429)) {
-      throw new Error(`Stellar's Testnet faucet did not fund the account (${res ? `HTTP ${res.status}` : "no answer"}). Try again in a minute.`);
+      throw new Error(`Stellar's Testnet faucet did not fund the account (${res ? "it is busy" : "no answer"}). Try again in a minute.`);
     }
     await new Promise((resolve) => setTimeout(resolve, 1_500 * attempt));
   }

@@ -221,7 +221,7 @@ export function LiquidGlassSearch({
         className={cn(
           "absolute top-full right-0 left-0 z-50 mt-2 origin-top overflow-hidden rounded-[20px] border border-white/[0.14] bg-[#141518]/95 backdrop-blur-2xl",
           "shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_24px_60px_rgba(0,0,0,0.75)]",
-          "transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+          "transition-[opacity,transform,translate,scale] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
           showResults
             ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
             : "pointer-events-none -translate-y-1.5 scale-[0.98] opacity-0",

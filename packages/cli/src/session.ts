@@ -99,14 +99,19 @@ export function saveSession(
   }
 }
 
+/** Where the backup of a channel's session goes, next to the active one. */
+export function backupPathOf(sessionPath: string, channelId: string): string {
+  return `${sessionPath}.${channelId.slice(0, 12)}.bak.json`;
+}
+
 export function backupExistingSession(sessionPath: string, nextChannelId: string, stderr: (s: string) => void): void {
   const prev = loadSession(sessionPath);
   if (prev?.channelId && prev.channelId !== nextChannelId) {
-    const backupPath = `${sessionPath}.${prev.channelId.slice(0, 12)}.bak.json`;
+    const backupPath = backupPathOf(sessionPath, prev.channelId);
     saveSession(prev, backupPath);
     const c = createPalette(streamSupportsColor(process.stderr));
     stderr(
-      `${c.label(`[inferenx] Backed up previous session (${prev.channelId}) to ${backupPath} before overwriting ${sessionPath}.`)}\n`,
+      `${c.label(`[inferenx] Backed up previous session (${prev.channelId}) to ${backupPath} before overwriting ${sessionPath}. Use it again with: inferenx sessions restore ${prev.channelId.slice(0, 12)}`)}\n`,
     );
   }
 }

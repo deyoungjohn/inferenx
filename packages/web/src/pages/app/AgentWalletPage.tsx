@@ -1,5 +1,6 @@
 import { ExternalLink } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { MorphSelect } from "../../components/ui/MorphSelect";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { KpiCard } from "../../components/shell/KpiCard";
 import { PageHeader } from "../../components/shell/PageHeader";
@@ -371,6 +372,7 @@ export function AgentWalletPage() {
 
       {/* 1-Click Browser Smart Account Creation */}
       <SectionCard
+        popups
         title="Create Bounded Agent Wallet"
         subtitle="Deploy an isolated smart account in one click via the agent wallet factory contract. Your connected wallet stays the owner; your agent only receives a capped key."
         action={
@@ -407,23 +409,16 @@ export function AgentWalletPage() {
                 <label className="mb-1.5 block text-[12px] font-medium text-fg-secondary">
                   Settlement asset
                 </label>
-                <select
+                <MorphSelect
+                  label="Settlement asset"
                   value={selectedAssetCode}
-                  onChange={(e) => setSelectedAssetCode(e.target.value)}
-                  className="w-full rounded-control border border-line bg-well px-3 py-2 text-[13px] text-fg focus:border-fg focus:outline-none"
-                >
-                  {assets.length > 0 ? (
-                    assets.map((a) => (
-                      <option key={a.contractId} value={a.code}>
-                        {a.code === "NATIVE" ? "XLM" : a.code} — {a.name}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={activeNetwork === "mainnet" ? "USDC" : "XLM"}>
-                      {activeNetwork === "mainnet" ? "USDC" : "XLM"}
-                    </option>
-                  )}
-                </select>
+                  onChange={setSelectedAssetCode}
+                  options={
+                    assets.length > 0
+                      ? assets.map((a) => ({ value: a.code, label: a.code === "NATIVE" ? "XLM" : a.code, provider: a.name }))
+                      : [{ value: activeNetwork === "mainnet" ? "USDC" : "XLM", label: activeNetwork === "mainnet" ? "USDC" : "XLM", provider: "" }]
+                  }
+                />
               </div>
 
               {/* Daily spend limit */}

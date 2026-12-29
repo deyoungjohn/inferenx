@@ -201,6 +201,8 @@ export function AppShellLayout() {
           session={session}
           onSessionChange={setSession}
           activeNetwork={activeNetwork}
+          channelStatus={prepaidChannelStatus}
+          channelAsset={prepaidAssetCode}
         />
       </div>
     </AppShellContext.Provider>

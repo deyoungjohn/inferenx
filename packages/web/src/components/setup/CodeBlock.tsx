@@ -85,7 +85,7 @@ export function CodeBlock({
       <pre
         tabIndex={0}
         className={cn(
-          fill ? "no-scrollbar min-h-0 flex-1 [mask-image:linear-gradient(to_bottom,black_calc(100%-28px),transparent)]" : "max-h-[420px]",
+          fill ? "min-h-0 flex-1 [mask-image:linear-gradient(to_bottom,black_calc(100%-28px),transparent)]" : "max-h-[420px]",
           "overflow-auto p-4 text-[12.5px] leading-[1.75] text-fg",
           wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
         )}

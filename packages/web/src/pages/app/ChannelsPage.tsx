@@ -39,7 +39,7 @@ function formatExitWindow(ledgers: number): string {
 }
 
 export function ChannelsPage() {
-  const { gatewayUrl, session, health, activeNetwork, openWalletSheet, bumpChannelRevision } = useAppShell();
+  const { gatewayUrl, session, health, activeNetwork, openWalletSheet, channelRevision, bumpChannelRevision } = useAppShell();
   const [searchParams, setSearchParams] = useSearchParams();
   const [walletChannels, setWalletChannels] = useState<ChannelStatusResponse[]>([]);
   const [loadingList, setLoadingList] = useState(false);
@@ -82,7 +82,8 @@ export function ChannelsPage() {
   const [lastTxUrl, setLastTxUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function inspect(id: string) {
+  /** `keepResult` leaves the outcome of the last action on screen. */
+  async function inspect(id: string, keepResult = false) {
     const clean = id.trim();
     if (!clean) {
       setStatus(null);
@@ -90,8 +91,10 @@ export function ChannelsPage() {
     }
     setLoading(true);
     setError(null);
-    setMessage(null);
-    setLastTxUrl(null);
+    if (!keepResult) {
+      setMessage(null);
+      setLastTxUrl(null);
+    }
     try {
       const data = await fetchChannelStatus(clean, gatewayUrl);
       setStatus(data);
@@ -110,7 +113,7 @@ export function ChannelsPage() {
         setWalletChannels([]);
         if (session?.channelId) {
           setSelectedChannelId(session.channelId);
-          void inspect(session.channelId);
+          void inspect(session.channelId, true);
         } else {
           setSelectedChannelId("");
           setStatus(null);
@@ -131,10 +134,12 @@ export function ChannelsPage() {
           "";
         setSelectedChannelId(preferred);
         if (preferred) {
-          void inspect(preferred);
+          void inspect(preferred, true);
         } else {
           setStatus(null);
         }
+      } catch {
+        if (!cancelled) setError("Your channels could not be loaded, because the gateway did not answer. Try Refresh in a minute.");
       } finally {
         if (!cancelled) setLoadingList(false);
       }
@@ -144,7 +149,7 @@ export function ChannelsPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.funderPublicKey, session?.channelId, gatewayUrl, activeNetwork]);
+  }, [session?.funderPublicKey, session?.channelId, gatewayUrl, activeNetwork, channelRevision]);
 
   const channelOptions = useMemo<MorphSelectOption[]>(() => {
     const seen = new Set<string>();
@@ -190,7 +195,7 @@ export function ChannelsPage() {
         `${action === "settle" ? "Incremental settlement" : "Cooperative close"} confirmed${txHash ? ` · tx ${txHash.slice(0, 14)}…` : ""}.`,
       );
       setLastTxUrl(explorerUrl);
-      await inspect(status.channelId);
+      await inspect(status.channelId, true);
       bumpChannelRevision();
       if (session?.funderPublicKey) {
         const refreshed = await fetchWalletChannels(session.funderPublicKey, gatewayUrl);
@@ -234,7 +239,7 @@ export function ChannelsPage() {
           : `Unilateral refund claimed onchain (tx ${result.txHash.slice(0, 14)}…). Remaining balance returned to your wallet.`,
       );
       setLastTxUrl(result.explorerUrl);
-      await inspect(status.channelId);
+      await inspect(status.channelId, true);
       bumpChannelRevision();
       if (session.funderPublicKey) {
         const refreshed = await fetchWalletChannels(session.funderPublicKey, gatewayUrl);

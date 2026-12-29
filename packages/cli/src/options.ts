@@ -13,9 +13,9 @@ const OPTIONS = new Set([
   ...Object.keys(LIMITS),
   ...`agent-secret agent-secret-file allow-asset allow-factory allow-image allow-remote amount api-key aspect-ratio
   asset asset-contract auto-close channel commitment-secret commitment-secret-file cors-origin deposit direct-wasm
-  dry-run factory faucet fund funder-secret funder-secret-file gateway gateway-public-key help host image-url json
+  dry-run factory faucet force fund funder-secret funder-secret-file gateway gateway-public-key help host image-url json
   keep-open limit max-attempts max-steps max-tokens merchant merchants method model n network new-channel no-register
-  no-sponsored out owner-secret owner-secret-file passthrough-mpp planner-model poll-ms port raw recipient resolution
+  no-sponsored offline out owner-secret owner-secret-file passthrough-mpp planner-model poll-ms port raw recipient resolution
   rpc-url self-gas session source sponsored submitter-secret submitter-secret-file token token-file use-wallet
   verify-limits version wait wait-ledgers wallet wallet-factory wallet-session wasm wasm-hash window-ledgers workspace
   data header request`.split(/\s+/),

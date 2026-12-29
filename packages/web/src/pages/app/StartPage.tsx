@@ -5,6 +5,7 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { CodeBlock } from "../../components/setup/CodeBlock";
 import { SetupInstructions } from "../../components/setup/SetupInstructions";
 import { Tabs } from "../../components/ui/Tabs";
+import { CopyChannelToken, UnlockChannel } from "../../components/shell/ChannelKey";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { cn } from "../../lib/cn";
@@ -15,7 +16,7 @@ import {
   openChannelInBrowser,
   shortenAddress,
 } from "../../lib/gateway";
-import { startOnboarding } from "../../lib/onboarding";
+import { loadSetupProgress, saveSetupProgress, startOnboarding } from "../../lib/onboarding";
 import { CHAT_MODELS, type MethodId, SETUP_METHODS, buildPrompt } from "../../lib/setup";
 import { claimTestnetFaucet, extractWalletErrorMessage } from "../../lib/wallets";
 
@@ -44,11 +45,16 @@ function Step({ number, title, done, last, children }: { number: number; title: 
 
 export function StartPage() {
   const { session, setSession, activeNetwork, switchNetwork, gatewayUrl, openWalletSheet, channelRevision, bumpChannelRevision } = useAppShell();
-  const [method, setMethod] = useState<MethodId>("mcp");
-  const [setupBy, setSetupBy] = useState<"prompt" | "self">("prompt");
+  const [progress, setProgress] = useState(loadSetupProgress);
+  const method: MethodId = SETUP_METHODS.find((m) => m.id === progress.method)?.id ?? "mcp";
+  const setupBy = progress.setupBy === "self" ? "self" : "prompt";
+  const pastedId = progress.pasted?.[activeNetwork] ?? "";
+  const remember = (change: Partial<typeof progress>) => {
+    setProgress((prev) => ({ ...prev, ...change }));
+    saveSetupProgress(change);
+  };
   const [opening, setOpening] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
-  const [pastedId, setPastedId] = useState("");
   const [status, setStatus] = useState<ChannelStatusResponse | null>(null);
 
   // A first visit starts on Testnet, where everything is free.
@@ -59,15 +65,17 @@ export function StartPage() {
 
   const selected = SETUP_METHODS.find((m) => m.id === method)!;
   const testnet = activeNetwork === "testnet";
-  const assetCode = testnet ? "XLM" : "USDC";
-  const ownChannel =
-    session?.channelId && session.commitmentSecret
-      ? { channelId: session.channelId, commitmentSecret: session.commitmentSecret, assetCode }
-      : undefined;
-
   const pasted = pastedId.trim();
-  const watchedId = setupBy === "prompt" ? (CHANNEL_ID.test(pasted) ? pasted : undefined) : ownChannel?.channelId;
+  // On Mainnet the agent gets the channel of this page, so there may be nothing to paste.
+  const watchedId = setupBy === "prompt" && (pasted || testnet) ? (CHANNEL_ID.test(pasted) ? pasted : undefined) : session?.channelId;
   const current = status?.channelId === watchedId ? status : null;
+  const assetCode = current?.assetCode === "NATIVE" ? "XLM" : (current?.assetCode ?? (testnet ? "XLM" : "USDC"));
+  // The channel of this page. A reload keeps it, and on Mainnet it takes the key away.
+  const connected = session?.channelId && !(current?.channelId === session.channelId && current.status === "CLOSED") ? session : null;
+  const ownChannel =
+    connected?.channelId && connected.commitmentSecret
+      ? { channelId: connected.channelId, commitmentSecret: connected.commitmentSecret, assetCode }
+      : undefined;
   const running = (current?.tokensMetered ?? 0) > 0;
 
   useEffect(() => {
@@ -134,7 +142,7 @@ export function StartPage() {
           <Tabs
             label="Network"
             options={[
-              { id: "testnet", label: "Testnet, free" },
+              { id: "testnet", label: "Testnet" },
               { id: "mainnet", label: "Mainnet" },
             ]}
             value={activeNetwork}
@@ -154,7 +162,7 @@ export function StartPage() {
                   type="button"
                   role="radio"
                   aria-checked={active}
-                  onClick={() => setMethod(m.id)}
+                  onClick={() => remember({ method: m.id })}
                   className={cn(
                     "flex items-start gap-3 rounded-card border p-4 text-left transition-colors",
                     active ? "border-fg-secondary bg-surface-2" : "border-line-subtle bg-surface hover:border-line hover:bg-surface-2",
@@ -179,7 +187,7 @@ export function StartPage() {
               { id: "self", label: "Do it myself" },
             ]}
             value={setupBy}
-            onChange={setSetupBy}
+            onChange={(id) => remember({ setupBy: id })}
           />
 
           {setupBy === "prompt" ? (
@@ -197,20 +205,29 @@ export function StartPage() {
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-line-subtle bg-surface p-4">
                 <div className="min-w-0 flex-1 basis-[260px]">
                   <p className="text-[13.5px] font-semibold text-fg">
-                    {ownChannel && !opening ? `Channel ${shortenAddress(ownChannel.channelId, 6, 5)} is ready` : "Open a payment channel"}
+                    {connected?.channelId && !opening
+                      ? `Channel ${shortenAddress(connected.channelId, 6, 5)} is ${ownChannel ? "ready" : "open, but locked"}`
+                      : "Open a payment channel"}
                   </p>
+                  {connected && !ownChannel && !opening ? (
+                    <div className="mt-2"><UnlockChannel session={connected} onUnlock={setSession} /></div>
+                  ) : (
                   <p className="mt-1 text-[12.5px] leading-relaxed text-fg-secondary">
                     {ownChannel && !opening
-                      ? "It is already in the commands below. Its key can spend only what is in this channel."
+                      ? `It is already in the commands below. Its key can spend only what is in this channel.${testnet ? "" : " A reload clears the key, so save the Agent Token."}`
                       : testnet
                         ? "One click makes a test account, funds it with free XLM and deposits 1 XLM."
                         : "Connect a wallet and deposit a small amount. The contract is unaudited, so deposits are capped. You get back what you do not use."}
                   </p>
+                  )}
                 </div>
-                {ownChannel && !opening ? (
-                  <Link to="/app/channels" className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
-                    Manage
-                  </Link>
+                {connected && !opening ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {ownChannel && !testnet && <CopyChannelToken session={connected} assetCode={assetCode} gatewayUrl={gatewayUrl} />}
+                    <Link to="/app/channels" className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
+                      Manage
+                    </Link>
+                  </div>
                 ) : (
                   <button
                     type="button"
@@ -219,7 +236,7 @@ export function StartPage() {
                     className="inline-flex h-9 items-center gap-2 rounded-full bg-white px-5 text-[12.5px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-60"
                   >
                     {opening && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span aria-live="polite">{opening ?? (testnet ? "Open a free channel" : "Connect a wallet")}</span>
+                    <span aria-live="polite">{opening ?? (testnet ? "Open a free channel" : session?.funderPublicKey ? "Open a channel" : "Connect a wallet")}</span>
                   </button>
                 )}
               </div>
@@ -228,7 +245,7 @@ export function StartPage() {
                   {openError}
                 </p>
               )}
-              <SetupInstructions method={method} context={{ network: activeNetwork, gatewayUrl, channel: opening ? undefined : ownChannel }} />
+              <SetupInstructions method={method} locked={Boolean(connected && !ownChannel)} context={{ network: activeNetwork, gatewayUrl, channel: opening ? undefined : ownChannel }} />
             </div>
           )}
         </Step>
@@ -239,7 +256,7 @@ export function StartPage() {
               <span className="mb-2 block text-[13px] text-fg-secondary">Paste the channel ID that your agent gives you:</span>
               <input
                 value={pastedId}
-                onChange={(e) => setPastedId(e.target.value)}
+                onChange={(e) => remember({ pasted: { ...progress.pasted, [activeNetwork]: e.target.value } })}
                 placeholder="C…"
                 spellCheck={false}
                 aria-invalid={pasted !== "" && !CHANNEL_ID.test(pasted)}
@@ -270,7 +287,7 @@ export function StartPage() {
                   When you are done, close the channel to get the rest of the deposit back.
                 </p>
                 <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                  {ownChannel?.channelId === current.channelId ? (
+                  {session?.channelId === current.channelId ? (
                     <Link to="/app/channels" className="inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90">
                       Close or manage the channel
                     </Link>
@@ -283,11 +300,11 @@ export function StartPage() {
                   >
                     See it on Stellar <ExternalLink className="h-3 w-3" />
                   </a>
-                  <Link to={selected.docs} className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
-                    What to do next
-                  </Link>
+                  <a href={selected.docs} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
+                    What to do next <ExternalLink className="h-3 w-3" />
+                  </a>
                 </div>
-                {ownChannel?.channelId !== current.channelId && (
+                {session?.channelId !== current.channelId && (
                   <CodeBlock className="mt-4" title="Terminal" code="npx -y @inferenx/cli close" />
                 )}
               </>
@@ -317,7 +334,7 @@ export function StartPage() {
       </ol>
 
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line-subtle pt-5 text-[13px] font-medium text-fg-secondary">
-        <Link to={selected.docs} className="hover:text-fg">Guide for this method</Link>
+        <a href={selected.docs} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:text-fg">Guide for this method <ExternalLink className="h-3 w-3" /></a>
         <Link to="/app/playground" className="hover:text-fg">Try a model in the browser</Link>
         <Link to="/app" className="hover:text-fg">Skip for now</Link>
       </div>

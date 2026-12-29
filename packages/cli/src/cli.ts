@@ -36,6 +36,7 @@ import {
   saveUnregisteredChannel,
   type CliSessionState,
 } from "./session.js";
+import { runSessionsCommand } from "./sessions.js";
 import { runWalletCommand } from "./wallet.js";
 
 export interface CliIo {
@@ -173,6 +174,7 @@ function printHelp(io: CliIo): void {
     "                                                       Run the autonomous tool-using agent over Inferenx MPP",
     "  proxy    [--port 4020] [--host 127.0.0.1] [--api-key <token>] [--passthrough-mpp]",
     "                                                       Start local OpenAI-compatible proxy (Cline/Aider/OpenCode/n8n)",
+    "  sessions [list|backup|restore|delete] [<channel>]    List saved channels, back up, switch back or delete their keys",
     "  import-token <ifx_tok_v1...>                         Import scoped Agent Token into local session.json",
     "  export-token                                         Export active channel as a scoped Agent Token",
     "",
@@ -213,6 +215,8 @@ const KNOWN_CLI_COMMANDS = new Set([
   "wallet",
   "agent",
   "proxy",
+  "sessions",
+  "session",
   "import-token",
   "export-token",
 ]);
@@ -269,6 +273,10 @@ export async function runCli(
     }
     return (process.env.INFERENX_AGENT_TOKEN ?? "").trim();
   };
+
+  if (command === "sessions" || command === "session") {
+    return runSessionsCommand(positionals, flags, sessionPath, io, out);
+  }
 
   if (command === "import-token") {
     const rawToken = readTokenInput(positionals[0]);

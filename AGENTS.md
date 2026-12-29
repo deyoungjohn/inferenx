@@ -2,7 +2,7 @@
 
 This repository contains **Inferenx**, an open-source pay-per-token AI inference gateway built on **Stellar Soroban** using **Machine Payments Protocol (MPP)** one-way payment channels (`@stellar/mpp/channel`).
 
-Inferenx is built for autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, headless scripts) that cannot hold credit cards or KYC'd API accounts: an agent opens one Soroban payment channel (optionally gasless via native Stellar Fee-Bumped `Factory::open`), streams 480+ text, vision, audio, video, and image models over zero-gas mid-stream Ed25519 checkpoints (`event: mpp_checkpoint`), pays exact 7-decimal token/image costs, and retains non-custodial unilateral exit (`close_start()` + `refund()`).
+Inferenx is built for autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, headless scripts) that cannot hold credit cards or KYC'd API accounts: an agent opens one Soroban payment channel (optionally gasless via native Stellar Fee-Bumped `Factory::open`), streams 340+ text, vision, audio, video, and image models over zero-gas mid-stream Ed25519 checkpoints (`event: mpp_checkpoint`), pays exact 7-decimal token/image costs, and retains non-custodial unilateral exit (`close_start()` + `refund()`).
 
 ## Live Deployments & Verified Contracts
 
@@ -39,6 +39,8 @@ Inferenx is built for autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, headl
 - `scripts/reproduce/` — `pnpm run reproduce [--deploy-contracts]`: everything on Testnet with a new gateway key, the caller's OpenRouter key and, if asked, freshly deployed contracts.
 - `scripts/live-e2e.ts` — One small agent in under a minute (`pnpm run e2e:live --testnet|--mainnet [--sponsored]`): `open` → tool calls with streamed, paid answers → `status` → `settle` → `close`.
 - `scripts/verify/` — Every test behind one command (`pnpm run verify [--testnet|--mainnet] [--only <ids>] [--report]`). New suites are one entry in `index.ts`. When you fix a bug, add a check in `scripts/verify/adversarial/` and confirm it with `pnpm adversarial --before`. When you find an attack, add it to `threats.ts`.
+
+- `JUDGES.md` — Every check, from a 10-second `curl` to deploying your own copy, with the recorded results.
 
 ## Toolchain & Verification Commands
 

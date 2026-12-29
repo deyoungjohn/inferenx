@@ -8,9 +8,9 @@
 
 [![CI](https://github.com/deyoungjohn/inferenx/actions/workflows/ci.yml/badge.svg)](https://github.com/deyoungjohn/inferenx/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/@inferenx/cli?label=npm&color=black)](https://www.npmjs.com/package/@inferenx/cli) ![Stellar: Mainnet and Testnet](https://img.shields.io/badge/Stellar-Mainnet%20%2B%20Testnet-black) [![MIT](https://img.shields.io/badge/license-MIT-black)](LICENSE)
 
-![The playground: an answer streams on the left while the browser signs a payment every 64 tokens on the right, and the receipt is verified](.github/images/playground.png)
+![The playground on Stellar Mainnet: a GPT-4o-mini answer streams on the left while the browser auto-signs a payment every 64 tokens on the right, ending with a verified 791-token receipt under $0.01](.github/images/playground.png)
 
-*A real answer on Testnet. Every 64 tokens the gateway asks for payment (`CHECKPOINT`) and the browser signs it (`COMMIT`). At the end it verifies a signed receipt.*
+*A live `GPT-4o-mini` stream on Stellar Mainnet (`$0.50` prepaid channel). The gateway returns HTTP `402`, requests payment every 64 tokens (`CHECKPOINT`), and the browser auto-signs each voucher (`COMMIT`) before verifying a signed receipt for 791 tokens (`<$0.01`).*
 
 ---
 

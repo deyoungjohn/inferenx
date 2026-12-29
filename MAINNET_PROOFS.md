@@ -30,6 +30,8 @@ Each row is one channel: a deposit, streamed answers paid by signature, and one 
 
 The first three each paid for a long essay, several short answers and ten answers in parallel. The USDe channel paid for an image.
 
+The PYUSD and USDT0 channels are from 23 December. Closing still paid everything that was signed then, up to 0.0000566 more than the bill. Since then it pays the exact bill.
+
 ## 2. The gateway pays the network fee
 
 The agent signs, and the gateway wraps the transaction in a fee bump. The agent spends no XLM.

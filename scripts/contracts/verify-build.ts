@@ -36,7 +36,8 @@ function run(command: string, args: string[], options: { cwd?: string; env?: Rec
 
 /** The Stellar CLI writes its version into the code, so the build uses its own copy of that version. */
 async function stellarCli(): Promise<string> {
-  const target = { "linux-x64": "x86_64-unknown-linux-gnu", "linux-arm64": "aarch64-unknown-linux-gnu", "darwin-x64": "x86_64-apple-darwin", "darwin-arm64": "aarch64-apple-darwin" }[`${process.platform}-${process.arch}`];
+  const targets: Record<string, string> = { "linux-x64": "x86_64-unknown-linux-gnu", "linux-arm64": "aarch64-unknown-linux-gnu", "darwin-x64": "x86_64-apple-darwin", "darwin-arm64": "aarch64-apple-darwin" };
+  const target = targets[`${process.platform}-${process.arch}`];
   if (!target) return stop("This check runs on Linux and macOS. On Windows, use WSL.");
   const dir = join(homedir(), ".cache", "inferenx", `stellar-cli-${STELLAR_CLI}`);
   const file = join(dir, "stellar");

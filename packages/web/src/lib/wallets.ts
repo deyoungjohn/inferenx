@@ -127,6 +127,10 @@ export function ensureWalletKit(network: "testnet" | "mainnet" = "testnet"): voi
  * (which often reject with plain objects like `{ code: -1, message: "User declined access" }`).
  */
 export function extractWalletErrorMessage(err: unknown): string {
+  // What browsers say when a request got no answer at all.
+  if (err instanceof TypeError && /failed to fetch|load failed|networkerror/i.test(err.message)) {
+    return "No answer from the gateway or from Stellar. Check your connection and try again.";
+  }
   if (!err) return "Wallet connection failed.";
   if (typeof err === "string") return err;
   if (err instanceof Error) return err.message || "Wallet connection failed.";
@@ -352,14 +356,15 @@ export async function signWithChainWallet(params: {
 export async function claimTestnetFaucet(publicKey: string): Promise<void> {
   const faucetUrl =
     (import.meta.env.VITE_FAUCET_URL as string | undefined)?.trim() || "https://friendbot.stellar.org";
-  const res = await fetch(
-    `${faucetUrl.replace(/\/+$/, "")}/?addr=${encodeURIComponent(publicKey)}`,
-  );
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    if (body.includes("createAccountAlreadyExist")) {
-      return; // Already funded on Testnet
+  for (let attempt = 1; ; attempt += 1) {
+    const res = await fetch(`${faucetUrl.replace(/\/+$/, "")}/?addr=${encodeURIComponent(publicKey)}`).catch(() => null);
+    if (res?.ok) return;
+    const body = (await res?.text().catch(() => "")) ?? "";
+    // Already funded. A first try whose answer got lost also ends here.
+    if (/createAccountAlreadyExist|already funded/i.test(body)) return;
+    if (attempt === 3 || (res && res.status < 429)) {
+      throw new Error(`Stellar's Testnet faucet did not fund the account (${res ? `HTTP ${res.status}` : "no answer"}). Try again in a minute.`);
     }
-    throw new Error(`Testnet Faucet could not fund this account (HTTP ${res.status}).`);
+    await new Promise((resolve) => setTimeout(resolve, 1_500 * attempt));
   }
 }

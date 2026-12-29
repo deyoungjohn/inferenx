@@ -85,7 +85,7 @@ export function validateStellarIdentityName(identityName: string): string {
 
 /**
  * Resolves a Stellar secret key (`S...`) from a Stellar CLI identity name via `stellar keys show -- <name>`.
- * Enables native `--source <identity>` ergonomics inside `stellar checkout` and `inferenx`.
+ * Enables native `--source <identity>` ergonomics inside `stellar inferenx checkout` and `inferenx`.
  */
 export function resolveStellarCliIdentitySecret(identityName: string): Keypair {
   const trimmed = identityName.trim();

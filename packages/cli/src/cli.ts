@@ -167,7 +167,7 @@ function printHelp(io: CliIo): void {
     "  register [--channel C...] [--asset USDC]             Register an open channel again if the gateway missed it",
     "  dispute  [--wait] [--channel C...]                   Unilateral close_start() [+ refund()]",
     "  checkout <url> [-X POST] [-d '...'] [--source <id>] [--wallet C...]",
-    "                                                       Pay any Stellar x402 or MPP endpoint (also `stellar checkout`)",
+    "                                                       Pay any Stellar x402 or MPP endpoint (also `stellar inferenx checkout`)",
     "  wallet   <deploy|status|fund|set-budget|approve-merchant|revoke-merchant|pause|verify-limits>",
     "                                                       Manage policy-enforced Soroban AgentWallet smart accounts",
     "  agent    run \"<goal>\" [--workspace <dir>] [--wallet C...] [--out report.md]",

@@ -2,7 +2,7 @@
 
 **AI agents pay for exactly the tokens they use, from one small deposit on Stellar. No account, no API key, no credit card.**
 
-**[Live app](https://inferenx.incepture.dev)** · **[Onchain proof](https://inferenx.incepture.dev/explorer)** · **[Check it yourself](#check-it-in-3-minutes)** · **[Docs](https://inferenx.incepture.dev/docs)**
+**[Live app](https://inferenx.incepture.dev)** · **[Onchain proof](https://inferenx.incepture.dev/explorer)** · **[Mainnet proofs](MAINNET_PROOFS.md)** · **[Check it yourself](#check-it-in-3-minutes)** · **[Docs](https://inferenx.incepture.dev/docs)**
 
 [![CI](https://github.com/deyoungjohn/inferenx/actions/workflows/ci.yml/badge.svg)](https://github.com/deyoungjohn/inferenx/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/@inferenx/cli?label=npm&color=black)](https://www.npmjs.com/package/@inferenx/cli) ![Stellar: Mainnet and Testnet](https://img.shields.io/badge/Stellar-Mainnet%20%2B%20Testnet-black) [![MIT](https://img.shields.io/badge/license-MIT-black)](LICENSE)
 
@@ -29,13 +29,77 @@ npx -y @inferenx/cli chat "Explain payment channels in one sentence."
 npx -y @inferenx/cli close                               # pays the bill, returns the rest
 ```
 
-From a clone, without any account or money:
+Real money on Mainnet: [`MAINNET_PROOFS.md`](MAINNET_PROOFS.md) lists 44 transactions with their times, from six assets to a refund without the gateway.
+
+> [!NOTE]
+> Some wallets warn that our website is malicious. The warning comes from Blockaid, a service that wallets use, and it is wrong: the address is new, and all of the code is here. You do not need a wallet for the steps above. `pnpm run local` below runs the same website on your own computer.
+
+## Run everything from a clone
+
+Paste this. It needs Node.js 22.12 or later and git, and no account, key or money. On Testnet it funds itself.
 
 ```bash
-pnpm install && pnpm adversarial             # repeats every bug we fixed: "69 of 69"
+git clone https://github.com/deyoungjohn/inferenx.git
+cd inferenx
+npm install -g pnpm@10
+pnpm install
+pnpm run agents                             # 3 minutes: two agents do real work and pay for it
+pnpm run verify --testnet --skip agents     # 20 minutes: the other 15 suites, with transaction links
+pnpm run local                              # the website and your own gateway, on http://localhost:5173
 ```
 
-[`JUDGES.md`](JUDGES.md) has the longer checks, up to deploying your own copy of everything.
+In a hurry? `pnpm run verify --testnet --only e2e,adversarial` takes 2 minutes. Suites that need Python or Rust are skipped, and say so, if you do not have them.
+
+| Command | What it shows | Time |
+| :--- | :--- | ---: |
+| `pnpm run agents` | One agent repairs a broken code library until its tests pass. Another writes a briefing from live Stellar data, from a wallet that limits its spending. Both pay per token and get the rest back | 3 min |
+| `pnpm run verify --testnet` | All 16 suites on our hosted gateway. Add `--local-gateway` to test a gateway built from your clone | 23 min |
+| `pnpm run reproduce --deploy-contracts` | The same with nothing of ours: your OpenRouter key, a new gateway, and your own copy of all four contracts. Needs Rust | 25 min |
+| `pnpm run e2e:live --testnet` | One small agent: open, work, settle, close | 30 s |
+| `pnpm adversarial` | Every bug we fixed, repeated: 69 of 69. With `--before`, on the old code: 64 bugs show up | 1 min |
+| `pnpm run verify:threats --testnet` | Attacks on the deployed gateway and on our client | 30 s |
+| `pnpm run verify:contracts` | Rebuilds all four contracts and compares them, byte for byte, with Mainnet and Testnet. Needs Rust | 5 min |
+| `pnpm run verify:dispute --testnet` | Images, and a refund without the gateway | 1 min |
+| `pnpm run local` | The website and a gateway of your own. Ctrl-C stops both and returns the money | stays on |
+| `pnpm run gateway` | Only the gateway, on http://127.0.0.1:8787 | stays on |
+
+A single suite: `pnpm run verify --testnet --only features`. On Mainnet, with your own key: `INFERENX_FUNDER_SECRET=S... pnpm run e2e:live --mainnet --asset USDC --deposit 0.05 --sponsored`.
+
+### Results
+
+Recorded on 28 and 29 December 2026, from a fresh clone:
+
+- Testnet, own stack: a new gateway key and freshly deployed contracts, on a gateway built from the clone, after release 0.1.16. 397 checks in 23 minutes, all passed. [Full output with transaction links](scripts/verify/results/testnet-own-stack.md)
+- Testnet, on our hosted gateway, version 0.1.16: 395 of 396 checks in 23 minutes. [Full output](scripts/verify/results/testnet.md). One check had no result: every free model that can see images was busy at that moment. The same check passed when we repeated it, and in the run above.
+- Mainnet, on a gateway built from the clone, version 0.1.14: 372 of 373 checks in 26 minutes. [Full output](scripts/verify/results/mainnet-local-gateway.md). The one that failed asks about a sound: the provider of that model returned an error, and the check did not try a second model. Now it does, and it passed on Mainnet the same evening.
+- Also on Mainnet: [version 0.1.12 on our hosted gateway](scripts/verify/results/mainnet.md), [the two agents there](scripts/verify/results/mainnet-agents.md), and [a dispute with its refund a day later](scripts/verify/results/mainnet-dispute.md).
+
+| Suite | What it covers | Testnet, own stack | Time | Testnet, hosted | Time | Mainnet | Time |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `agents` | Two agents do real work and pay for it | 12 of 12 | 2m 32s | 12 of 12 | 3m 19s | 12 of 12 | 3m 11s |
+| `features` | Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio | 15 of 15 | 5m 18s | 15 of 15 | 5m 32s | 14 of 15 | 8m 20s |
+| `e2e` | One small agent: open, work, settle, close | 1 of 1 | 32s | 1 of 1 | 45s | 1 of 1 | 27s |
+| `channel` | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 1m 44s | 10 of 10 | 2m 26s | 10 of 10 | 1m 03s |
+| `wallet` | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 24s | 7 of 7 | 1m 28s | 7 of 7 | 1m 42s |
+| `images` | Image generation, vision, and taking a deposit back without the gateway | 3 of 3 | 1m 45s | 2 of 3 | 1m 15s | 2 of 2 | 1m 20s |
+| `payments` | Real payments to x402 and MPP servers | 5 of 5 | 32s | 5 of 5 | 30s | 5 of 5 | 60s |
+| `python` | Python client on a real channel | 6 of 6 | 49s | 6 of 6 | 45s | 6 of 6 | 42s |
+| `action` | GitHub Action: a question, a pull request review and a cost limit | 4 of 4 | 42s | 4 of 4 | 40s | - | - |
+| `unit` | Unit and integration tests of the gateway, SDK, CLI, MCP server and shared code | 164 of 164 | 1m 22s | 164 of 164 | 1m 22s | 160 of 160 | 1m 29s |
+| `python-unit` | Python client tests | 22 of 22 | 3s | 22 of 22 | 3s | 22 of 22 | 4s |
+| `contracts` | Agent wallet and wallet factory contracts, tested with the deployed channel contract | 11 of 11 | 2s | 11 of 11 | 1s | 11 of 11 | 3m 00s |
+| `adversarial` | Adversarial suite: every bug we fixed, repeated with injected faults | 69 of 69 | 1m 04s | 68 of 68 | 54s | 55 of 55 | 1m 01s |
+| `adversarial-live` | Adversarial suite: every bug that needs a real gateway and real contracts | 17 of 17 | 4m 14s | 17 of 17 | 3m 11s | 16 of 16 | 2m 02s |
+| `threats-code` | Attacks on the gateway code: forgery, replay, races, theft of fees, leaks | 39 of 39 | 7s | 39 of 39 | 6s | 39 of 39 | 6s |
+| `threats` | Attacks on the deployed gateway and on our client | 12 of 12 | 27s | 12 of 12 | 27s | 12 of 12 | 32s |
+
+`action` is newer than the runs marked `-`.
+
+The first run of `contracts` takes about 3 minutes longer, to compile.
+
+A public Stellar node is sometimes busy. Then the check runs again, and if it happens twice, the result says `RPC`: not a failure of Inferenx, and not a pass either. Every suite, the list of attacks and what they do not cover are in [`scripts/verify`](scripts/verify/README.md).
+
+`reproduce` asks for your OpenRouter key without showing it. OpenRouter allows 50 free requests a day, or 1,000 once an account has bought 10 credits, and a full run needs 75 to 100. With fewer, run a part: `--only agents,e2e`.
 
 ## The problem
 
@@ -48,6 +112,15 @@ Paying per request, as with x402, removes the signup, but not two other problems
 The agent locks a small deposit in a [payment channel](https://github.com/stellar-experimental/one-way-channel), a Stellar contract. While an answer streams, the agent signs for the tokens so far. The signatures are offchain, so they are free and instant. Closing the channel takes one transaction, however many answers came before.
 
 One real run on Mainnet, 27 December 2026: an agent [deposited 0.20 USDC](https://stellar.expert/explorer/public/tx/6247eafbec532aa9a1c4ca780b58c790339b7073851e4dfaeb347bfb9641afc7), got a long essay, several short answers and ten answers in parallel, and [closed the channel 50 seconds later](https://stellar.expert/explorer/public/tx/6771e1f6794be34f5c9ceb2147810d697a0069944e5356239dbad934030b3e86). The gateway got 0.0011452 USDC. The agent got 0.1988548 back.
+
+The deposit does not have to be in USDC: six assets work, among them EURC, PYUSD and USDT0. And the same agent can pay others. Its wallet and its limits also hold when it buys from an x402 or MPP seller:
+
+```bash
+stellar inferenx wallet deploy --network testnet --faucet --daily-budget 5.0 --max-tx 3.0 --fund 5.0
+stellar inferenx checkout https://example.com/paid-endpoint --network testnet --use-wallet
+```
+
+The explorer then shows both sides: our channels, and x402 payments on Stellar by anyone.
 
 What protects each side is enforced by code, not by a promise:
 
@@ -90,7 +163,7 @@ flowchart LR
 | [`contracts/agent-wallet-factory`](contracts/agent-wallet-factory) | Creates such a wallet in one transaction | The address depends on all its settings |
 | [`packages/sdk-client`](packages/sdk-client) | TypeScript client | Opens, signs, closes, and pays x402 and MPP sellers |
 | [`packages/mcp-server`](packages/mcp-server) | Tools for Claude Code, Codex, Cursor and others | Signs on your machine |
-| [`packages/cli`](packages/cli) | Terminal, local OpenAI-compatible proxy, ready-made agent, Stellar CLI plugin | `inferenx`, `stellar checkout` |
+| [`packages/cli`](packages/cli) | Terminal, local OpenAI-compatible proxy, ready-made agent, Stellar CLI plugin | `inferenx`, `stellar inferenx` |
 | [`packages/shared`](packages/shared) | Prices, receipts, agent tokens | Whole numbers with 7 decimals, never floating point |
 | [`packages/web`](packages/web), [`python`](python), [`docs`](docs) | Web app, Python client, documentation | |
 
@@ -103,11 +176,13 @@ Every link is a Mainnet transaction or the code that made it.
 | MPP payment channels (Soroban) | Pay per token, settle once | [Open](https://stellar.expert/explorer/public/tx/6247eafbec532aa9a1c4ca780b58c790339b7073851e4dfaeb347bfb9641afc7), [close](https://stellar.expert/explorer/public/tx/6771e1f6794be34f5c9ceb2147810d697a0069944e5356239dbad934030b3e86) |
 | Refund without the gateway | The agent is never locked in | [Start](https://stellar.expert/explorer/public/tx/475a72896bfb8bceb53e56fd483b798d95eb0493d43ad7c3d9447d84d53ff29e), [refund a day later](https://stellar.expert/explorer/public/tx/9610fbdc6a72d2a103c4771aa90bb2b9fb3d13db975c376b518e0b267739c8ab) |
 | Fee-bump transactions | An agent with USDC and no XLM can open a channel | [The gateway paid this fee](https://stellar.expert/explorer/public/tx/60b41023e55fa7a5517ceab9bf1332840dca128ba7bd46feca251d4f922a1d93) |
-| Smart accounts (`__check_auth`) | Spending rules the agent cannot change | [Created](https://stellar.expert/explorer/public/tx/9b44c8768ffd086440643e7308aba258b3a2da1fdb79a5faa2a26db0abc1a238), [paid for answers](https://stellar.expert/explorer/public/tx/393d71a9ccb796d2532f781988e7873456b3edf2ad77c29a75c96b042114479c) |
-| Six assets | USDC, PYUSD, USDT0, USDe, EURC, XLM | [Settled amounts per asset](https://api.inferenx.incepture.dev/v1/stats) |
+| Smart accounts (`__check_auth`) | A daily budget, a limit per payment and approved sellers only, for channels, x402 and MPP | [Created](https://stellar.expert/explorer/public/tx/9b44c8768ffd086440643e7308aba258b3a2da1fdb79a5faa2a26db0abc1a238), [paid for answers](https://stellar.expert/explorer/public/tx/393d71a9ccb796d2532f781988e7873456b3edf2ad77c29a75c96b042114479c) |
+| Six assets | The gateway sells in USDC, PYUSD, USDT0, USDe, EURC and XLM | [One channel in each](MAINNET_PROOFS.md#1-pay-per-token-in-six-assets) |
 | The Stellar exchange as price source | Converts EURC and XLM to dollars, without an oracle key | [`fx.ts`](packages/gateway/src/fx.ts) |
 | x402 and MPP charge | The same agent can pay other sellers | [x402](https://stellar.expert/explorer/public/tx/34e20273dc714b17e40b3438317623f36e39ebc7d96e83880cbadf5465f00752), [MPP](https://stellar.expert/explorer/public/tx/7c3f94c1c3a81cce4ce896d2ebccd0aebea3495a5eb4e0e71fe82c87aa649b08) |
-| Stellar CLI plugins | `stellar checkout <url>` pays any of the three | [`packages/cli`](packages/cli) |
+| Stellar CLI plugins | `stellar inferenx checkout <url>` pays all three from the command line | [`packages/cli`](packages/cli) |
+| Horizon | The explorer finds x402 payments on Stellar and adds them up | [x402 on Stellar](https://inferenx.incepture.dev/explorer?view=x402) |
+| Reproducible builds | The deployed code is exactly the public source | `pnpm run verify:contracts`: 8 of 8 |
 
 ![The explorer: 60 channels on Mainnet, the amounts settled in six assets, and a list of transactions](.github/images/explorer.png)
 
@@ -155,24 +230,29 @@ The full list is under [known limitations](https://inferenx.incepture.dev/docs/r
 | Agent wallet factory | [`CDFZVZWJKGLRAGADKLCNUZ3ZMHQSYU6ZTKPBD2JL5HGNRMJQQLVF4L3D`](https://stellar.expert/explorer/public/contract/CDFZVZWJKGLRAGADKLCNUZ3ZMHQSYU6ZTKPBD2JL5HGNRMJQQLVF4L3D) | [`CBFHG6GV3PQR3K5IL53WU5QXY7ZZJQEC27GUYW4CIDDAPIUNKZ7RK36L`](https://stellar.expert/explorer/testnet/contract/CBFHG6GV3PQR3K5IL53WU5QXY7ZZJQEC27GUYW4CIDDAPIUNKZ7RK36L) |
 | Gateway | [`api.inferenx.incepture.dev`](https://api.inferenx.incepture.dev/health) | [`testnet-api.inferenx.incepture.dev`](https://testnet-api.inferenx.incepture.dev/health) |
 
-The code is the same on both networks. SHA-256 of the channel: `3fa539813cd0aa12bf73b3fbb2013ab9e7249a0a7b82825fe7f3531350947b62`. Of the agent wallet: `0749e331c3fc3a081b31254cc271ffaa5ffe6945e3a3bcee81485872ae03d7b8`. Asset contracts are in the [docs](https://inferenx.incepture.dev/docs/resources/contracts).
+The code is the same on both networks. SHA-256 of the channel: `3fa539813cd0aa12bf73b3fbb2013ab9e7249a0a7b82825fe7f3531350947b62`. Of the agent wallet: `0749e331c3fc3a081b31254cc271ffaa5ffe6945e3a3bcee81485872ae03d7b8`. `pnpm run verify:contracts` proves it. Asset contracts are in the [docs](https://inferenx.incepture.dev/docs/resources/contracts).
 
-## Run it locally
+## Versions and settings
 
-You need Node.js 22.12 or later and pnpm 10. Rust and the Stellar CLI are only for building the contracts.
+| Tool | Version | For |
+| :--- | :--- | :--- |
+| Node.js | 22.12 or later | Everything |
+| pnpm | 10 | Everything |
+| Rust, with rustup | Tested with 1.100 | Contract tests, `reproduce`, `verify:contracts` |
+| Python | 3.10 or later | The Python client |
+| Stellar CLI | Not needed. Tested with 30.1.0, the newest | Only for the plugin: `pnpm run plugin:install` |
+
+Stellar runs protocol 30. The contracts were built with Rust 1.99.1, Soroban SDK 25.3 and Stellar CLI 30.0.1. `verify:contracts` fetches those by itself and leaves your own versions alone. Since version 30.1 the Stellar CLI has a `checkout` command of its own, which is why ours is `stellar inferenx checkout`.
 
 ```bash
-pnpm install
-pnpm run build && pnpm run typecheck && pnpm test
-pnpm run gateway          # your own gateway on Testnet. Funds itself, no API key needed
-pnpm run agents           # two agents do real work and pay for it, 2 to 4 minutes
+pnpm run build && pnpm run typecheck && pnpm test     # the usual three
+pnpm run dev:web                                      # only the website, reloads when you edit it
 ```
 
 | Setting | For | Default |
 | :--- | :--- | :--- |
-| none | `pnpm run gateway` buys its models from our gateway, like any agent | |
-| `OPENROUTER_API_KEY` | Use your own model provider | |
-| `INFERENX_FUNDER_SECRET` | Pay from your own account on Mainnet | A new, funded account on Testnet |
-| `INFERENX_GATEWAY_URL` | Point the clients to another gateway | The hosted one |
+| `OPENROUTER_API_KEY` | Your own model provider | `pnpm run gateway` and `local` buy models from our gateway, like any agent |
+| `INFERENX_FUNDER_SECRET` | Paying from your own account on Mainnet | A new, funded account on Testnet |
+| `INFERENX_GATEWAY_URL` | Pointing the clients to another gateway | The hosted one |
 
 [`.env.example`](.env.example) lists the rest, for a permanent gateway. License: [MIT](LICENSE).

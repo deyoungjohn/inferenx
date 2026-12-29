@@ -156,7 +156,7 @@ export function MorphSelect({
               )}
             </div>
             {selected && (
-              <div className="flex items-center gap-3 truncate text-[11px] text-muted">
+              <div className="flex flex-wrap items-center gap-x-3 text-[11px] text-muted">
                 <span>{selected.provider}</span>
                 {selected.meta && <span className="tabular-nums">{selected.meta}</span>}
               </div>
@@ -236,7 +236,7 @@ export function MorphSelect({
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-3 truncate text-[11px] text-muted">
+                      <div className="flex flex-wrap items-center gap-x-3 text-[11px] text-muted">
                         <span>{opt.provider}</span>
                         {opt.meta && <span className="tabular-nums">{opt.meta}</span>}
                       </div>

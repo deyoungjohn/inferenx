@@ -154,7 +154,7 @@ export function ExplorerPage() {
             </a>
             <Link
               to="/app"
-              className="inline-flex h-9 items-center rounded-full bg-white px-5 text-[13px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
+              className="btn inline-flex h-9 items-center rounded-full bg-white px-5 text-[13px] font-semibold text-[#111113] transition-opacity hover:opacity-90"
             >
               Open App
             </Link>
@@ -171,7 +171,7 @@ export function ExplorerPage() {
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <Tabs
               label="Network"
               options={[{ id: "mainnet", label: "Mainnet" }, { id: "testnet", label: "Testnet" }]}
@@ -182,7 +182,7 @@ export function ExplorerPage() {
               type="button"
               onClick={() => void load(network)}
               disabled={loading}
-              className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
+              className="btn inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
             >
               {loading ? "Refreshing…" : "Refresh"}
             </button>}
@@ -271,16 +271,16 @@ export function ExplorerPage() {
         )}
 
         {/* Paginated Transaction Table (max 10 rows per page invariant) */}
-        <div className="overflow-x-auto rounded-[12px] border border-line-subtle bg-surface px-5 py-3">
+        <div className="overflow-x-auto rounded-[12px] border border-line-subtle bg-surface px-3.5 py-3 sm:px-5">
           <table className="w-full text-left text-[13px]">
             <thead>
               <tr className="border-b border-line-subtle text-[12px] text-muted">
                 <th className="pb-3 pr-4 font-medium">Action</th>
-                <th className="pb-3 pr-4 font-medium">Asset</th>
+                <th className="hidden pb-3 pr-4 font-medium sm:table-cell">Asset</th>
                 <th className="pb-3 pr-4 font-medium">Channel</th>
                 <th className="pb-3 pr-4 font-medium">Amount</th>
-                <th className="pb-3 pr-4 font-medium">Timestamp</th>
-                <th className="pb-3 text-right font-medium">Transaction</th>
+                <th className="pb-3 font-medium max-sm:text-right sm:pr-4">Timestamp</th>
+                <th className="hidden pb-3 text-right font-medium sm:table-cell">Transaction</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line-subtle">
@@ -297,17 +297,24 @@ export function ExplorerPage() {
                         {ACTION_LABELS[tx.type] ?? tx.type}
                       </span>
                     </td>
-                    <td className="py-3 pr-4 text-fg-secondary">{tx.assetCode === "NATIVE" ? "XLM" : tx.assetCode}</td>
-                    <td className="py-3 pr-4 tabular-nums text-fg-secondary">
+                    <td className="hidden py-3 pr-4 text-fg-secondary sm:table-cell">{tx.assetCode === "NATIVE" ? "XLM" : tx.assetCode}</td>
+                    <td className="py-3 pr-3 tabular-nums text-fg-secondary sm:pr-4">
                       {shortenAddress(tx.channelId, 6, 5)}
                     </td>
                     <td className="py-3 pr-4 tabular-nums text-fg">
                       {formatAssetAmount(tx.amountUnits, tx.assetCode, network)}
                     </td>
-                    <td className="py-3 pr-4 tabular-nums text-muted">
-                      {tx.timestamp ? new Date(tx.timestamp).toLocaleString() : "—"}
+                    <td className="whitespace-nowrap py-3 tabular-nums text-muted max-sm:text-right sm:pr-4">
+                      {tx.timestamp ? (
+                        <>
+                          <span className="hidden sm:inline">{new Date(tx.timestamp).toLocaleString()}</span>
+                          <span className="sm:hidden">
+                            {new Date(tx.timestamp).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}
+                          </span>
+                        </>
+                      ) : "—"}
                     </td>
-                    <td className="py-3 text-right">
+                    <td className="hidden py-3 text-right sm:table-cell">
                       <a
                         href={url}
                         target="_blank"

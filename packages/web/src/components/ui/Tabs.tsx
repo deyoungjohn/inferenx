@@ -45,6 +45,8 @@ export function Tabs<T extends string>({
   const viewportRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
+  // Up to three tabs share the width of a phone. More of them scroll.
+  const phoneFill = !fill && options.length <= 3;
   const links = options.some((option) => option.href);
 
   const measure = useCallback(() => {
@@ -126,7 +128,7 @@ export function Tabs<T extends string>({
     <MotionConfig transition={reduce ? { duration: 0 } : GLIDE}>
       <motion.div
         layoutRoot
-        className={cn("max-w-full min-w-0 overflow-hidden rounded-full border border-line-subtle bg-surface-2", fill ? "w-full" : "w-fit", className)}
+        className={cn("max-w-full min-w-0 overflow-hidden rounded-full border border-line-subtle bg-surface-2", fill ? "w-full" : "w-full sm:w-fit", className)}
       >
         <motion.div
           ref={viewportRef}
@@ -140,7 +142,7 @@ export function Tabs<T extends string>({
             role={links ? undefined : "tablist"}
             aria-label={label}
             onKeyDown={onKeyDown}
-            className={cn("flex items-center gap-1", fill ? "w-full" : "w-max", SIZES[size].list)}
+            className={cn("flex items-center gap-1", fill ? "w-full" : phoneFill ? "w-full sm:w-max" : "w-max min-w-full", SIZES[size].list)}
           >
             {options.map((option) => {
               const active = option.id === value;
@@ -166,9 +168,10 @@ export function Tabs<T extends string>({
               const style = cn(
                 "relative z-10 inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium text-fg-secondary outline-none transition-colors hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted",
                 SIZES[size].tab,
+                phoneFill ? "max-sm:px-1 max-[420px]:text-[12.5px]" : !fill && "max-sm:px-2.5",
               );
               return (
-                <div key={option.id} data-active={active} className={cn("relative shrink-0", fill && "flex-1")}>
+                <div key={option.id} data-active={active} className={cn("relative", fill ? "min-w-0 flex-1" : phoneFill ? "min-w-0 flex-1 basis-0 sm:shrink-0 sm:flex-none" : "shrink-0 grow sm:grow-0")}>
                   {active && (
                     <motion.span data-pill="" layoutId={layoutId} layout style={{ borderRadius: 9999 }} className="absolute inset-0 bg-white" />
                   )}

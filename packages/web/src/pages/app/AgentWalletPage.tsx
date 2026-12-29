@@ -312,7 +312,7 @@ export function AgentWalletPage() {
       : primaryTokenMeta?.code || (activeNetwork === "mainnet" ? "USDC" : "XLM");
 
   const cliCheckoutSnippet = createdWallet
-    ? `export INFERENX_AGENT_SECRET="<paste-agent-key>"\nstellar checkout ${gatewayUrl}/v1/chat/completions \\\n  -X POST -d '{"model":"${activeNetwork === "mainnet" ? "openai/gpt-4o-mini" : "nvidia/nemotron-3.5-super-vl:free"}","stream":true,"messages":[{"role":"user","content":"Hello"}]}' \\\n  --network ${activeNetwork} --wallet ${createdWallet.walletContractId} --auto-close`
+    ? `export INFERENX_AGENT_SECRET="<paste-agent-key>"\nstellar inferenx checkout ${gatewayUrl}/v1/chat/completions \\\n  -X POST -d '{"model":"${activeNetwork === "mainnet" ? "openai/gpt-4o-mini" : "nvidia/nemotron-3.5-super-vl:free"}","stream":true,"messages":[{"role":"user","content":"Hello"}]}' \\\n  --network ${activeNetwork} --wallet ${createdWallet.walletContractId} --auto-close`
     : "";
 
   return (
@@ -324,7 +324,7 @@ export function AgentWalletPage() {
             <button
               type="button"
               onClick={openWalletSheet}
-              className="rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
+              className="btn rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
             >
               Connect Wallet
             </button>
@@ -333,7 +333,7 @@ export function AgentWalletPage() {
               type="button"
               onClick={() => inspectId && void loadWalletState(inspectId)}
               disabled={loadingState || !inspectId}
-              className="rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
+              className="btn rounded-full bg-surface-3 px-4 py-2 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
             >
               {loadingState ? "Refreshing…" : "Refresh"}
             </button>
@@ -380,7 +380,7 @@ export function AgentWalletPage() {
             href={`https://stellar.expert/explorer/${explorerSegment}/contract/${factoryId}`}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+            className="btn inline-flex items-center gap-1 rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
           >
             Factory contract
             <ExternalLink className="h-3 w-3 text-muted" />
@@ -396,7 +396,7 @@ export function AgentWalletPage() {
             <button
               type="button"
               onClick={openWalletSheet}
-              className="mt-4 rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
+              className="btn mt-4 rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
             >
               Connect Wallet
             </button>
@@ -489,7 +489,7 @@ export function AgentWalletPage() {
                 type="button"
                 onClick={() => void handleCreateWallet()}
                 disabled={creating}
-                className="rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="btn rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 {creating ? "Deploying Agent Wallet…" : "Create Agent Wallet"}
               </button>
@@ -508,7 +508,7 @@ export function AgentWalletPage() {
               href={createdWallet.contractUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+              className="btn inline-flex items-center gap-1 rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
             >
               View on Stellar Expert
               <ExternalLink className="h-3 w-3 text-muted" />
@@ -577,7 +577,7 @@ export function AgentWalletPage() {
           <button
             type="button"
             onClick={() => setManualLookupOpen((v) => !v)}
-            className="rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+            className="btn rounded-full bg-surface-3 px-3.5 py-1.5 text-[11px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
           >
             {manualLookupOpen ? "Hide lookup" : "Lookup by ID"}
           </button>
@@ -601,7 +601,7 @@ export function AgentWalletPage() {
             <button
               type="submit"
               disabled={loadingState || !inspectId.trim()}
-              className="rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="btn rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {loadingState ? "Loading…" : "Inspect"}
             </button>
@@ -671,7 +671,7 @@ export function AgentWalletPage() {
                 type="button"
                 onClick={() => void handleFundWallet()}
                 disabled={funding}
-                className="rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="btn rounded-full bg-white px-5 py-2 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 {funding ? "Funding…" : "Fund Wallet"}
               </button>

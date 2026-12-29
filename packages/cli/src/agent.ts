@@ -478,7 +478,7 @@ function printAgentHelp(io: AgentCliIo): void {
       "",
       "Usage:",
       '  inferenx agent run "<goal>" [options]',
-      '  stellar checkout agent run "<goal>" [options]',
+      '  stellar inferenx agent run "<goal>" [options]',
       "",
       "Options:",
       "  --workspace <dir>         Local workspace directory the agent can inspect (default: cwd)",

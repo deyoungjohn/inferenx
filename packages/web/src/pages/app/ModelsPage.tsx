@@ -109,7 +109,7 @@ export function ModelsPage() {
           <button
             type="button"
             onClick={() => void loadModels()}
-            className="inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
+            className="btn inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]"
           >
             {loading ? "Refreshing…" : "Refresh"}
           </button>
@@ -150,15 +150,15 @@ export function ModelsPage() {
           }
         />
 
-        <div className="overflow-x-auto rounded-[12px] border border-line-subtle bg-surface px-5 py-3">
+        <div className="overflow-x-auto rounded-[12px] border border-line-subtle bg-surface px-3.5 py-3 sm:px-5">
           <table className="w-full text-left text-[12.5px]">
             <thead>
               <tr className="border-b border-line-subtle text-[12px] text-muted">
                 <th className="pb-2.5 pr-3 font-medium">Model</th>
                 <th className="pb-2.5 pr-3 font-medium">Provider</th>
                 <th className="pb-2.5 pr-3 font-medium">Context</th>
-                <th className="pb-2.5 pr-3 font-medium">Input / output (per 1M)</th>
-                <th className="w-8 pb-2.5 text-right font-medium" aria-label="Open" />
+                <th className="pb-2.5 pr-3 font-medium"><span className="max-sm:hidden">Input / output (per 1M)</span><span className="sm:hidden">$ per 1M</span></th>
+                <th className="hidden w-8 pb-2.5 text-right font-medium sm:table-cell" aria-label="Open" />
               </tr>
             </thead>
             <tbody className="divide-y divide-line-subtle">
@@ -180,7 +180,7 @@ export function ModelsPage() {
                       `$${m.inputPriceUsdPer1M} / $${m.outputPriceUsdPer1M}`
                     )}
                   </td>
-                  <td className="py-2.5 text-right">
+                  <td className="hidden py-2.5 text-right sm:table-cell">
                     <ArrowRight className="ml-auto h-3.5 w-3.5 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-fg" />
                   </td>
                 </tr>

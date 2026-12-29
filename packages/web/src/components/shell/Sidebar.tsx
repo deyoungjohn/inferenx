@@ -6,6 +6,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
 import { cn } from "../../lib/cn";
 import {
@@ -344,6 +345,18 @@ export function MobileNav({
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    const { overflow } = document.body.style;
+    document.body.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = overflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   return (
     <div className="sticky top-0 z-30 border-b border-line-subtle bg-surface/95 px-4 py-2.5 backdrop-blur md:hidden">
       <div className="flex items-center justify-between gap-3">
@@ -380,10 +393,14 @@ export function MobileNav({
         </div>
       </div>
 
-      {open && (
-        <div className="fixed inset-0 z-50 flex bg-black/70" onClick={() => setOpen(false)}>
+      {/* In the body: the blur of this header would otherwise confine the menu to the header's box. */}
+      {open && createPortal(
+        <div className="fixed inset-0 z-50 flex bg-black/70 md:hidden" onClick={() => setOpen(false)}>
           <div
-            className="flex h-full w-64 flex-col border-r border-line bg-surface p-4 shadow-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu"
+            className="flex h-dvh w-[82vw] max-w-[320px] flex-col border-r border-line bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-card"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-4">
@@ -414,6 +431,7 @@ export function MobileNav({
                 network={network}
                 prepaidBalanceUnits={prepaidBalanceUnits}
                 prepaidAssetCode={prepaidAssetCode}
+                prepaidChannelStatus={prepaidChannelStatus}
                 onOpenWalletSheet={() => {
                   setOpen(false);
                   onOpenWalletSheet();
@@ -432,7 +450,8 @@ export function MobileNav({
               />
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

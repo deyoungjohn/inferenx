@@ -43,7 +43,7 @@ export interface ParsedCheckoutArgs {
 }
 
 /**
- * Curl-compatible argument parser for `stellar checkout` / `inferenx checkout`.
+ * Curl-compatible argument parser for `stellar inferenx checkout` / `inferenx checkout`.
  * Supports `-X/--method`, `-H/--header` (repeatable), `-d/--data`, plus long `--key value` flags.
  */
 export function parseCheckoutArgv(argv: string[]): ParsedCheckoutArgs {
@@ -106,10 +106,10 @@ export function printCheckoutHelp(io: CheckoutCliIo): void {
   const c = createPalette();
   io.stdout(
     [
-      c.banner("stellar checkout — Universal Stellar CLI Plugin for x402 & MPP Endpoints"),
+      c.banner("stellar inferenx checkout — Universal Stellar CLI Plugin for x402 & MPP Endpoints"),
       "",
       c.step("Usage:"),
-      "  stellar checkout <url> [options]",
+      "  stellar inferenx checkout <url> [options]",
       "  inferenx checkout <url> [options]",
       "",
       c.step("Supported Payment Rails:"),
@@ -140,14 +140,14 @@ export function printCheckoutHelp(io: CheckoutCliIo): void {
       "  --session <path>             Persist/reuse open MPP channel (default: ~/.inferenx/session.json)",
       "",
       c.step("Plugin subcommands:"),
-      "  stellar checkout wallet ...  Manage policy-enforced AgentWallet smart accounts",
-      "  stellar checkout agent  ...  Run the autonomous tool-using Inferenx agent",
+      "  stellar inferenx wallet ...  Manage policy-enforced AgentWallet smart accounts",
+      "  stellar inferenx agent  ...  Run the autonomous tool-using Inferenx agent",
       "",
       c.step("Examples:"),
-      "  stellar checkout https://api.inferenx.incepture.dev/v1/chat/completions \\",
+      "  stellar inferenx checkout https://api.inferenx.incepture.dev/v1/chat/completions \\",
       '    -X POST -d \'{"model":"openai/gpt-4o-mini","stream":true,"messages":[{"role":"user","content":"Hi"}]}\' \\',
       "    --source inferenx-agent --auto-close",
-      "  stellar checkout https://merchant.example/x402/resource --wallet C... --max-amount 0.10",
+      "  stellar inferenx checkout https://merchant.example/x402/resource --wallet C... --max-amount 0.10",
       "",
     ].join("\n"),
   );

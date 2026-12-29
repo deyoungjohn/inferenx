@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Installs the `stellar-checkout` (and `stellar-inferenx`) Stellar CLI plugin binaries
-# onto your PATH so `stellar plugin ls` detects them and `stellar checkout <url>` works natively.
+# Adds `stellar inferenx` to the Stellar CLI, which finds plugins as programs named `stellar-...` on your PATH.
+# `stellar checkout` reaches us only up to Stellar CLI 30.0. Version 30.1 has a command of its own with that name.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI_DIR="$ROOT_DIR/packages/cli"
@@ -43,8 +43,8 @@ ln -sf "$CLI_DIR/dist/stellar-checkout.js" "$BIN_DIR/stellar-checkout"
 ln -sf "$CLI_DIR/dist/bin.js" "$BIN_DIR/stellar-inferenx"
 
 echo "Installed Stellar CLI plugins into $BIN_DIR:"
-echo "  - $BIN_DIR/stellar-checkout  -> invoke via: stellar checkout <url> [options]"
-echo "  - $BIN_DIR/stellar-inferenx  -> invoke via: stellar inferenx <command> [options]"
+echo "  stellar inferenx <command>        everything the inferenx command can do"
+echo "  stellar inferenx checkout <url>   pays x402, MPP and Inferenx endpoints"
 
 if command -v stellar >/dev/null 2>&1; then
   echo ""

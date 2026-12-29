@@ -338,7 +338,7 @@ export function StackedSettlementCard() {
           <span className="text-right">Status</span>
         </div>
 
-        <div className="mt-2 grid grid-cols-3 items-center rounded-[10px] border border-white/[0.06] bg-[#141517] px-3.5 py-2.5 text-[13px]">
+        <div className="mt-2 grid grid-cols-3 items-center gap-2 rounded-[10px] border border-white/[0.06] bg-[#141517] px-3.5 py-2.5 text-[13px]">
           <div className="flex items-center gap-2 font-semibold text-white">
             <Zap className="h-3.5 w-3.5 text-white" />
             <span>Stellar</span>
@@ -453,7 +453,7 @@ export function LatencyAreaChart() {
         ].map((m) => (
           <div key={m.k}>
             <p className="text-caption text-[10.5px] text-muted">{m.k}</p>
-            <p className="mt-0.5 font-mono text-[12.5px] font-semibold tabular-nums text-fg">
+            <p className="mt-0.5 font-mono text-[12.5px] font-semibold tabular-nums text-fg max-[400px]:text-[10.5px]">
               {m.v}
             </p>
           </div>

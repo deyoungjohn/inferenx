@@ -63,6 +63,15 @@ export function LandingPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileMenuOpen]);
+
   const modelCountLabel = liveModelCount ? `${liveModelCount.toLocaleString()}` : "340+";
 
   return (
@@ -89,9 +98,6 @@ export function LandingPage() {
               </Link>
               <Link to="/app/models" className="transition-colors hover:text-fg">
                 Models
-              </Link>
-              <Link to="/app/channels" className="transition-colors hover:text-fg">
-                Channels
               </Link>
               <a
                 href={`https://stellar.expert/explorer/public/contract/${VERIFIED_MAINNET_FACTORY}`}
@@ -130,8 +136,16 @@ export function LandingPage() {
             </button>
           </div>
         </div>
-        {mobileMenuOpen && (
-          <div className="border-t border-line-subtle bg-bg/98 px-4 py-4 md:hidden">
+      </header>
+
+      {mobileMenuOpen && (
+        <>
+          <div
+            aria-hidden
+            onClick={() => setMobileMenuOpen(false)}
+            className="fixed inset-0 top-[65px] z-30 bg-black/50 md:hidden"
+          />
+          <div className="fixed inset-x-0 top-[65px] z-40 border-b border-line-subtle bg-bg/95 px-4 py-4 shadow-[0_18px_40px_rgba(0,0,0,0.55)] backdrop-blur-md md:hidden">
             <nav className="flex flex-col gap-2 text-[14px] font-medium text-fg-secondary">
               <Link
                 to="/docs"
@@ -161,13 +175,6 @@ export function LandingPage() {
               >
                 Models
               </Link>
-              <Link
-                to="/app/channels"
-                onClick={() => setMobileMenuOpen(false)}
-                className="rounded-control px-3 py-2 transition-colors hover:bg-surface-2 hover:text-fg"
-              >
-                Channels
-              </Link>
               <a
                 href={`https://stellar.expert/explorer/public/contract/${VERIFIED_MAINNET_FACTORY}`}
                 target="_blank"
@@ -189,15 +196,15 @@ export function LandingPage() {
               </a>
             </nav>
           </div>
-        )}
-      </header>
+        </>
+      )}
 
       <main>
         {/* 1. Asymmetric 3-Column Hero with Radial Starburst */}
         <section className="relative overflow-hidden border-b border-line-subtle">
           <div className="mx-auto grid max-w-[1240px] grid-cols-1 items-center gap-10 px-4 py-20 sm:px-6 lg:grid-cols-12 lg:py-28">
             <div className="lg:col-span-5">
-              <HeroTitle text="The AI inference gateway built for agents" className="text-[46px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[58px]" />
+              <HeroTitle text="The AI inference gateway built for autonomous agents" className="text-[46px] font-bold leading-[1.08] tracking-[-0.015em] text-fg sm:text-[58px]" />
               <Reveal delay={0.35} className="mt-8 flex flex-wrap items-center gap-3.5">
                 <Link
                   to="/app/start"
@@ -800,11 +807,6 @@ export function LandingPage() {
                 >
                   GitHub Repository
                 </a>
-              </li>
-              <li>
-                <Link to="/app/settings" className="hover:text-fg">
-                  Gateway Settings
-                </Link>
               </li>
             </ul>
           </div>

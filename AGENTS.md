@@ -35,6 +35,7 @@ Inferenx is built for autonomous AI agents (MCP, A2A, CLI, TypeScript SDK, headl
 - `contracts/scripts` — Reproducible build and deployment scripts for `stellar-experimental/one-way-channel` (`build-wasm.sh`, `deploy-factory.sh`).
 - `scripts/agents/` — Two agents that do real work and pay for it (`pnpm run agents [--mainnet]`). The quickest way to see the product work.
 - `scripts/gateway/` — A gateway of your own in one command (`pnpm run gateway`), without an API key. `pnpm run verify --testnet --local-gateway` tests it.
+- `providers.example.json` — Models from other providers for a gateway of your own (`PROVIDERS_FILE`), beside OpenRouter or without it.
 - `scripts/contracts/` — `pnpm run contracts:renew [--check]`. Stellar archives contracts whose storage is not paid for. Testnet pays for 7 days on deployment, Mainnet for 120.
 - `scripts/reproduce/` — `pnpm run reproduce [--deploy-contracts]`: everything on Testnet with a new gateway key, the caller's OpenRouter key and, if asked, freshly deployed contracts.
 - `scripts/live-e2e.ts` — One small agent in under a minute (`pnpm run e2e:live --testnet|--mainnet [--sponsored]`): `open` → tool calls with streamed, paid answers → `status` → `settle` → `close`.

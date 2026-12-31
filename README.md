@@ -112,7 +112,7 @@ flowchart LR
     CH["Payment channel<br/>contract"]
     W["Agent wallet<br/>contract (optional)"]
   end
-  O["340+ models<br/>via OpenRouter"]
+  O["Models: 340+ via OpenRouter,<br/>or your own providers"]
   C -- "1. open: one deposit" --> CH
   W -. "limits what may be deposited" .-> CH
   C -- "2. request" --> M
@@ -204,6 +204,7 @@ We ran these ourselves and got paid answers, on Testnet or Mainnet, except where
 | Getting out | Close at any time, or [take the deposit back without us](docs/guides/disputes.mdx) |
 | Seeing what happens | A playground with a wire inspector, a dashboard per wallet, and a public [explorer](https://inferenx.incepture.dev/explorer) for our channels and for x402 on Stellar |
 | [Running it yourself](docs/guides/run-a-gateway.mdx) | `pnpm run local` starts the website and a gateway of your own |
+| [Any model provider](docs/guides/run-a-gateway.mdx#your-own-models) | A gateway can sell models from any service with an OpenAI-compatible API, beside OpenRouter or without it. [Shown on Testnet](scripts/verify/results/testnet-own-model.md) with Llama on our own computer: 10 of 10 channel checks |
 
 ## Verification results
 
@@ -351,7 +352,8 @@ pnpm run dev:web                                      # only the website, reload
 
 | Setting | For | Default |
 | :--- | :--- | :--- |
-| `OPENROUTER_API_KEY` | Your own model provider | `pnpm run gateway` and `local` buy models from our gateway, like any agent |
+| `OPENROUTER_API_KEY` | Models from your own OpenRouter account | `pnpm run gateway` and `local` buy models from our gateway, like any agent |
+| `PROVIDERS_FILE` | Models from anywhere else, as in [`providers.example.json`](providers.example.json) | None |
 | `INFERENX_FUNDER_SECRET` | Paying from your own account on Mainnet | A new, funded account on Testnet |
 | `INFERENX_GATEWAY_URL` | Pointing the clients to another gateway | The hosted one |
 

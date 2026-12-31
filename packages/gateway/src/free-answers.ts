@@ -1,11 +1,20 @@
+import type { GatewayConfig } from "./config.js";
 import type { InternalModelConfig } from "./models.js";
 
+/** Whether it draws from the free answers of our OpenRouter account. */
 export function isFreeModel(model: InternalModelConfig): boolean {
+  if (model.external) return false;
   return (
     model.id === "openrouter/free" ||
     model.id.endsWith(":free") ||
     (model.inputPriceUnitsPer1M === 0n && model.outputPriceUnitsPer1M === 0n)
   );
+}
+
+/** Testnet money is worth nothing, so a gateway there answers only with models that cost it nothing, or that its owner allows. */
+export function isOffered(config: Pick<GatewayConfig, "network" | "openRouterApiKey">, model: InternalModelConfig): boolean {
+  if (config.network !== "testnet") return true;
+  return model.external ? model.external.testnet : !config.openRouterApiKey || isFreeModel(model);
 }
 
 /** A request that a model provider did not answer, in terms a caller can act on. */
@@ -91,9 +100,9 @@ export class FreeAnswers {
    * behind a hosted MCP client.
    */
   take(model: InternalModelConfig, channelId: string, address?: string): UpstreamFailure | null {
-    if (!isFreeModel(model)) return null;
+    if (!isFreeModel(model) && !model.external?.testnet) return null;
     const now = Date.now();
-    if (this.usedUp && now < this.usedUp.until) return describeUpstreamFailure(this.usedUp.failure);
+    if (!model.external && this.usedUp && now < this.usedUp.until) return describeUpstreamFailure(this.usedUp.failure);
     const today = Math.floor(now / 86_400_000);
     if (today !== this.day) {
       this.day = today;
@@ -118,8 +127,8 @@ export class FreeAnswers {
   }
 
   /** Remembers a used-up quota, so that the next callers hear it at once. */
-  noteFailure(err: unknown): void {
-    if (describeUpstreamFailure(err).error !== "FREE_ANSWERS_USED_UP") return;
+  noteFailure(err: unknown, model: InternalModelConfig): void {
+    if (model.external || describeUpstreamFailure(err).error !== "FREE_ANSWERS_USED_UP") return;
     const now = Date.now();
     this.usedUp = { until: Math.min(now + RECHECK_MS, now + secondsUntilReset(now) * 1000), failure: err };
   }

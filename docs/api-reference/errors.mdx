@@ -15,6 +15,7 @@ Errors are JSON with an `error` code, and usually a `message` for people.
 | `COST_LIMIT_TOO_LOW` | 400 | Raise `max_cost_units`, or shorten the prompt. Nothing was billed |
 | `TESTNET_FREE_MODELS_ONLY` | 403 | Use a model that ends in `:free` |
 | `AUDIO_NOT_SUPPORTED` | 400 | The model has a separate price for audio. Use another one that accepts audio |
+| `INPUT_NOT_SUPPORTED` | 400 | This gateway sends no pictures, audio or video to that model. Use another one |
 | `TOOL_NOT_SUPPORTED` | 400 | Send only tools of type `function`. Web search and other tools of OpenRouter are not offered |
 | `PROMPT_TOO_LONG` | 400 | The provider charges more for prompts of this length. Shorten it, or use another model |
 | `MODEL_NOT_FOUND` | 404 | Take an ID from `/v1/models` |

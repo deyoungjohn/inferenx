@@ -1,6 +1,7 @@
 import type { ChatContentPart } from "@inferenx/shared";
 import type { GatewayConfig } from "./config.js";
 import { isHeavyReasoningModel } from "./models.js";
+import type { ModelProvider } from "./providers.js";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -133,7 +134,7 @@ export function estimateMessagesPromptTokens(messages: ChatMessage[]): number {
 }
 
 /**
- * Shared OpenAI-compatible SSE stream parser used by OpenRouter, Cloudflare Workers AI, and Ollama.
+ * Shared OpenAI-compatible SSE stream parser used by every provider.
  */
 async function* parseOpenAiSseStream(
   response: Response,
@@ -346,71 +347,32 @@ export class OpenRouterUpstreamProvider implements UpstreamProvider {
   }
 }
 
-export class WorkersAiUpstreamProvider implements UpstreamProvider {
-  readonly name = "workers_ai";
+/** Any service with an OpenAI-compatible `/chat/completions`, from `PROVIDERS_FILE`. */
+export class OpenAiCompatibleUpstreamProvider implements UpstreamProvider {
+  readonly name: string;
 
   constructor(
-    private readonly accountId: string,
-    private readonly apiToken: string,
+    private readonly provider: ModelProvider,
     private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
+  ) {
+    this.name = provider.name;
+  }
 
   async *streamChatCompletion(
     req: UpstreamChatRequest,
     signal?: AbortSignal,
   ): AsyncIterable<UpstreamChunk> {
-    if (!this.accountId || !this.apiToken) {
-      throw new Error(
-        "CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required for UPSTREAM_PROVIDER=workers_ai",
-      );
-    }
-
-    const url = `https://api.cloudflare.com/client/v4/accounts/${this.accountId}/ai/v1/chat/completions`;
-    const res = await this.fetchImpl(url, {
+    const { baseUrl, apiKey, maxTokensField, upstreamIds } = this.provider;
+    const res = await this.fetchImpl(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${this.apiToken}`,
         "Content-Type": "application/json",
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
       },
       body: JSON.stringify({
-        model: req.model,
+        model: upstreamIds.get(req.model) ?? req.model,
         messages: req.messages,
-        max_tokens: req.maxTokens,
-        temperature: req.temperature,
-        ...req.sampling,
-        stream: true,
-      }),
-      signal,
-    });
-
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
-      throw new Error(`Workers AI upstream error (${res.status}): ${errBody.slice(0, 300)}`);
-    }
-
-    yield* parseOpenAiSseStream(res, estimateMessagesPromptTokens(req.messages), signal);
-  }
-}
-
-export class OllamaUpstreamProvider implements UpstreamProvider {
-  readonly name = "ollama";
-
-  constructor(
-    private readonly baseUrl: string = "http://127.0.0.1:11434/v1",
-    private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
-
-  async *streamChatCompletion(
-    req: UpstreamChatRequest,
-    signal?: AbortSignal,
-  ): AsyncIterable<UpstreamChunk> {
-    const res = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: req.model,
-        messages: req.messages,
-        max_tokens: req.maxTokens,
+        [maxTokensField]: req.maxTokens,
         temperature: req.temperature,
         ...req.sampling,
         ...(req.tools && req.tools.length > 0 ? { tools: req.tools } : {}),
@@ -424,10 +386,31 @@ export class OllamaUpstreamProvider implements UpstreamProvider {
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      throw new Error(`Ollama upstream error (${res.status}): ${errBody.slice(0, 300)}`);
+      throw new Error(`${this.name} upstream error (${res.status}): ${errBody.slice(0, 300)}`);
     }
 
     yield* parseOpenAiSseStream(res, estimateMessagesPromptTokens(req.messages), signal);
+  }
+}
+
+/** Sends each request to the provider that has the model, and everything else to the main one. */
+export class RoutedUpstreamProvider implements UpstreamProvider {
+  readonly name = "routed";
+  private readonly routes = new Map<string, UpstreamProvider>();
+
+  constructor(
+    providers: ModelProvider[],
+    private readonly main: UpstreamProvider,
+    fetchImpl: typeof fetch = fetch,
+  ) {
+    for (const provider of providers) {
+      const upstream = new OpenAiCompatibleUpstreamProvider(provider, fetchImpl);
+      for (const id of provider.upstreamIds.keys()) this.routes.set(id, upstream);
+    }
+  }
+
+  streamChatCompletion(req: UpstreamChatRequest, signal?: AbortSignal): AsyncIterable<UpstreamChunk> {
+    return (this.routes.get(req.model) ?? this.main).streamChatCompletion(req, signal);
   }
 }
 
@@ -517,13 +500,6 @@ export function createUpstreamProvider(
         config.openRouterApiKey,
         env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
       );
-    case "workers_ai":
-      return new WorkersAiUpstreamProvider(
-        env.CLOUDFLARE_ACCOUNT_ID ?? "",
-        env.CLOUDFLARE_API_TOKEN ?? "",
-      );
-    case "ollama":
-      return new OllamaUpstreamProvider(env.OLLAMA_BASE_URL ?? "http://127.0.0.1:11434/v1");
     case "mock":
     default:
       return new MockUpstreamProvider();

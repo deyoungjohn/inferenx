@@ -38,7 +38,7 @@ import { closeForAmountDue, settleBilledUsage } from "./settlement.js";
 import { REPLAY_WINDOW_MS } from "./request-auth.js";
 import { RequestCostLimit } from "./cost-limit.js";
 import type { GatewayDrain } from "./drain.js";
-import { type FreeAnswers, describeUpstreamFailure, isFreeModel, type UpstreamFailure } from "./free-answers.js";
+import { type FreeAnswers, describeUpstreamFailure, isFreeModel, isOffered, type UpstreamFailure } from "./free-answers.js";
 import { type PrepaymentLimits, prepaymentRefusal } from "./prepayment.js";
 import type { ChannelStore } from "./store.js";
 import { estimateMessagesPromptTokens, type UpstreamProvider } from "./upstream.js";
@@ -527,15 +527,8 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           }
           const onlyFree =
             typeof args.onlyFree === "boolean" ? args.onlyFree : config.network === "testnet";
-          let models = await modelCatalog.listModels();
-          if (onlyFree) {
-            models = models.filter(
-              (m) =>
-                m.id === "openrouter/free" ||
-                m.id.endsWith(":free") ||
-                (m.inputPriceUnitsPer1M === 0n && m.outputPriceUnitsPer1M === 0n),
-            );
-          }
+          let models = (await modelCatalog.listModels()).filter((m) => isOffered(config, m));
+          if (onlyFree) models = models.filter((m) => isFreeModel(m) || m.external?.testnet);
           const items = models.slice(0, limit).map(serializeModelPricing);
           const payload = {
             network: config.network,
@@ -929,7 +922,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           if (!model) {
             return c.json(jsonRpcOk(id, toolErr(`Model not found: ${modelId}`)), 200);
           }
-          if (config.network === "testnet" && Boolean(config.openRouterApiKey) && !isFreeModel(model)) {
+          if (!isOffered(config, model)) {
             return c.json(
               jsonRpcOk(
                 id,
@@ -1136,7 +1129,7 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
             });
           } catch (upstreamErr) {
             console.error("[inferenx-mcp] Upstream request failed:", upstreamErr);
-            freeAnswers.noteFailure(upstreamErr);
+            freeAnswers.noteFailure(upstreamErr, model);
             return c.json(jsonRpcOk(id, failedAnswer(describeUpstreamFailure(upstreamErr))), 200);
           }
 

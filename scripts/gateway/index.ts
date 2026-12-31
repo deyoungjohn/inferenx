@@ -3,6 +3,7 @@
  *
  *   pnpm run gateway                                    Testnet, funds itself
  *   INFERENX_FUNDER_SECRET=S... pnpm run gateway --mainnet
+ *   PROVIDERS_FILE=providers.json pnpm run gateway      with models of your own, see providers.example.json
  */
 import "../lib/wrap.js";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -41,7 +42,11 @@ try {
   console.log(`
   ${c.okBold("Ready.")} In another terminal:
 
-    ${c.value(`pnpm run agents --${network} --gateway ${gateway.url}`)}
+    ${c.value(
+      gateway.ownModels.length
+        ? `pnpm run e2e:live --${network} --gateway ${gateway.url} --model ${gateway.ownModels[0]} --prompt "Say hello."`
+        : `pnpm run agents --${network} --gateway ${gateway.url}`,
+    )}
     ${c.value(`curl ${gateway.url}/health`)}
 
   ${c.label(`Its log is in ${gateway.logPath}. Press Ctrl-C to stop it.`)}`);

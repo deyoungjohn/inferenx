@@ -33,7 +33,7 @@ interface LiquidGlassSearchProps {
 export function LiquidGlassSearch({
   items,
   layers,
-  placeholder = "Search free OpenRouter models…",
+  placeholder = "Search free models…",
   onSelect,
   onQueryChange,
   emptyText = "No matching models",

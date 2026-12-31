@@ -20,6 +20,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 agent-output/
+/providers.json
 .venv/
 contracts/*/test_snapshots/
 python/build/

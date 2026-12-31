@@ -152,11 +152,13 @@ describe("model providers from PROVIDERS_FILE", () => {
     ]);
     expect((await g.list()).map((m) => m.id)).toEqual(["allowed/m", "allowed/eyes"]);
     expect((await g.ask("paid/m")).body.error).toBe("TESTNET_FREE_MODELS_ONLY");
-    const picture = [{ type: "text", text: "What is this?" }, { type: "image_url", image_url: { url: "https://example.org/a.png" } }];
+    const show = (url: string) => [{ type: "text", text: "What is this?" }, { type: "image_url", image_url: { url } }];
+    const picture = show("data:image/png;base64,AAAA");
     const sound = [{ type: "input_audio", input_audio: { data: "AAAA", format: "wav" } }];
     expect((await g.ask("allowed/m", picture)).body.error).toBe("INPUT_NOT_SUPPORTED");
     expect((await g.ask("allowed/eyes", picture)).status).toBe(200);
     expect((await g.ask("allowed/eyes", sound)).body.error).toBe("INPUT_NOT_SUPPORTED");
+    expect((await g.ask("allowed/eyes", show("https://example.org/a.png"))).body).toMatchObject({ error: "INPUT_NOT_SUPPORTED", message: expect.stringMatching(/only as data/) });
     expect(server.seen).toHaveLength(1);
   });
 

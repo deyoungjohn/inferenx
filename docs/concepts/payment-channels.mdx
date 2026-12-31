@@ -19,6 +19,10 @@ A channel is one small contract on Stellar that holds one deposit. Inferenx uses
 
 Each signature is for the total so far, not for one payment. If you signed 100, then 250, the gateway can take 250, not 350. Only the newest matters, so there is nothing to add up onchain and nothing to use twice.
 
+## What others can see
+
+Channels are public, like everything on Stellar. The gateway also shows a channel's bill and newest signature to anyone who asks for it by the channel's ID or by the account that opened it. Nobody else can cash that signature: the contract also asks for the gateway's own approval. Prompts and answers are never shown. To keep your channels apart from your other activity, open them from an account of their own.
+
 ## Two ways to pay
 
 - **Checkpoints** (`X-MPP-Mode: stream-checkpoint`): the client signs a small amount at the start and more while the answer streams. All our clients use this. A model that may think without showing it is signed for in full before it starts, because its hidden tokens are counted only at the end. Free models are the exception.

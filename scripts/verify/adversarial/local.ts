@@ -5,7 +5,7 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -2619,6 +2619,193 @@ export const localChecks: Array<Check<Code>> = [
         }
       }
       return seen.join("; ");
+    },
+  },
+  {
+    id: "G37",
+    area: "Gateway",
+    title: "A slow status read does not reopen a channel that is closing",
+    seenIn: "0.1.18",
+    bug: "the read wrote back the status from before the close, and the gateway answered on credit that Stellar was already paying back",
+    run: async (code) => {
+      const h = await local(code);
+      const ask = JSON.stringify({ model: EXPENSIVE, max_tokens: 400, messages: [{ role: "user", content: "hi" }] });
+      const quote = (await (await h.app.request(CHAT, h.signed(CHAT, ask))).json()) as { requiredCumulativeUnits: string };
+      await h.commit(BigInt(quote.requiredCumulativeUnits));
+      const read = h.chain.getOnChainState;
+      h.chain.getOnChainState = async () => {
+        const state = await read();
+        await sleep(100);
+        return state;
+      };
+      const close = h.chain.closeChannel;
+      h.chain.closeChannel = async (...args) => {
+        await sleep(250);
+        return close(...args);
+      };
+      const reading = h.app.request(`/v1/channels/${CHANNEL_ID}`);
+      await sleep(20);
+      const path = `/v1/channels/${CHANNEL_ID}/close`;
+      const closing = h.app.request(path, h.signed(path, JSON.stringify({ finalCommitmentUnits: "0", finalCommitmentSignatureHex: sign(0, h.key) })));
+      await reading;
+      const answer = await h.app.request(CHAT, h.signed(CHAT, ask));
+      must((await closing).status === 200, `the close failed with ${(await closing).status}`);
+      const { billedUnits, status } = (await h.store.getChannel(CHANNEL_ID))!;
+      must(answer.status === 409 && billedUnits === "0", `a request during the close got ${answer.status}, and ${billedUnits} units were billed on a channel that paid out 0`);
+      must(status === "CLOSED", `the channel is ${status}`);
+      return "a request during the close got 409, nothing was billed after the payout";
+    },
+  },
+  {
+    id: "G38",
+    area: "Gateway",
+    title: "A close that nobody could confirm keeps the channel shut",
+    seenIn: "0.1.18",
+    bug: "when Stellar stopped answering after the close was sent, the channel opened again, and the gateway answered with nothing left to collect from",
+    run: async (code) => {
+      const h = await local(code);
+      const { gatewaySignerSecretKey } = h.config;
+      const signer = Keypair.fromSecret(gatewaySignerSecretKey!);
+      const account = xdr.LedgerEntryData.account(
+        new xdr.AccountEntry({
+          accountId: signer.xdrPublicKey(), balance: 1_000_000_000n, seqNum: 5n, numSubEntries: 0, inflationDest: null, flags: 0,
+          homeDomain: "", thresholds: Buffer.from([1, 0, 0, 0]), signers: [], ext: xdr.AccountEntryExt.v0(),
+        } as never),
+      ).toXDR("base64");
+      const key = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: signer.xdrPublicKey() })).toXDR("base64");
+      const landed = { status: "SUCCESS", latestLedger: 3, ledger: 3 };
+      const config = { ...h.config, rpcUrl: "https://node.example", paidRpcUrl: "" };
+      /** Closes through the real Stellar code. The node takes the transaction, then says `after`. */
+      const closeWith = async (send: Record<string, unknown>, after: () => Record<string, unknown>) => {
+        const node = (method: string) => {
+          if (method === "getLedgerEntries") return { latestLedger: 1, entries: [{ key, xdr: account, lastModifiedLedgerSeq: 1 }] };
+          if (method === "simulateTransaction") {
+            return { minResourceFee: "4000", events: [], latestLedger: 2, transactionData: new SorobanDataBuilder().build().toXDR("base64"), results: [{ auth: [], xdr: xdr.ScVal.scvVoid().toXDR("base64") }] };
+          }
+          return method === "sendTransaction" ? { hash: "a".repeat(64), latestLedger: 2, latestLedgerCloseTime: "1", ...send } : after();
+        };
+        h.chain.closeChannel = (_id, units, signature) =>
+          withNodes({ "node.example": node }, () => new code.gateway.RpcChainChannelService(config).closeChannel(CHANNEL_ID, units, signature));
+        const path = `/v1/channels/${CHANNEL_ID}/close`;
+        const res = await h.app.request(path, h.signed(path, JSON.stringify({ finalCommitmentUnits: "0", finalCommitmentSignatureHex: sign(0, h.key) })));
+        return { code: res.status, status: (await h.store.getChannel(CHANNEL_ID))!.status };
+      };
+      const refused = await closeWith({ status: "ERROR", errorResult: undefined }, () => landed);
+      must(refused.code >= 500 && refused.status === "OPEN", `Stellar refused the close, and the channel is ${refused.status} (${refused.code})`);
+      const lost = await closeWith({ status: "PENDING" }, () => {
+        throw new Error("node down");
+      });
+      must(lost.code >= 500, `a close that nobody confirmed answered ${lost.code}`);
+      must(lost.status === "CLOSING", `the close may have gone through, but the channel is ${lost.status}`);
+      await h.commit(1);
+      const body = JSON.stringify({ model: MODEL, max_tokens: 20, messages: [{ role: "user", content: "hi" }] });
+      must((await h.app.request(CHAT, h.signed(CHAT, body))).status === 409, "a request was not refused");
+      // It had landed: Stellar shows an empty channel, and asking again says so.
+      const read = h.chain.getOnChainState;
+      h.chain.getOnChainState = async () => ({ ...(await read()), balanceUnits: 0n, closeEffectiveAtLedger: 3 });
+      const again = await closeWith({ status: "PENDING" }, () => landed);
+      must(again.code === 200 && again.status === "CLOSED", `asking again answered ${again.code}, and the channel is ${again.status}`);
+      return "a refused close opens the channel again; an unconfirmed one keeps it shut, and closing again settles it";
+    },
+  },
+  {
+    id: "G39",
+    area: "Gateway",
+    title: "A used request stays used after a restart without Redis",
+    seenIn: "0.1.18",
+    bug: "the file store forgot which requests it had seen, so a captured one ran and was billed again",
+    run: async (code) => {
+      const file = join(mkdtempSync(join(tmpdir(), "ifx-db-")), "db.json");
+      const start = () => new code.gateway.FileBackedChannelStore(file);
+      const message = "auth:one-signed-request";
+      const first = start();
+      must(await first.claimOnce(message, 60_000), "the first use was refused");
+      must(!(await first.claimOnce(message, 60_000)), "it could be used twice");
+      must(!(await start().claimOnce(message, 60_000)), "it could be used again after a restart");
+      must(await first.claimOnce("auth:short", 30), "another request was refused");
+      await sleep(40);
+      must(await start().claimOnce("auth:short", 30), "a request is remembered longer than it is valid");
+      return "refused before and after the restart";
+    },
+  },
+  {
+    id: "G40",
+    area: "Gateway",
+    title: "Sponsored opens that never reach Stellar do not use up the day",
+    seenIn: "0.1.18",
+    bug: "requests from an account without money counted, so one address could spend the day's quota of free opens for everyone",
+    run: async (code) => {
+      const h = await local(code, { env: { SPONSOR_OPEN_DAILY_CAP: "2", SPONSOR_OPEN_RPM: "1000" } });
+      const funder = Keypair.random();
+      const tx = new TransactionBuilder(new Account(funder.publicKey(), "1"), { fee: "40000", networkPassphrase: h.config.networkPassphrase })
+        .addOperation(
+          new Contract(h.config.channelFactoryContract).call(
+            "open",
+            nativeToScVal(Buffer.alloc(32, 7), { type: "bytes" }),
+            nativeToScVal(ASSET_ID, { type: "address" }),
+            nativeToScVal(funder.publicKey(), { type: "address" }),
+            nativeToScVal(Keypair.random().rawPublicKey(), { type: "bytes" }),
+            nativeToScVal(h.config.gatewayRecipientPublicKey, { type: "address" }),
+            nativeToScVal(10_000_000n, { type: "i128" }),
+            nativeToScVal(h.config.minRefundWaitingPeriodLedgers, { type: "u32" }),
+          ),
+        )
+        .setTimeout(60)
+        .build();
+      tx.sign(funder);
+      let funded = false;
+      Object.assign(h.chain, {
+        sponsorOpenChannel: async () => {
+          if (funded) return { channelId: CHANNEL_ID };
+          throw new code.gateway.SponsoredOpenValidationError("SIMULATION_FAILED", "no money", 400);
+        },
+      });
+      const open = async () => (await h.app.request("/v1/channels/sponsor-open", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ txXdr: tx.toXDR() }) })).status;
+      for (let i = 0; i < 4; i += 1) await open();
+      funded = true;
+      const answers = [await open(), await open(), await open()];
+      must(answers[0] === 200, `after 4 failed requests, a funded account got ${answers[0]}`);
+      must(answers[1] === 200 && answers[2] === 429, `with a cap of 2, the answers were ${answers.join(", ")}`);
+      return "4 failed requests cost nobody anything; the cap still holds for real ones";
+    },
+  },
+  {
+    id: "G41",
+    area: "Gateway",
+    title: "The owner's own model servers get no addresses to open",
+    seenIn: "0.1.18",
+    bug: "a caller's image address went to a model server inside the owner's network, which could open pages that only that network can reach",
+    run: async (code) => {
+      const asked: string[] = [];
+      const server = createServer((req, res) => {
+        let text = "";
+        req.on("data", (part) => (text += part)).on("end", () => {
+          asked.push(text);
+          res.setHeader("content-type", "text/event-stream");
+          res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "A cat." }, finish_reason: "stop" }] })}\n\ndata: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 3 } })}\n\ndata: [DONE]\n\n`);
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      try {
+        const file = join(mkdtempSync(join(tmpdir(), "ifx-own-")), "providers.json");
+        const { port } = server.address() as { port: number };
+        writeFileSync(file, JSON.stringify({ providers: [{ name: "own", baseUrl: `http://127.0.0.1:${port}/v1`, models: [{ id: "eyes", inputUsdPer1M: 0, outputUsdPer1M: 0, images: true }] }] }));
+        const h = await local(code, { env: { PROVIDERS_FILE: file } });
+        const ask = (url: string) => {
+          const body = JSON.stringify({ model: "own/eyes", max_tokens: 50, messages: [{ role: "user", content: [{ type: "text", text: "What is this?" }, { type: "image_url", image_url: { url } }] }] });
+          return h.app.request(CHAT, h.signed(CHAT, body));
+        };
+        await h.commit(10_000_000n);
+        const inside = await ask("https://metadata.internal/keys");
+        await inside.text();
+        must(!asked.some((text) => text.includes("metadata.internal")), "the model server got an address inside the owner's network");
+        const picture = await ask("data:image/png;base64,iVBORw0KGgo=");
+        const answer = await picture.text();
+        if (picture.status !== 200 || asked.length !== 1) throw new Error(`a picture sent as data got ${picture.status}: ${answer.slice(0, 200)}`);
+        return `an address is refused (${inside.status}); a picture sent as data is answered`;
+      } finally {
+        server.close();
+      }
     },
   },
 ];

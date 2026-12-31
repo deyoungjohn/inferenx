@@ -85,7 +85,10 @@ export interface StreamMeterContext {
   model: InternalModelConfig;
   request: UpstreamChatRequest;
   mode: "stream-checkpoint" | "turn-based";
+  /** Billed when the caller leaves before the provider has reported the real number. */
   promptTokensEstimate: number;
+  /** What checkpoints reserve for the prompt, when it can count far more than the estimate. */
+  mostPromptTokens?: number;
   reservedUnits?: bigint;
   usdPerAsset?: number;
   store: ChannelStore;
@@ -218,6 +221,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
   const abortController = new AbortController();
   let totalReservedUnits = ctx.reservedUnits ?? 0n;
   let streamClosed = false;
+  let callerLeft = false;
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -276,6 +280,35 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
       let costLimitAborted = false;
       let reconciled = false;
       let nextCheckpointAt = ctx.metering.checkpointIntervalTokens;
+      const reservedCost = (completionTokens: number): bigint =>
+        convertUsdUnitsToAssetUnits(
+          calculateTokenCostUnits(
+            ctx.mostPromptTokens ?? ctx.promptTokensEstimate,
+            completionTokens,
+            ctx.model.inputPriceUnitsPer1M,
+            ctx.model.outputPriceUnitsPer1M,
+          ),
+          ctx.usdPerAsset ?? 1,
+        );
+
+      /** Bills an answer that broke off. A provider that failed before its first word costs nothing. */
+      const billBrokenOff = async (): Promise<void> => {
+        const completionTokens = receivedDone
+          ? finalCompletionTokens
+          : Math.max(finalCompletionTokens, emittedTokens);
+        // When the caller hung up, the provider already had the prompt.
+        const owed = completionTokens > 0 || callerLeft;
+        await ctx.store
+          .reconcileBudget(
+            ctx.channelId,
+            totalReservedUnits,
+            owed ? billableUnits(ctx, finalPromptTokens, completionTokens) : 0n,
+            owed ? finalPromptTokens : 0,
+            completionTokens,
+            ctx.reservationId,
+          )
+          .catch(() => {});
+      };
 
       try {
         for await (const chunk of endOnShutdown(
@@ -284,21 +317,32 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         )) {
           if (chunk.type === "delta") {
             emittedTokens += chunk.tokensDelta;
-            if (chunk.content.length > 0 || (chunk.toolCalls && chunk.toolCalls.length > 0)) {
-              enqueue(
-                formatOpenAiChunk(
-                  requestId,
-                  ctx.model.id,
-                  chunk.content.length > 0 ? chunk.content : null,
-                  null,
-                  chunk.toolCalls,
-                ),
-              );
-            } else if (chunk.reasoning) {
-              enqueue(
-                formatNamedSseEvent("mpp_thinking", { streamId, tokensEmitted: emittedTokens }),
-              );
-            }
+            let delivered = false;
+            const deliver = () => {
+              if (delivered) return;
+              delivered = true;
+              if (chunk.content.length > 0 || (chunk.toolCalls && chunk.toolCalls.length > 0)) {
+                enqueue(
+                  formatOpenAiChunk(
+                    requestId,
+                    ctx.model.id,
+                    chunk.content.length > 0 ? chunk.content : null,
+                    null,
+                    chunk.toolCalls,
+                  ),
+                );
+              } else if (chunk.reasoning) {
+                enqueue(
+                  formatNamedSseEvent("mpp_thinking", { streamId, tokensEmitted: emittedTokens }),
+                );
+              }
+            };
+            // Some providers send a long answer or a tool call in one piece. What goes beyond the signed
+            // amount waits for its checkpoint.
+            const waitsForPayment =
+              ctx.mode === "stream-checkpoint" &&
+              reservedCost(Math.min(emittedTokens, ctx.costLimit?.maxTokens ?? emittedTokens)) > totalReservedUnits;
+            if (!waitsForPayment) deliver();
 
             // Providers normally stop at maxTokens themselves. Streamed counts are estimates, so only
             // step in when one has clearly ignored it.
@@ -318,15 +362,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                 emittedTokens + ctx.metering.checkpointIntervalTokens,
                 ctx.costLimit?.maxTokens ?? Number.POSITIVE_INFINITY,
               );
-              const projectedTurnCost = convertUsdUnitsToAssetUnits(
-                calculateTokenCostUnits(
-                  ctx.promptTokensEstimate,
-                  targetOutputTokens,
-                  ctx.model.inputPriceUnitsPer1M,
-                  ctx.model.outputPriceUnitsPer1M,
-                ),
-                ctx.usdPerAsset ?? 1,
-              );
+              const projectedTurnCost = reservedCost(targetOutputTokens);
               const additionalReserveNeeded =
                 projectedTurnCost > totalReservedUnits
                   ? projectedTurnCost - totalReservedUnits
@@ -394,6 +430,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
                 if (paymentAborted || !stepReservation.ok) {
                   paymentAborted = true;
                   abortController.abort();
+                  if (!delivered) emittedTokens -= chunk.tokensDelta;
                   break;
                 }
 
@@ -402,6 +439,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
 
               nextCheckpointAt = emittedTokens + ctx.metering.checkpointIntervalTokens;
             }
+            deliver();
           } else if (chunk.type === "done") {
             receivedDone = true;
             finalPromptTokens = chunk.promptTokens;
@@ -455,24 +493,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
       } catch (err) {
         console.error("[inferenx-gateway] Upstream stream error:", err);
         if (!reconciled) {
-          // If tokens were already emitted before error/abort, still bill emitted tokens
-          const billedCompletion = receivedDone
-            ? finalCompletionTokens
-            : Math.max(finalCompletionTokens, emittedTokens);
-          const partialCost =
-            billedCompletion > 0
-              ? billableUnits(ctx, finalPromptTokens, billedCompletion)
-              : 0n;
-          await ctx.store
-            .reconcileBudget(
-              ctx.channelId,
-              totalReservedUnits,
-              partialCost,
-              billedCompletion > 0 ? finalPromptTokens : 0,
-              billedCompletion,
-              ctx.reservationId,
-            )
-            .catch(() => {});
+          await billBrokenOff();
           reconciled = true;
         }
         ctx.onUpstreamFailure?.(err);
@@ -480,25 +501,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
         enqueue(formatNamedSseEvent("error", failure));
         enqueue("data: [DONE]\n\n");
       } finally {
-        if (!reconciled && totalReservedUnits > 0n) {
-          const billedCompletion = receivedDone
-            ? finalCompletionTokens
-            : Math.max(finalCompletionTokens, emittedTokens);
-          const partialCost =
-            billedCompletion > 0
-              ? billableUnits(ctx, finalPromptTokens, billedCompletion)
-              : 0n;
-          await ctx.store
-            .reconcileBudget(
-              ctx.channelId,
-              totalReservedUnits,
-              partialCost,
-              billedCompletion > 0 ? finalPromptTokens : 0,
-              billedCompletion,
-              ctx.reservationId,
-            )
-            .catch(() => {});
-        }
+        if (!reconciled && totalReservedUnits > 0n) await billBrokenOff();
         stopRenewing();
         inFlight?.signal.removeEventListener("abort", onShutdown);
         inFlight?.end();
@@ -506,6 +509,7 @@ export function createMeteredSseStream(ctx: StreamMeterContext): ReadableStream<
       }
     },
     cancel() {
+      callerLeft = true;
       streamClosed = true;
       abortController.abort();
     },

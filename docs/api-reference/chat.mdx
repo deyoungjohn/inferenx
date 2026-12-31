@@ -12,7 +12,7 @@ One field is ours:
 | :--- | :--- |
 | `max_cost_units` | Most this request may cost, as a string in the asset's base units |
 
-`messages` can hold up to four images, one audio file and one video. Links must be `https`.
+`messages` can hold up to four images, one audio file and one video. Links must be `https`. An image is signed for as a large one, and a video as the longest the model can take. The bill is what the model counted.
 
 ## Without a channel
 
@@ -36,3 +36,5 @@ With `stream: true` you get OpenAI's chunks, and in checkpoint mode these named 
 An answer that reached its cost limit ends with `finish_reason: "cost_limit"`, and the same chunk holds `inferenx_cost_limit`.
 
 If the model's provider fails, you get an error event. You pay only for text that was already written.
+
+If you hang up, the model stops. You pay for the prompt and for what was written until then.

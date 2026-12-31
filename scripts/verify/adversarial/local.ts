@@ -42,6 +42,10 @@ interface LocalOptions {
   openRouter?: string;
   openRouterStatus?: number;
   drain?: unknown;
+  /** How long the gateway waits for a checkpoint to be paid. */
+  checkpointDeadlineMs?: number;
+  /** Stands in for OpenRouter's side of the connection, which ends when the gateway hangs up. */
+  openRouterFetch?: typeof fetch;
   /** The model list of OpenRouter, in place of our built-in one. */
   openRouterModels?: unknown[];
 }
@@ -95,13 +99,13 @@ async function local(code: Code, options: LocalOptions = {}) {
     },
   };
   const upstream =
-    options.openRouter === undefined
+    options.openRouter === undefined && !options.openRouterFetch
       ? new G.MockUpstreamProvider({
           chunkDelayMs: options.delayMs ?? 0,
           promptTokens: options.promptTokens ?? 20,
           tokens: options.tokens ?? words(400),
         })
-      : new G.OpenRouterUpstreamProvider("key", "https://openrouter.example", async () => new Response(options.openRouter, { status: options.openRouterStatus ?? 200 }));
+      : new G.OpenRouterUpstreamProvider("key", "https://openrouter.example", options.openRouterFetch ?? (async () => new Response(options.openRouter, { status: options.openRouterStatus ?? 200 })));
   const answer = upstream.streamChatCompletion.bind(upstream);
   upstream.streamChatCompletion = async function* (request, signal) {
     options.onModelRequest?.(request);
@@ -125,6 +129,7 @@ async function local(code: Code, options: LocalOptions = {}) {
     receiptSigner: gatewayKey,
     upstream,
     drain: options.drain as never,
+    ...(options.checkpointDeadlineMs ? { metering: { checkpointDeadlineMs: options.checkpointDeadlineMs } } : {}),
     ...(options.openRouterModels
       ? { modelCatalog: new G.ModelCatalog({ enableLiveOpenRouter: true, fetchImpl: async () => Response.json({ data: options.openRouterModels }) }) }
       : {}),
@@ -2495,6 +2500,125 @@ export const localChecks: Array<Check<Code>> = [
       const { flags } = code.cli.parseArgv(args.slice(args.indexOf("chat"), args.indexOf("")));
       must(!("gateway" in flags), "the prompt chose the gateway");
       return "the CLI got the prompt as text";
+    },
+  },
+  {
+    id: "G34",
+    area: "Gateway",
+    title: "Hidden thinking and long pieces are signed for before they are bought or shown",
+    seenIn: "0.1.18",
+    bug: "a model that thinks unseen was paid by the gateway: the caller had signed for 64 tokens, got the whole answer and never signed again",
+    run: async (code) => {
+      const price = { prompt: "0.000001", completion: "0.00001" };
+      const models = [
+        { id: "test/thinks", context_length: 200_000, reasoning: { mandatory: true }, pricing: price },
+        { id: "test/may-think", context_length: 200_000, reasoning: { mandatory: false }, pricing: price },
+        { id: "test/plain", context_length: 200_000, pricing: price },
+      ];
+      const chunk = (delta: unknown, extra = {}) => `data: ${JSON.stringify({ choices: [{ delta, finish_reason: null }], ...extra })}\n\n`;
+      const usage = (completion_tokens: number) => `${chunk({}, { usage: { prompt_tokens: 10, completion_tokens } })}data: [DONE]\n\n`;
+      const hidden = chunk({ content: "Yes." }) + usage(20_000);
+      const long = "word ".repeat(16_000);
+      /** Signs the first quote and nothing after it. */
+      const ask = async (model: string, openRouter: string, extra: Record<string, unknown> = {}) => {
+        const h = await local(code, { openRouterModels: models, openRouter, checkpointDeadlineMs: 50 });
+        const body = JSON.stringify({ model, stream: true, max_tokens: 20_000, messages: [{ role: "user", content: "hi" }], ...extra });
+        const send = () => {
+          const request = h.signed(CHAT, body);
+          request.headers["x-mpp-mode"] = "stream-checkpoint";
+          return h.app.request(CHAT, request);
+        };
+        const quote = (await (await send()).json()) as { requiredCumulativeUnits: string };
+        await h.commit(BigInt(quote.requiredCumulativeUnits));
+        const text = await (await send()).text();
+        return { ...(await h.status()), text };
+      };
+      for (const model of ["test/thinks", "test/may-think"]) {
+        const { billed, signed } = await ask(model, hidden);
+        must(billed <= signed, `${model}: signed for ${signed} units, billed ${billed}`);
+        must(billed > 0n, `${model}: nothing was billed`);
+      }
+      for (const extra of [{}, { max_cost_units: "10000000" }]) {
+        const { billed, signed, text } = await ask("test/plain", chunk({ content: long }) + usage(20_000), extra);
+        must(!text.includes("word word"), `a piece of 20,000 tokens was handed over for ${signed} units, billed ${billed}`);
+        must(billed <= signed, `one long piece: signed for ${signed} units, billed ${billed}`);
+      }
+      const plain = await ask("test/plain", chunk({ content: "Yes." }) + usage(2));
+      const thinks = await ask("test/thinks", hidden);
+      must(plain.signed * 50n < thinks.signed, `an ordinary model asked for ${plain.signed} units up front`);
+      return `a thinking model is signed for in full (${thinks.signed} units, billed ${thinks.billed}); others still start with ${plain.signed}`;
+    },
+  },
+  {
+    id: "G35",
+    area: "Gateway",
+    title: "Hanging up before the first word pays for the prompt",
+    seenIn: "0.1.18",
+    bug: "the provider got the prompt and the caller paid nothing, so one signature could send long prompts again and again",
+    run: async (code) => {
+      let reached = 0;
+      const silent: typeof fetch = async (_url, init) => {
+        reached += 1;
+        return new Response(
+          new ReadableStream({
+            start: (controller) => init?.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError"))),
+          }),
+        );
+      };
+      const h = await local(code, { openRouterFetch: silent });
+      const body = JSON.stringify({ model: MODEL, stream: true, max_tokens: 100, messages: [{ role: "user", content: "Read this. ".repeat(4_000) }] });
+      const send = () => {
+        const request = h.signed(CHAT, body);
+        request.headers["x-mpp-mode"] = "stream-checkpoint";
+        return h.app.request(CHAT, request);
+      };
+      const quote = (await (await send()).json()) as { requiredCumulativeUnits: string };
+      await h.commit(BigInt(quote.requiredCumulativeUnits));
+      const first = await send();
+      must(first.status === 200, `status ${first.status}`);
+      await sleep(20);
+      await first.body!.cancel();
+      await sleep(50);
+      const { billed, signed } = await h.status();
+      const again = await send();
+      if (again.status === 200) await again.body!.cancel();
+      must(billed > 0n && again.status === 402, `billed ${billed} units, and the same signature sent the prompt ${reached} times`);
+      must(billed <= signed, `signed for ${signed} units, billed ${billed}`);
+      // A provider that fails is not the caller's doing.
+      const down = await local(code, { modelFails: true });
+      await down.commit(9_000);
+      await (await down.app.request(CHAT, down.signed(CHAT, JSON.stringify({ model: MODEL, stream: true, max_tokens: 100, messages: [{ role: "user", content: "hi" }] })))).text();
+      must((await down.status()).billed === 0n, "a failed request was billed");
+      return `billed ${billed} units for the prompt, and the next request has to be signed for again; a failure of the provider stays free`;
+    },
+  },
+  {
+    id: "G36",
+    area: "Gateway",
+    title: "Large images and long videos are signed for before the model sees them",
+    seenIn: "0.1.18",
+    bug: "an image was signed for as 1,600 tokens and billed as up to 48,169, a video as 50,000 whatever its length, and the caller did not have to pay the rest",
+    run: async (code) => {
+      const seen: string[] = [];
+      const parts: Array<[string, number, Array<Record<string, unknown>>]> = [
+        ["four images", 192_676, Array.from({ length: 4 }, () => ({ type: "image_url", image_url: { url: "https://example.org/large.png" } }))],
+        ["a long video", 128_000, [{ type: "video_url", video_url: { url: "https://example.org/long.mp4" } }]],
+      ];
+      for (const [what, promptTokens, content] of parts) {
+        for (const stream of [true, false]) {
+          const h = await local(code, { promptTokens, tokens: ["A", " cat."] });
+          const body = JSON.stringify({ model: MODEL, stream, max_tokens: 50, messages: [{ role: "user", content }] });
+          const send = () => h.app.request(CHAT, h.signed(CHAT, body));
+          const quote = (await (await send()).json()) as { requiredCumulativeUnits: string };
+          await h.commit(BigInt(quote.requiredCumulativeUnits));
+          await (await send()).text();
+          const { billed, signed } = await h.status();
+          must(billed > 0n, `${what}: nothing was billed`);
+          must(billed <= signed, `${what}: signed for ${signed} units, billed ${billed}`);
+          if (stream) seen.push(`${what}: signed ${signed}, billed ${billed}`);
+        }
+      }
+      return seen.join("; ");
     },
   },
 ];

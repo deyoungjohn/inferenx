@@ -35,6 +35,11 @@ USD_PRICED_ASSETS = {"USDC", "PYUSD", "USDT0", "USDE", "EURC"}
 MAX_402_ATTEMPTS = 12
 MAX_COMMIT_ATTEMPTS = 5
 RETRYABLE_COMMIT_STATUSES = {429, 500, 502, 503, 504}
+# A gateway of your own needs `allowed_origin`. Without it, only these get signed requests.
+HOSTED_GATEWAYS = {
+    "mainnet": "https://api.inferenx.incepture.dev",
+    "testnet": "https://testnet-api.inferenx.incepture.dev",
+}
 MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015"
 TESTNET_PASSPHRASE = "Test SDF Network ; September 2015"
 
@@ -60,6 +65,17 @@ class InferenxReceiptVerificationError(RuntimeError):
 def _normalize_origin(url: str) -> str:
     p = urlparse(url)
     return f"{p.scheme.lower()}://{p.netloc.lower()}"
+
+
+def _pinned_origin(allowed_origin: Optional[str], network: str) -> str:
+    """The one address that may see signatures. They would let any other server pose as the caller."""
+    if allowed_origin is None:
+        if network not in HOSTED_GATEWAYS:
+            raise ValueError(f"network must be mainnet or testnet, not {network!r}")
+        return HOSTED_GATEWAYS[network]
+    if not is_allowed_gateway_url(allowed_origin):
+        raise ValueError("allowed_origin must use https:// (or http:// on loopback only)")
+    return _normalize_origin(allowed_origin)
 
 
 def prepare_and_sign_commitment(
@@ -594,9 +610,7 @@ class InferenxTransport(httpx.BaseTransport):
         self.mode = mode
         self.rpc_url = rpc_url
         self.network_passphrase = network_passphrase
-        if allowed_origin is not None and not is_allowed_gateway_url(allowed_origin):
-            raise ValueError("allowed_origin must use https:// (or http:// on loopback only)")
-        self.allowed_origin = _normalize_origin(allowed_origin) if allowed_origin else None
+        self.allowed_origin = _pinned_origin(allowed_origin, network)
         self.expected_gateway_public_key = expected_gateway_public_key
         self.last_receipt_verified: Optional[bool] = None
         self.passthrough_mpp = passthrough_mpp
@@ -776,9 +790,10 @@ class InferenxTransport(httpx.BaseTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         body = request.read()
         origin = f"{request.url.scheme}://{request.url.netloc.decode('ascii')}"
-        if self.allowed_origin and _normalize_origin(origin) != self.allowed_origin:
+        if _normalize_origin(origin) != self.allowed_origin:
             raise InferenxOriginMismatchError(
-                f"Refusing to attach Inferenx credentials for {origin}; pinned to {self.allowed_origin}"
+                f"Refusing to attach Inferenx credentials for {origin}; pinned to {self.allowed_origin}. "
+                "For a gateway of your own, pass its address as allowed_origin."
             )
         if _should_attach_channel_auth(request.url.path) and not is_allowed_gateway_url(origin):
             raise InferenxOriginMismatchError(
@@ -885,9 +900,7 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
         self.mode = mode
         self.rpc_url = rpc_url
         self.network_passphrase = network_passphrase
-        if allowed_origin is not None and not is_allowed_gateway_url(allowed_origin):
-            raise ValueError("allowed_origin must use https:// (or http:// on loopback only)")
-        self.allowed_origin = _normalize_origin(allowed_origin) if allowed_origin else None
+        self.allowed_origin = _pinned_origin(allowed_origin, network)
         self.expected_gateway_public_key = expected_gateway_public_key
         self.last_receipt_verified: Optional[bool] = None
         self.passthrough_mpp = passthrough_mpp
@@ -1068,9 +1081,10 @@ class AsyncInferenxTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         body = await request.aread()
         origin = f"{request.url.scheme}://{request.url.netloc.decode('ascii')}"
-        if self.allowed_origin and _normalize_origin(origin) != self.allowed_origin:
+        if _normalize_origin(origin) != self.allowed_origin:
             raise InferenxOriginMismatchError(
-                f"Refusing to attach Inferenx credentials for {origin}; pinned to {self.allowed_origin}"
+                f"Refusing to attach Inferenx credentials for {origin}; pinned to {self.allowed_origin}. "
+                "For a gateway of your own, pass its address as allowed_origin."
             )
         if _should_attach_channel_auth(request.url.path) and not is_allowed_gateway_url(origin):
             raise InferenxOriginMismatchError(

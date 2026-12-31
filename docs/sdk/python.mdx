@@ -47,6 +47,8 @@ The package pays from a channel. Opening and closing it is done with the CLI, th
 
 ## Async, LangChain and LangGraph
 
+Without a token, the transport signs only for the hosted gateway of its `network`. For a gateway of your own, pass `allowed_origin="https://gateway.example"`.
+
 Use `AsyncInferenxTransport` with `httpx.AsyncClient`. For LangChain, pass the same client to `ChatOpenAI`:
 
 ```python langchain_agent.py

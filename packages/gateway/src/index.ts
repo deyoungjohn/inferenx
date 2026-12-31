@@ -1,5 +1,6 @@
 export * from "./config.js";
 export * from "./models.js";
+export * from "./providers.js";
 export * from "./mpp.js";
 export * from "./store.js";
 export * from "./chain-channel.js";

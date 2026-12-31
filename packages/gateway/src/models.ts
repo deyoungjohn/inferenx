@@ -13,6 +13,8 @@ export interface InternalModelConfig {
   audioCostsMore?: boolean;
   /** Longer prompts, in our own estimate, are refused, because the provider charges more for them. */
   maxPromptTokens?: number;
+  /** Set for a model from `PROVIDERS_FILE`: whether it takes pictures, and whether this Testnet gateway offers it. */
+  external?: { images: boolean; testnet: boolean };
 }
 
 /**
@@ -180,6 +182,8 @@ export function findModelById(
 
 export interface ModelCatalogOptions {
   staticModels?: InternalModelConfig[];
+  /** Models of other providers. They win over an OpenRouter model of the same ID. */
+  externalModels?: InternalModelConfig[];
   enableLiveOpenRouter?: boolean;
   openRouterCatalogUrl?: string;
   cacheTtlMs?: number;
@@ -214,6 +218,7 @@ interface OpenRouterModelsResponse {
  */
 export class ModelCatalog {
   private readonly staticMap = new Map<string, InternalModelConfig>();
+  private readonly externalMap = new Map<string, InternalModelConfig>();
   private readonly liveMap = new Map<string, InternalModelConfig>();
   private readonly enableLiveOpenRouter: boolean;
   private readonly openRouterCatalogUrl: string;
@@ -226,6 +231,7 @@ export class ModelCatalog {
     for (const m of options.staticModels ?? DEFAULT_MODELS) {
       this.staticMap.set(m.id, m);
     }
+    for (const m of options.externalModels ?? []) this.externalMap.set(m.id, m);
     this.enableLiveOpenRouter = options.enableLiveOpenRouter ?? false;
     this.openRouterCatalogUrl =
       options.openRouterCatalogUrl ?? "https://openrouter.ai/api/v1/models";
@@ -329,6 +335,11 @@ export class ModelCatalog {
   }
 
   async listModels(): Promise<InternalModelConfig[]> {
+    const others = (await this.listOwnModels()).filter((m) => !this.externalMap.has(m.id));
+    return [...this.externalMap.values(), ...others];
+  }
+
+  private async listOwnModels(): Promise<InternalModelConfig[]> {
     await this.refreshIfNeeded(false);
     if (this.liveMap.size === 0) {
       return Array.from(this.staticMap.values());
@@ -341,6 +352,9 @@ export class ModelCatalog {
   async resolveModel(modelId: string): Promise<InternalModelConfig | undefined> {
     const trimmed = modelId.trim();
     if (!trimmed || DENIED_DYNAMIC_MODEL_IDS.has(trimmed)) return undefined;
+
+    const external = this.externalMap.get(trimmed);
+    if (external) return external;
 
     const liveHit = this.liveMap.get(trimmed);
     if (liveHit) return liveHit;

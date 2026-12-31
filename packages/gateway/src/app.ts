@@ -42,7 +42,7 @@ import {
   resolveImageModel,
   type ImageGeneratorFn,
 } from "./images.js";
-import { FreeAnswers, describeUpstreamFailure, isFreeModel, type UpstreamFailure } from "./free-answers.js";
+import { FreeAnswers, describeUpstreamFailure, isOffered, type UpstreamFailure } from "./free-answers.js";
 import { registerMcpHttpRoutes } from "./mcp-http.js";
 import { PrepaymentLimits, prepaymentRefusal } from "./prepayment.js";
 import { authorizeOnce } from "./request-auth.js";
@@ -66,6 +66,7 @@ import { RequestCostLimit, costLimitErrorBody, imageCostLimitNotice } from "./co
 import type { GatewayDrain } from "./drain.js";
 import { keepReservationAlive, type ChannelStore } from "./store.js";
 import {
+  RoutedUpstreamProvider,
   createUpstreamProvider,
   estimateMessagesPromptTokens,
   estimatePromptTextTokens,
@@ -165,13 +166,20 @@ function parseFinalCommitment(
 
 export function createGatewayApp(deps: GatewayDependencies): Hono {
   const { config, store, chain } = deps;
+  // A gateway with other providers and no key for OpenRouter has nothing to do with OpenRouter.
+  const usesOpenRouter = config.providers.length === 0 || config.upstreamProvider !== "openrouter" || Boolean(config.openRouterApiKey);
   const modelCatalog =
     deps.modelCatalog ??
     new ModelCatalog({
-      enableLiveOpenRouter: config.upstreamProvider === "openrouter",
+      enableLiveOpenRouter: config.upstreamProvider === "openrouter" && usesOpenRouter,
+      ...(usesOpenRouter ? {} : { staticModels: [] }),
+      externalModels: config.providers.flatMap((p) => p.models),
       markupBps: config.priceMarkupBps,
     });
-  const upstream: UpstreamProvider = deps.upstream ?? createUpstreamProvider(config);
+  const mainUpstream: UpstreamProvider = deps.upstream ?? createUpstreamProvider(config);
+  const upstream = config.providers.length > 0 ? new RoutedUpstreamProvider(config.providers, mainUpstream) : mainUpstream;
+  const offeredImageModels = () =>
+    listImageModelsForNetwork(config.network, config.priceMarkupBps).filter((m) => usesOpenRouter || m.provider === "inferenx");
   const imageGenerator: ImageGeneratorFn =
     deps.imageGenerator ??
     createOpenRouterImageGenerator(
@@ -613,7 +621,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   /** The models that this gateway answers with. Testnet refuses paid ones, so it does not list them. */
   const listOfferedModels = async () => {
     const models = await modelCatalog.listModels();
-    return config.network === "testnet" && config.openRouterApiKey ? models.filter(isFreeModel) : models;
+    return models.filter((m) => isOffered(config, m));
   };
 
   app.get("/llms.txt", async (c) => {
@@ -661,7 +669,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   });
 
   app.get("/v1/images/models", (c) => {
-    const models = listImageModelsForNetwork(config.network, config.priceMarkupBps);
+    const models = offeredImageModels();
     return c.json({
       object: "list",
       network: config.network,
@@ -1488,13 +1496,13 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    if (config.network === "testnet" && Boolean(config.openRouterApiKey) && !isFreeModel(model)) {
+    if (!isOffered(config, model)) {
       return c.json(
         {
           error: "TESTNET_FREE_MODELS_ONLY",
           model: model.id,
           message:
-            "Only free OpenRouter models are accepted on Testnet. Switch to Mainnet to access paid models.",
+            "Only free models are accepted on Testnet. Switch to Mainnet to access paid models.",
         },
         403,
       );
@@ -1519,6 +1527,20 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           error: "AUDIO_NOT_SUPPORTED",
           model: model.id,
           message: "This model has a separate price for audio, which this gateway does not offer. Use another model that accepts audio.",
+        },
+        400,
+      );
+    }
+
+    const media = model.external
+      ? body.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).find((part) => part.type !== "text" && !(part.type === "image_url" && model.external!.images))
+      : undefined;
+    if (media) {
+      return c.json(
+        {
+          error: "INPUT_NOT_SUPPORTED",
+          model: model.id,
+          message: `This gateway sends no "${media.type}" to ${model.id}. Use another model for it.`,
         },
         400,
       );
@@ -1763,7 +1785,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         metering,
         reservationId,
         drain: deps.drain,
-        onUpstreamFailure: (err) => freeAnswers.noteFailure(err),
+        onUpstreamFailure: (err) => freeAnswers.noteFailure(err, model),
         onQuote: (required, shortfall) => prepayments.quote(channelId, required, shortfall),
         costLimit,
       });
@@ -1799,7 +1821,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       });
     } catch (err) {
       console.error("[inferenx-gateway] Upstream request failed:", err);
-      freeAnswers.noteFailure(err);
+      freeAnswers.noteFailure(err, model);
       return refuseUpstream(c, describeUpstreamFailure(err));
     }
 
@@ -1826,8 +1848,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
     const body = parsed.data;
     const model = resolveImageModel(body.model, config.network);
-    if (!model) {
-      const available = listImageModelsForNetwork(config.network, config.priceMarkupBps);
+    if (!model || !(usesOpenRouter || model.provider === "inferenx")) {
+      const available = offeredImageModels();
       return c.json(
         {
           error: "IMAGE_MODEL_NOT_FOUND",

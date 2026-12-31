@@ -8,9 +8,10 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Asset, type Horizon, Keypair, Networks, Operation } from "@stellar/stellar-sdk";
+import { loadProviders } from "../../packages/gateway/dist/providers.js";
 import { InferenxClient } from "../../packages/sdk-client/dist/index.js";
 import { CHANNEL_HASH } from "../lib/contract-code.js";
 import { horizonServer, spendableXlm, submitOperations } from "../lib/horizon.js";
@@ -44,8 +45,19 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+/** The file and the variables it names, which are all that the gateway needs of the caller's own settings. */
+function providerSettings(): Record<string, string> {
+  const file = process.env.PROVIDERS_FILE?.trim();
+  if (!file) return {};
+  const path = resolve(file);
+  const names = [...readFileSync(path, "utf8").matchAll(/"apiKeyEnv"\s*:\s*"([A-Z_][A-Z0-9_]*)"|\$\{([A-Z_][A-Z0-9_]*)\}/g)].map((m) => (m[1] ?? m[2])!);
+  return { PROVIDERS_FILE: path, ...Object.fromEntries(names.flatMap((name) => (process.env[name] ? [[name, process.env[name]!]] : []))) };
+}
+
 export class LocalGateway {
   url = "";
+  /** From the caller's PROVIDERS_FILE. The first one is a good default for a first question. */
+  readonly ownModels: string[];
   readonly dir: string;
   private readonly mainnet: boolean;
   private readonly horizon: Horizon.Server;
@@ -57,6 +69,11 @@ export class LocalGateway {
 
   constructor(private readonly options: LocalGatewayOptions) {
     this.mainnet = options.network === "mainnet";
+    // A mistake in the file should show before any money moves.
+    this.ownModels = loadProviders({ network: options.network, markupBps: 0n, env: process.env })
+      .flatMap((p) => p.models)
+      .filter((m) => this.mainnet || m.external?.testnet)
+      .map((m) => m.id);
     this.horizon = horizonServer(this.options.network);
     this.hosted = `https://${this.mainnet ? "" : "testnet-"}api.inferenx.incepture.dev`;
     this.client = new InferenxClient({ gatewayUrl: this.hosted, network: options.network });
@@ -136,12 +153,17 @@ export class LocalGateway {
     if (ownContracts) this.log(`Channel factory ${ownContracts.channelFactory}, your own`);
   }
 
-  /** Your own OpenRouter key if there is one. Otherwise models are bought from the hosted gateway. */
+  /** Your own providers, or your OpenRouter key. With neither, models are bought from the hosted gateway. */
   private async models(): Promise<{ key: string; baseUrl: string }> {
     const own = process.env.OPENROUTER_API_KEY?.trim();
     if (own) {
       this.log("Models: OpenRouter, with your OPENROUTER_API_KEY");
       return { key: own, baseUrl: process.env.OPENROUTER_BASE_URL?.trim() || "https://openrouter.ai/api/v1" };
+    }
+    if (process.env.PROVIDERS_FILE?.trim()) {
+      if (this.ownModels.length === 0) throw new Error("No model of your PROVIDERS_FILE is free, and Testnet money is worth nothing. Add \"testnet\": true to a provider to allow it anyway.");
+      this.log(`Models: ${this.ownModels.join(", ")}, from your PROVIDERS_FILE`);
+      return { key: "", baseUrl: "https://openrouter.ai/api/v1" };
     }
     const health = (await this.client.getHealth()) as Record<string, any>;
     const { data } = (await this.client.listAssets()) as { data: Array<{ code: string; issuer?: string; contractId: string }> };
@@ -178,6 +200,7 @@ export class LocalGateway {
     this.child = spawn(process.execPath, [join(ROOT, "packages/gateway/dist/server.js")], {
       env: {
         ...inherited,
+        ...providerSettings(),
         // A .env file of yours is meant for another gateway.
         INFERENX_ENV_FILE: join(this.dir, "none.env"),
         NODE_ENV: "development",

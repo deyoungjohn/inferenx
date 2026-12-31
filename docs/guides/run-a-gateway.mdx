@@ -19,6 +19,41 @@ Point any client at it:
 npx -y @inferenx/cli open --faucet --network testnet --gateway http://127.0.0.1:8787
 ```
 
+## Your own models
+
+A gateway can sell models from any service with an OpenAI-compatible API: Ollama on your computer, Cloudflare Workers AI, OpenAI, Groq and others. List them in a file:
+
+```json providers.json
+{
+  "providers": [
+    {
+      "name": "ollama",
+      "baseUrl": "http://127.0.0.1:11434/v1",
+      "models": [{ "id": "llama3.2:1b", "inputUsdPer1M": 0, "outputUsdPer1M": 0 }]
+    },
+    {
+      "name": "cloudflare",
+      "baseUrl": "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+      "apiKeyEnv": "CLOUDFLARE_API_TOKEN",
+      "models": [{ "id": "@cf/meta/llama-3.1-8b-instruct-fp8-fast", "inputUsdPer1M": 0.045, "outputUsdPer1M": 0.384 }]
+    }
+  ]
+}
+```
+
+```bash Terminal
+ollama pull llama3.2:1b
+PROVIDERS_FILE=providers.json pnpm run gateway
+```
+
+Agents then ask for `ollama/llama3.2:1b`. Payments, limits, receipts and refunds work as with any other model.
+
+- **Prices are yours to set.** Copy what the provider charges you, and keep it up to date: the gateway bills from this file. `PRICE_MARKUP_BPS` is added on top. A model that costs nothing is sold at a token price of $0.01 and $0.02 per million, so that channels have something to meter.
+- **Keys stay out of the file.** `apiKeyEnv` names the environment variable that holds one.
+- **On Testnet, only models with a price of 0 are offered,** because Testnet money is worth nothing. `"testnet": true` on a provider changes that, at your cost.
+- **Pictures** need `"images": true` on the model. Audio and video are refused.
+- **OpenRouter is optional.** With `OPENROUTER_API_KEY` set, its models are offered too. If a model has the same ID in both, yours wins.
+
 ## With your own contracts
 
 ```bash Terminal
@@ -35,7 +70,8 @@ This asks for your OpenRouter key, creates a gateway key, deploys your own copy 
 | :--- | :--- |
 | `CHAIN_NETWORK` | `testnet` or `mainnet` |
 | `GATEWAY_SIGNER_SECRET_KEY` | The account that receives payments and signs receipts |
-| `OPENROUTER_API_KEY` | Where the models come from |
+| `OPENROUTER_API_KEY` | Models from OpenRouter |
+| `PROVIDERS_FILE` | [Models from other providers](#your-own-models), beside OpenRouter or instead |
 | `PAID_RPC_URL` | Your own Stellar RPC node. The public one is then the fallback |
 | `MAX_CHANNEL_DEPOSIT_UNITS` | The largest channel you accept |
 

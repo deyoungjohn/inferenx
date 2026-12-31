@@ -152,15 +152,28 @@ export async function fetchLiveOpenRouterModels(onlyFree: boolean): Promise<Open
   ]);
   // OpenRouter knows the names. What is on offer, and at which price, is up to our gateway.
   const prices = new Map(offered.map((m) => [m.id, m]));
+  const known = new Set(all.map((m) => m.id));
+  // Models of another provider, on a gateway that has one.
+  const others = offered
+    .filter((m) => m.provider !== "openrouter" && !known.has(m.id))
+    .map((m) => ({
+      id: m.id,
+      name: m.id.split("/").at(-1)!,
+      provider: m.provider,
+      contextLength: m.contextWindow,
+      isFree: onlyFree,
+      inputPriceUsdPer1M: Number(m.inputPriceUsdPer1M).toFixed(2),
+      outputPriceUsdPer1M: Number(m.outputPriceUsdPer1M).toFixed(2),
+    }));
   const list =
     prices.size === 0
       ? all
-      : all.flatMap((m) => {
+      : [...others, ...all.flatMap((m) => {
           const price = prices.get(m.id);
           if (!price) return [];
           if (m.isFree) return [m];
           return [{ ...m, inputPriceUsdPer1M: Number(price.inputPriceUsdPer1M).toFixed(2), outputPriceUsdPer1M: Number(price.outputPriceUsdPer1M).toFixed(2) }];
-        });
+        })];
   return onlyFree ? list.filter((m) => m.isFree) : list;
 }
 

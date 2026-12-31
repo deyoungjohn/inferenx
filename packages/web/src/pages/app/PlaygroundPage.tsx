@@ -659,7 +659,7 @@ export function PlaygroundPage() {
             <Lock className="h-3.5 w-3.5 shrink-0 text-fg-secondary" />
             <span>
               <strong className="font-semibold text-fg">Testnet testing mode:</strong> Only free
-              OpenRouter models ({models.length} available) are accepted on Testnet. Switch to
+              models ({models.length} available) are accepted on Testnet. Switch to
               Mainnet to test all paid models.
             </span>
           </div>
@@ -694,7 +694,7 @@ export function PlaygroundPage() {
                 onChange={setModel}
                 searchable
                 searchPlaceholder={
-                  isTestnet ? "Search free OpenRouter models…" : "Search OpenRouter models…"
+                  isTestnet ? "Search free models…" : "Search models…"
                 }
                 placeholder="Choose a model"
               />

@@ -4,6 +4,7 @@ import {
   type AssetMetadata,
   type L1Network,
 } from "@inferenx/shared";
+import { loadProviders, type ModelProvider } from "./providers.js";
 
 export interface GatewayConfig {
   nodeEnv: string;
@@ -41,8 +42,10 @@ export interface GatewayConfig {
   sponsorOpenRpm: number;
   sponsorOpenDailyCap: number;
   minSponsoredDepositUnits: bigint;
-  upstreamProvider: "openrouter" | "workers_ai" | "ollama" | "mock";
+  upstreamProvider: "openrouter" | "mock";
   openRouterApiKey: string;
+  /** Other model providers, from `PROVIDERS_FILE`. Without an OpenRouter key they are the only ones. */
+  providers: ModelProvider[];
   redisUrl: string;
   assets: AssetMetadata[];
   allowPublicTestnet: boolean;
@@ -139,10 +142,10 @@ export function loadGatewayConfig(
   });
 
   const upstreamRaw = env.UPSTREAM_PROVIDER ?? "openrouter";
-  const upstreamProvider =
-    upstreamRaw === "workers_ai" || upstreamRaw === "ollama" || upstreamRaw === "mock"
-      ? upstreamRaw
-      : "openrouter";
+  if (upstreamRaw === "workers_ai" || upstreamRaw === "ollama") {
+    throw new Error(`UPSTREAM_PROVIDER=${upstreamRaw} is gone. List it in PROVIDERS_FILE instead, as in providers.example.json.`);
+  }
+  const upstreamProvider = upstreamRaw === "mock" ? upstreamRaw : "openrouter";
 
   const gatewaySignerSecretKey = env.GATEWAY_SIGNER_SECRET_KEY?.trim() ?? "";
   const gatewayRecipientPublicKey = (() => {
@@ -259,6 +262,7 @@ export function loadGatewayConfig(
     ),
     upstreamProvider,
     openRouterApiKey: env.OPENROUTER_API_KEY ?? "",
+    providers: loadProviders({ network, markupBps: priceMarkupBps, env }),
     redisUrl: env.REDIS_URL ?? "",
     assets,
     allowPublicTestnet,

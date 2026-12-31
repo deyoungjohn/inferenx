@@ -121,7 +121,7 @@ export function ModelsPage() {
           <div className="flex items-center gap-2.5 text-fg-secondary">
             <Lock className="h-3.5 w-3.5 shrink-0 text-fg-secondary" />
             <span>
-              <strong className="font-semibold text-fg">Testnet mode:</strong> Only free OpenRouter
+              <strong className="font-semibold text-fg">Testnet mode:</strong> Only free
               models are accepted because Testnet tokens have no real value.
             </span>
           </div>
@@ -142,7 +142,7 @@ export function ModelsPage() {
           items={searchItems}
           layers={providerLayers}
           placeholder={
-            isTestnet ? "Search free OpenRouter models…" : "Search OpenRouter models…"
+            isTestnet ? "Search free models…" : "Search models…"
           }
           onQueryChange={setQuery}
           onSelect={(item) =>

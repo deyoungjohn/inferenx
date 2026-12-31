@@ -155,7 +155,7 @@ export function buildAgentCard(
         id: "model-catalog",
         name: "Model Catalog & Pricing Discovery",
         description:
-          "Search live OpenRouter models, context windows, and exact 7-decimal SEP-41 per-million-token pricing without requiring a payment channel.",
+          "Search the live model list, context windows, and exact 7-decimal SEP-41 per-million-token pricing without requiring a payment channel.",
         tags: ["models", "pricing", "discovery", "openrouter", "stellar"],
         inputModes: ["text/plain", "application/json"],
         outputModes: ["application/json", "text/plain"],

@@ -14,6 +14,8 @@ On Testnet, add `--model google/gemma-4-31b-it:free`. Free models that see pictu
 
 In code, use the OpenAI message format with `image_url`, `input_audio` or `video_url`. Links must be `https`. A request can hold up to four images, one audio file and one video.
 
+The size of an image and the length of a video are known only when the model has seen them. So you sign for a large image, and for the longest video the model can take, and pay for what it really was. On a model with a large context, a video can need more than the 0.20 USDC that our clients sign at once: raise `--max-delta-units`, or `maxDeltaUnitsPerCheckpoint` in code. Models that charge more for long prompts do not accept videos.
+
 For audio, `qwen/qwen3.8-omni-flash` and `openai/gpt-audio-mini` work on Mainnet. A few models charge extra for audio, and the gateway refuses audio for those.
 
 ## Generate an image

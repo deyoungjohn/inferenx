@@ -42,7 +42,7 @@ import {
   resolveImageModel,
   type ImageGeneratorFn,
 } from "./images.js";
-import { FreeAnswers, describeUpstreamFailure, isOffered, type UpstreamFailure } from "./free-answers.js";
+import { FreeAnswers, describeUpstreamFailure, isFreeModel, isOffered, type UpstreamFailure } from "./free-answers.js";
 import { registerMcpHttpRoutes } from "./mcp-http.js";
 import { PrepaymentLimits, prepaymentRefusal } from "./prepayment.js";
 import { authorizeOnce } from "./request-auth.js";
@@ -53,7 +53,7 @@ import {
   type FinalCommitment,
   type SettlementOutcome,
 } from "./settlement.js";
-import { ModelCatalog, serializeModelPricing } from "./models.js";
+import { ModelCatalog, mayThinkUnseen, serializeModelPricing } from "./models.js";
 import { buildMppChallengeHeader } from "./mpp.js";
 import {
   CommitNotifier,
@@ -70,6 +70,7 @@ import {
   createUpstreamProvider,
   estimateRequestPromptTokens,
   mostImageTokens,
+  usualImageTokens,
   type UpstreamProvider,
 } from "./upstream.js";
 
@@ -1574,12 +1575,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       toolChoice: body.tool_choice,
       responseFormat: body.response_format,
     };
-    const promptTokensEstimate = estimateRequestPromptTokens(promptParts);
+    const promptTokensEstimate = estimateRequestPromptTokens(promptParts, usualImageTokens(model.id), Math.min(50_000, model.contextWindow));
+    // Signed for up front. Only the context window bounds a video, whose length nobody knows yet.
+    const mostPromptTokens = estimateRequestPromptTokens(promptParts, mostImageTokens(model.id), model.contextWindow);
+    const hasVideo = body.messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "video_url"));
     // Nobody can tell how long a video is before it is processed, so no limit on it could be kept.
-    if (
-      body.max_cost_units !== undefined &&
-      body.messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "video_url"))
-    ) {
+    if (body.max_cost_units !== undefined && hasVideo) {
       return c.json(
         {
           error: "COST_LIMIT_NOT_SUPPORTED",
@@ -1588,22 +1589,24 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         400,
       );
     }
-    if (model.maxPromptTokens && promptTokensEstimate > model.maxPromptTokens) {
+    if (model.maxPromptTokens && mostPromptTokens > model.maxPromptTokens) {
       return c.json(
         {
           error: "PROMPT_TOO_LONG",
-          message: `This gateway accepts prompts of up to about ${model.maxPromptTokens.toLocaleString("en-US")} tokens for ${model.id}, because its provider charges more for longer ones.`,
+          message: `This gateway accepts prompts of up to about ${model.maxPromptTokens.toLocaleString("en-US")} tokens for ${model.id}, because its provider charges more for longer ones.${hasVideo ? " A video counts as the longest it could be." : ""}`,
         },
         400,
       );
     }
+    // Free models cost the gateway nothing, so they keep their checkpoints.
+    const hidesTokens = mayThinkUnseen(model) && !isFreeModel(model);
     const initialWindowTokens =
-      mode === "stream-checkpoint" && body.stream
+      mode === "stream-checkpoint" && body.stream && !hidesTokens
         ? Math.min(effectiveMaxTokens, metering.checkpointIntervalTokens)
         : effectiveMaxTokens;
 
     const initialTurnCostUnits = calculateTokenCostUnits(
-      promptTokensEstimate,
+      mostPromptTokens,
       initialWindowTokens,
       model.inputPriceUnitsPer1M,
       model.outputPriceUnitsPer1M,
@@ -1690,7 +1693,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     if (body.max_cost_units !== undefined) {
       const planned = RequestCostLimit.plan({
         maxCostUnits: BigInt(body.max_cost_units),
-        promptTokensEstimate: estimateRequestPromptTokens(promptParts, mostImageTokens(model.id)),
+        promptTokensEstimate: mostPromptTokens,
         requestedMaxTokens: effectiveMaxTokens,
         cost: (promptTokens, completionTokens) =>
           convertUsdUnitsToAssetUnits(
@@ -1710,7 +1713,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     const effectiveInitialTurnCostUnits = convertUsdUnitsToAssetUnits(
       maxTokens < initialWindowTokens
         ? calculateTokenCostUnits(
-            promptTokensEstimate,
+            mostPromptTokens,
             maxTokens,
             model.inputPriceUnitsPer1M,
             model.outputPriceUnitsPer1M,
@@ -1804,6 +1807,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
         request: upstreamReq,
         mode,
         promptTokensEstimate,
+        mostPromptTokens,
         reservedUnits: effectiveInitialTurnCostUnits,
         usdPerAsset: chatUsdPerAsset,
         store,

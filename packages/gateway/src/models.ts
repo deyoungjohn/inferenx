@@ -9,6 +9,8 @@ export interface InternalModelConfig {
   supportsStreaming: boolean;
   /** The provider says this model thinks before answering unless told otherwise. */
   reasonsByDefault?: boolean;
+  /** The provider's list does not rule out that this model thinks when nobody asks it to. */
+  mayReason?: boolean;
   /** The provider charges more for audio than for text. We bill one input price, so audio is refused. */
   audioCostsMore?: boolean;
   /** Longer prompts, in our own estimate, are refused, because the provider charges more for them. */
@@ -155,6 +157,15 @@ const HEAVY_REASONING_PATTERN =
 
 export function isHeavyReasoningModel(modelId: string): boolean {
   return HEAVY_REASONING_PATTERN.test(modelId);
+}
+
+/**
+ * Whether the model may think without showing it. Such tokens are bought like any others, but are
+ * reported only once the answer is over, so no checkpoint can ask for them in time. Nobody can tell
+ * what a model from `PROVIDERS_FILE` does.
+ */
+export function mayThinkUnseen(model: InternalModelConfig): boolean {
+  return Boolean(model.external || model.mayReason || model.reasonsByDefault) || isHeavyReasoningModel(model.id);
 }
 
 export function serializeModelPricing(
@@ -326,6 +337,7 @@ export class ModelCatalog {
           reasonsByDefault: Boolean(
             item.reasoning?.mandatory || item.reasoning?.default_enabled,
           ),
+          mayReason: Boolean(item.reasoning) && item.reasoning?.default_enabled !== false,
         });
       }
       this.lastFetchedAt = now;

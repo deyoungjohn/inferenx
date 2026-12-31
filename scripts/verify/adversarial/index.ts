@@ -23,6 +23,7 @@ const OLD_CODE: Record<string, { commit: string; label: string }> = {
   "0.1.13": { commit: "3df51b0", label: "release 0.1.13" },
   "0.1.15": { commit: "76260b7", label: "release 0.1.15" },
   "0.1.17": { commit: "31c35dc", label: "release 0.1.17" },
+  "0.1.18": { commit: "9a8f5a3", label: "release 0.1.18" },
 };
 
 const HELP = `Usage: pnpm adversarial [options]

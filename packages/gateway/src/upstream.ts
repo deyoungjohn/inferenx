@@ -108,27 +108,32 @@ function tokensPerCharacter(code: number): number {
 }
 
 /**
- * What a large image counts, for requests with a cost limit: the gateway pays whatever comes on top of
- * the limit, so the usual estimate of a typical image is too low there. OpenAI counts 33 times more
- * tokens per image on GPT-4o mini, up to 48,169.
+ * What a large image counts. This much is signed for before the model runs, because the real number is
+ * known only afterwards. OpenAI counts 33 times more tokens per image on GPT-4o mini, up to 48,169.
  */
 export function mostImageTokens(model: string): number {
   return /gpt-4o-mini/.test(model) ? 48_200 : 6_000;
+}
+
+/** What a typical image counts. It is billed when the caller leaves before the real number is known. */
+export function usualImageTokens(model: string): number {
+  return /gpt-4o-mini/.test(model) ? 25_500 : 1_600;
 }
 
 /** Everything in a request that the provider counts as prompt. */
 export function estimateRequestPromptTokens(
   req: Pick<UpstreamChatRequest, "messages" | "tools" | "toolChoice" | "responseFormat">,
   imageTokens?: number,
+  videoTokens?: number,
 ): number {
-  let total = estimateMessagesPromptTokens(req.messages, imageTokens);
+  let total = estimateMessagesPromptTokens(req.messages, imageTokens, videoTokens);
   for (const extra of [req.tools, req.toolChoice, req.responseFormat]) {
     if (extra !== undefined) total += estimatePromptTextTokens(typeof extra === "string" ? extra : JSON.stringify(extra));
   }
   return total;
 }
 
-export function estimateMessagesPromptTokens(messages: ChatMessage[], imageTokens = 1_600): number {
+export function estimateMessagesPromptTokens(messages: ChatMessage[], imageTokens = 1_600, videoTokens = 50_000): number {
   let total = 8; // Chat templates add a few tokens around the conversation.
   for (const m of messages) {
     total += 4 + estimatePromptTextTokens(m.name ?? "") + estimatePromptTextTokens(m.tool_call_id ?? "");
@@ -143,7 +148,7 @@ export function estimateMessagesPromptTokens(messages: ChatMessage[], imageToken
         } else if (part.type === "input_audio") {
           total += 10_000;
         } else if (part.type === "video_url") {
-          total += 50_000;
+          total += videoTokens;
         }
       }
     }

@@ -180,6 +180,12 @@ const today = (): string => new Date().toISOString().slice(0, 10);
 const larger = (current: string, next: string | undefined): string =>
   next !== undefined && BigInt(next) > BigInt(current || "0") ? next : current;
 
+const STATUS_ORDER: Record<ChannelStatus, number> = { OPEN: 0, CLOSING: 1, CLOSED: 2 };
+
+/** An answer from Stellar may be older than the record, so it never moves a status back. */
+const further = (current: ChannelStatus, next: ChannelStatus | undefined): ChannelStatus =>
+  next !== undefined && STATUS_ORDER[next] > STATUS_ORDER[current] ? next : current;
+
 function releaseExpired(rec: StoredChannelRecord, now: number): boolean {
   const leases = rec.reservations ?? {};
   const total = BigInt(rec.reservedUnits ?? "0");
@@ -240,7 +246,7 @@ export class InMemoryChannelStore implements ChannelStore {
   protected totalPromptTokens = 0;
   protected totalCompletionTokens = 0;
   protected readonly settledByAsset = new Map<string, bigint>();
-  private readonly claimedKeys = new Map<string, number>();
+  protected readonly claimedKeys = new Map<string, number>();
   protected daily: { day: string; counts: Record<string, number> } = { day: "", counts: {} };
   private nextClaimCleanupAt = 0;
 
@@ -294,6 +300,8 @@ export class InMemoryChannelStore implements ChannelStore {
     const updated: StoredChannelRecord = {
       ...rec,
       ...patch,
+      status: further(rec.status, patch.status),
+      closeEffectiveAtLedger: patch.closeEffectiveAtLedger ?? rec.closeEffectiveAtLedger,
       withdrawnUnits: larger(rec.withdrawnUnits, patch.withdrawnUnits),
       updatedAt: new Date().toISOString(),
     };
@@ -598,7 +606,7 @@ export class InMemoryChannelStore implements ChannelStore {
     const day = today();
     if (this.daily.day !== day) this.daily = { day, counts: {} };
     const count = (this.daily.counts[key] ?? 0) + add;
-    if (add > 0) {
+    if (add !== 0) {
       this.daily.counts[key] = count;
       this.persist();
     }
@@ -630,6 +638,8 @@ interface PersistedDbSnapshot {
   totalCompletionTokens: number;
   settledByAsset: Record<string, string>;
   daily: { day: string; counts: Record<string, number> };
+  /** Requests that were used already, with the time until which each must be remembered. */
+  claimedKeys: Record<string, number>;
 }
 
 /**
@@ -640,6 +650,12 @@ export class FileBackedChannelStore extends InMemoryChannelStore {
   constructor(private readonly filePath: string) {
     super();
     this.loadFromDisk();
+  }
+
+  override async claimOnce(key: string, ttlMs: number): Promise<boolean> {
+    const first = await super.claimOnce(key, ttlMs);
+    if (first) this.persist();
+    return first;
   }
 
   private loadFromDisk(): void {
@@ -666,6 +682,9 @@ export class FileBackedChannelStore extends InMemoryChannelStore {
         this.settledByAsset.set(asset, BigInt(amt || "0"));
       }
       if (parsed.daily?.day && parsed.daily.counts) this.daily = parsed.daily;
+      for (const [key, expiresAt] of Object.entries(parsed.claimedKeys ?? {})) {
+        this.claimedKeys.set(key, expiresAt);
+      }
     } catch (err) {
       console.warn(
         `[inferenx-gateway] Could not load local DB ${this.filePath}, starting fresh:`,
@@ -690,6 +709,7 @@ export class FileBackedChannelStore extends InMemoryChannelStore {
           totalCompletionTokens: this.totalCompletionTokens,
           settledByAsset,
           daily: this.daily,
+          claimedKeys: Object.fromEntries(this.claimedKeys),
         },
         null,
         2,
@@ -777,6 +797,26 @@ if cmpIntStr(ARGV[1], before) > 0 then
   redis.call("HSET", KEYS[1], "withdrawnUnits", stripZeros(ARGV[1]))
 end
 return before
+`;
+
+/** Moves a status forward, never back, in one step. */
+const LUA_ADVANCE_STATUS = `
+if redis.call("EXISTS", KEYS[1]) == 0 then return 0 end
+local order = { OPEN = 0, CLOSING = 1, CLOSED = 2 }
+local current = redis.call("HGET", KEYS[1], "status") or "OPEN"
+if ARGV[1] ~= "" and order[ARGV[1]] > order[current] then
+  redis.call("HSET", KEYS[1], "status", ARGV[1])
+end
+if ARGV[2] ~= "" then redis.call("HSET", KEYS[1], "closeEffectiveAtLedger", ARGV[2]) end
+return 1
+`;
+
+const LUA_RESTORE_OPEN = `
+local ledger = redis.call("HGET", KEYS[1], "closeEffectiveAtLedger") or ""
+if redis.call("HGET", KEYS[1], "status") == "CLOSING" and ledger == "" then
+  redis.call("HSET", KEYS[1], "status", "OPEN", "updatedAt", ARGV[1])
+end
+return 1
 `;
 
 const LUA_REGISTER_IF_ABSENT = `
@@ -1135,12 +1175,14 @@ export class RedisChannelStore implements ChannelStore {
     const fields: Record<string, string> = { updatedAt: new Date().toISOString() };
     if (patch.depositedUnits !== undefined) fields.depositedUnits = patch.depositedUnits;
     if (patch.withdrawnUnits !== undefined) await this.raiseWithdrawn(channelId, BigInt(patch.withdrawnUnits));
-    if (patch.closeEffectiveAtLedger !== undefined) {
-      fields.closeEffectiveAtLedger =
-        patch.closeEffectiveAtLedger === null ? "" : String(patch.closeEffectiveAtLedger);
-    }
-    if (patch.status !== undefined) fields.status = patch.status;
     await this.redis.hset(this.channelKey(channelId), fields);
+    await this.redis.eval(
+      LUA_ADVANCE_STATUS,
+      1,
+      this.channelKey(channelId),
+      patch.status ?? "",
+      String(patch.closeEffectiveAtLedger ?? ""),
+    );
     return this.getChannel(channelId);
   }
 
@@ -1280,19 +1322,8 @@ export class RedisChannelStore implements ChannelStore {
   }
 
   async restoreOpen(channelId: string): Promise<StoredChannelRecord | null> {
-    const existing = await this.getChannel(channelId);
-    if (!existing) return null;
-    if (existing.status === "CLOSING" && existing.closeEffectiveAtLedger === null) {
-      await this.redis.hset(
-        this.channelKey(channelId),
-        "status",
-        "OPEN",
-        "updatedAt",
-        new Date().toISOString(),
-      );
-      existing.status = "OPEN";
-    }
-    return existing;
+    await this.redis.eval(LUA_RESTORE_OPEN, 1, this.channelKey(channelId), new Date().toISOString());
+    return this.getChannel(channelId);
   }
 
   async prepareClose(

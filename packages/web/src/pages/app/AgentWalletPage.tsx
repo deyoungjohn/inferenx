@@ -440,7 +440,7 @@ export function AgentWalletPage() {
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-4">
               <p className="text-caption text-[11px] text-muted">
-                Owner: {shortenAddress(session.funderPublicKey, 6, 4)} · Rolling 24-hour window (17,280 ledgers)
+                Owner: {shortenAddress(session.funderPublicKey, 6, 4)} · The daily limit resets with the first payment after about a day (17,280 ledgers)
               </p>
               <button
                 type="button"
@@ -581,7 +581,7 @@ export function AgentWalletPage() {
                 )}
               />
               <KpiCard
-                label="Remaining Today"
+                label="Remaining"
                 value={formatAssetAmount(
                   primaryTokenBudget?.remainingBudgetUnits ?? walletState.remainingBudgetUnits,
                   stateAssetCode,

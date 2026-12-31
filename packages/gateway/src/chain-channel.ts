@@ -421,6 +421,9 @@ export class ChainUnavailableError extends Error {
   }
 }
 
+/** The transaction was sent and may still take effect, but nobody could say whether it did. */
+export class OutcomeUnknownError extends ChainUnavailableError {}
+
 interface CommitmentState {
   wasmHash: string;
   commitmentKey: string;
@@ -791,6 +794,7 @@ export class RpcChainChannelService implements ChainChannelService {
 
     // Serialize all gateway-signer Soroban submissions so simultaneous settle/close calls
     // never race on the signer's account sequence number.
+    let mayLand = false;
     const run = async (): Promise<SettlementTxResult> => {
       const signer = Keypair.fromSecret(this.config.gatewaySignerSecretKey!);
       const contract = new Contract(channelId);
@@ -821,10 +825,12 @@ export class RpcChainChannelService implements ChainChannelService {
         }
         prepared.sign(signer);
 
+        mayLand = true;
         sendRes = await this.send(prepared);
         if (sendRes.status !== "ERROR") {
           break;
         }
+        mayLand = false;
         const serialized = JSON.stringify(sendRes.errorResult ?? sendRes);
         const isRetryableSeq =
           serialized.includes("txBadSeq") ||
@@ -849,6 +855,7 @@ export class RpcChainChannelService implements ChainChannelService {
           };
         }
         if (txStatus.status === rpc.Api.GetTransactionStatus.FAILED) {
+          mayLand = false;
           throw new Error(`Channel ${method} transaction failed on-chain: ${txHash}`);
         }
         await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -857,7 +864,11 @@ export class RpcChainChannelService implements ChainChannelService {
       throw new Error(`Channel ${method} transaction confirmation timed out: ${txHash}`);
     };
 
-    const next = this.submitQueue.then(run, run);
+    const submit = () =>
+      run().catch((err: unknown) => {
+        throw mayLand ? new OutcomeUnknownError(err) : err;
+      });
+    const next = this.submitQueue.then(submit, submit);
     this.submitQueue = next.catch(() => undefined);
     return next;
   }

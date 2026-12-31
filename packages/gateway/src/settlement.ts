@@ -1,4 +1,4 @@
-import type { ChainChannelService } from "./chain-channel.js";
+import { OutcomeUnknownError, type ChainChannelService } from "./chain-channel.js";
 import { NEGLIGIBLE_UNITS, commitmentCovering, dueUnits, heldCommitments } from "./commitments.js";
 import { STREAM_IN_FLIGHT_MESSAGE, type ChannelStore, type StoredChannelRecord } from "./store.js";
 
@@ -94,6 +94,22 @@ export async function closeForAmountDue(
   const { record } = params;
   const { channelId } = record;
   if (record.status === "CLOSED") return { ok: true, kind: "already_closed", record };
+  if (record.status === "CLOSING") {
+    // An earlier close may have gone through without us hearing of it.
+    const onChain = await chain.getOnChainState(channelId);
+    if (onChain.closeEffectiveAtLedger !== null && onChain.balanceUnits === 0n) {
+      const closed = await store.updateOnChainSnapshot(channelId, {
+        withdrawnUnits: onChain.withdrawnUnits.toString(),
+        closeEffectiveAtLedger: onChain.closeEffectiveAtLedger,
+        status: "CLOSED",
+      });
+      return { ok: true, kind: "already_closed", record: closed ?? record };
+    }
+  }
+  /** Only undoes what this call did: another close may still be on its way. */
+  const reopen = async () => {
+    if (record.status === "OPEN") await store.restoreOpen(channelId);
+  };
 
   const due = dueUnits(record);
   let payout = params.final;
@@ -156,7 +172,7 @@ export async function closeForAmountDue(
   }
   // A request may have started or been billed since the amount due was read.
   if (dueUnits(prep.record) !== due || BigInt(prep.record.reservedUnits ?? "0") > 0n) {
-    await store.restoreOpen(channelId);
+    await reopen();
     return busy;
   }
 
@@ -165,7 +181,9 @@ export async function closeForAmountDue(
   try {
     tx = await chain.closeChannel(channelId, paidUnits, payout.signatureHex);
   } catch (err) {
-    await store.restoreOpen(channelId);
+    // A transaction that was sent can still land, so the channel stays closing until the close is
+    // asked for again.
+    if (!(err instanceof OutcomeUnknownError)) await reopen();
     throw err;
   }
   const closed = await store.recordClose(channelId, paidUnits, {

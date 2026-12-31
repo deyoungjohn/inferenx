@@ -11,7 +11,7 @@ Errors are JSON with an `error` code, and usually a `message` for people.
 | `PAYMENT_REQUIRED` | 402 | Sign the total in the response, then send the request again |
 | `UNAUTHORIZED` | 401 | Check the signature, the clock and the body. Each signature works once |
 | `CHANNEL_NOT_FOUND` | 404 | Register the channel, and check the network |
-| `CHANNEL_CLOSING`, `CHANNEL_NOT_OPEN` | 409 | Open a new channel |
+| `CHANNEL_CLOSING`, `CHANNEL_NOT_OPEN` | 409 | Open a new channel. If a close was not confirmed, close again: it is safe to repeat |
 | `COST_LIMIT_TOO_LOW` | 400 | Raise `max_cost_units`, or shorten the prompt. Nothing was billed |
 | `COST_LIMIT_NOT_SUPPORTED` | 400 | A request with a video cannot have a cost limit. Leave out one of the two |
 | `TESTNET_FREE_MODELS_ONLY` | 403 | Use a model that ends in `:free` |

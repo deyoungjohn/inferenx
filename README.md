@@ -199,7 +199,7 @@ We ran these ourselves and got paid answers, on Testnet or Mainnet, except where
 | :--- | :--- |
 | Answers | 340+ models that write, see images, hear audio and watch video. Tool calls, JSON output, streaming, parallel requests on one channel. [Image generation](docs/guides/images-and-files.mdx) with a fixed price per image |
 | Paying | Six assets. Opening [without XLM](docs/cli/channels.mdx), because the gateway pays the network fee. Top-up and settlement while the channel stays open. A [signed receipt](docs/concepts/receipts.mdx) for every answer, which the client checks |
-| [Spending limits](docs/guides/limit-spending.mdx) | Per answer, per step, per deposit, and per day in the [agent wallet](docs/guides/agent-wallet.mdx) contract, which also has approved recipients and a pause button for the owner |
+| [Spending limits](docs/guides/limit-spending.mdx) | Per answer, per step and per deposit. The [agent wallet](docs/guides/agent-wallet.mdx) contract adds a daily budget that [resets](docs/guides/agent-wallet.mdx#how-the-daily-budget-resets) about once a day, approved recipients and a pause button for the owner |
 | [Agent Tokens](docs/concepts/agent-tokens.mdx) | One string gives another agent, computer or CI job access to one channel, and never to the account behind it |
 | [Ready-made agent](docs/agents/autonomous-agent.mdx) | `inferenx agent run "<goal>"` reads a project, uses tools and writes a report within its budget |
 | [Buying from others](docs/guides/pay-other-services.mdx) | The same agent pays x402, MPP charge and MPP channel endpoints, with a price limit and a dry run |
@@ -306,7 +306,7 @@ Asset contracts are in the [docs](https://inferenx.incepture.dev/docs/resources/
 | A working product | Live on Mainnet with real money: [326 of 326 checks](scripts/verify/results/mainnet.md) on our hosted gateway and [44 documented transactions](MAINNET_PROOFS.md). [397 of 397 on Testnet](scripts/verify/results/testnet-own-stack.md), which you can repeat for free |
 | Something new | Metering inside a running answer, paid by signature. Limits that also hold in the contract |
 | People who need it | It fits what agents already use: ElizaOS, Stellar Agent Kit, Daydreams, Rig, MCP, any OpenAI client, LangChain, n8n and [more](#what-it-works-with) |
-| Code quality | 15 test suites, [51 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 79 of our own old bugs, then their fixes |
+| Code quality | 15 test suites, [51 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 84 of our own old bugs, then their fixes |
 
 ## All commands
 
@@ -318,7 +318,7 @@ In the folder of [your clone](#run-everything-from-a-clone):
 | `pnpm run verify --testnet` | All 15 suites on our hosted gateway. Add `--local-gateway` to test a gateway built from your clone | 23 min |
 | `pnpm run reproduce --deploy-contracts` | The same with nothing of ours: your OpenRouter key, a new gateway, and your own copy of all four contracts. Needs Rust | 25 min |
 | `pnpm run e2e:live --testnet` | One small agent: open, work, settle, close | 30 s |
-| `pnpm adversarial` | Every bug we fixed, repeated: 84 of 84. With `--before`, on the old code: 79 bugs show up | 1 min |
+| `pnpm adversarial` | Every bug we fixed, repeated: 89 of 89. With `--before`, on the old code: 84 bugs show up | 1 min |
 | `pnpm run verify:threats --testnet` | Attacks on the deployed gateway and on our client | 30 s |
 | `pnpm run verify:contracts` | Rebuilds all four contracts and compares them, byte for byte, with Mainnet and Testnet. Needs Rust | 5 min |
 | `pnpm run local` | The website and a gateway of your own. Ctrl-C stops both and returns the money | stays on |

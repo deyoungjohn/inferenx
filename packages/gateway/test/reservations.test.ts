@@ -121,6 +121,37 @@ describe.each(stores)("reservation leases (%s store)", (_name, makeStore) => {
   });
 });
 
+describe.each(stores)("channel status (%s store)", (_name, makeStore) => {
+  it("never moves back because of an older answer from the chain", async () => {
+    const store = await makeStore();
+    await store.registerChannel(channel());
+    const old = { status: "OPEN" as const, closeEffectiveAtLedger: null };
+    await store.prepareClose(CHANNEL_ID, 10, true);
+    expect((await store.updateOnChainSnapshot(CHANNEL_ID, old))?.status).toBe("CLOSING");
+    expect((await store.restoreOpen(CHANNEL_ID))?.status).toBe("OPEN");
+
+    const disputed = await store.updateOnChainSnapshot(CHANNEL_ID, { status: "CLOSING", closeEffectiveAtLedger: 7 });
+    expect([disputed?.status, disputed?.closeEffectiveAtLedger]).toEqual(["CLOSING", 7]);
+    const after = await store.updateOnChainSnapshot(CHANNEL_ID, old);
+    expect([after?.status, after?.closeEffectiveAtLedger]).toEqual(["CLOSING", 7]);
+    expect((await store.restoreOpen(CHANNEL_ID))?.status).toBe("CLOSING");
+
+    expect((await store.updateOnChainSnapshot(CHANNEL_ID, { status: "CLOSED" }))?.status).toBe("CLOSED");
+    expect((await store.updateOnChainSnapshot(CHANNEL_ID, { status: "CLOSING" }))?.status).toBe("CLOSED");
+    expect((await store.restoreOpen(CHANNEL_ID))?.status).toBe("CLOSED");
+    await store.closeConnection?.();
+  });
+
+  it("counts down again what was not used", async () => {
+    const store = await makeStore();
+    const key = `test-${crypto.randomUUID()}`;
+    await store.countToday(key, 1);
+    await store.countToday(key, -1);
+    expect(await store.countToday(key, 0)).toBe(0);
+    await store.closeConnection?.();
+  });
+});
+
 describe.each(stores)("payout records (%s store)", (_name, makeStore) => {
   it("never lowers what was paid out, and counts per day", async () => {
     const store = await makeStore();

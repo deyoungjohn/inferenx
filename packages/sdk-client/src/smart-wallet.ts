@@ -473,7 +473,8 @@ function encodeRawPubkey(raw: unknown): string {
 }
 
 /**
- * Fetches complete on-chain policy and rolling budget state of an Inferenx AgentWallet smart account.
+ * Fetches the on-chain policy and budget state of an Inferenx AgentWallet smart account. A token's budget
+ * resets with the first payment after `windowLedgers`, so up to twice of it can go around a reset.
  */
 export async function getAgentWalletState(
   net: RpcNetworkConfig,

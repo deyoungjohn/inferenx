@@ -828,6 +828,8 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       return c.json(result, 200);
     } catch (err) {
       if (err instanceof SponsoredOpenValidationError) {
+        // Nothing was sent, so it does not use up the day for others.
+        await store.countToday("sponsor-open", -1);
         return c.json({ error: err.code, message: err.message }, err.statusCode);
       }
       if (err instanceof ChainUnavailableError) return chainUnavailable(c, err);
@@ -1553,6 +1555,20 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           error: "INPUT_NOT_SUPPORTED",
           model: model.id,
           message: `This gateway sends no "${media.type}" to ${model.id}. Use another model for it.`,
+        },
+        400,
+      );
+    }
+    // A model server of the gateway's owner may stand inside their network, and would open the address there.
+    const linked =
+      model.external &&
+      body.messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image_url" && !/^data:/i.test(part.image_url.url)));
+    if (linked) {
+      return c.json(
+        {
+          error: "INPUT_NOT_SUPPORTED",
+          model: model.id,
+          message: `${model.id} takes pictures only as data: put the picture itself in the request (data:image/png;base64,...) instead of its address.`,
         },
         400,
       );

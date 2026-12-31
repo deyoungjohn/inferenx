@@ -13,6 +13,12 @@ With an ordinary account, whoever holds the key can send everything. The agent w
 
 A new asset has a budget of zero until you set one.
 
+## How the daily budget resets
+
+Each wallet runs its own window, separately for each asset. The first starts when the wallet is created, or when you approve the asset later. After 17,280 ledgers, which is about a day, the next payment resets the budget and starts a new window from that moment. `--window-ledgers` changes that length.
+
+So the budget is not counted over the last 24 hours at every moment. If an agent spends it just before a reset and again just after, up to twice the budget goes within a short time. The limit per payment and the list of receivers hold all the same.
+
 ## Create one
 
 In the [web app](https://inferenx.incepture.dev/app/wallet), or with the CLI:
@@ -42,7 +48,7 @@ This simulates three attacks with the agent's key against the real contract. Eac
 
 | Command | Effect |
 | :--- | :--- |
-| `wallet status` | Budget, what was spent today, receivers and balances |
+| `wallet status` | Budget, what was spent since the last reset, receivers and balances |
 | `wallet set-budget <C...> --amount 2.0` | Change the daily budget |
 | `wallet approve-merchant <C...> <G...>` | Allow a receiver |
 | `wallet pause <C...>` | Stop the agent at once |

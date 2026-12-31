@@ -51,7 +51,7 @@ Agents then ask for `ollama/llama3.2:1b`. Payments, limits, receipts and refunds
 - **Prices are yours to set.** Copy what the provider charges you, and keep it up to date: the gateway bills from this file. `PRICE_MARKUP_BPS` is added on top. A model that costs nothing is sold at a token price of $0.01 and $0.02 per million, so that channels have something to meter.
 - **Keys stay out of the file.** `apiKeyEnv` names the environment variable that holds one.
 - **On Testnet, only models with a price of 0 are offered,** because Testnet money is worth nothing. `"testnet": true` on a provider changes that, at your cost.
-- **Pictures** need `"images": true` on the model. Audio and video are refused.
+- **Pictures** need `"images": true` on the model, and must be sent as data (`data:image/png;base64,...`). The gateway refuses links to them, because a model server inside your network could open addresses that only your network can reach. Audio and video are refused.
 - **OpenRouter is optional.** With `OPENROUTER_API_KEY` set, its models are offered too. If a model has the same ID in both, yours wins.
 
 ## With your own contracts

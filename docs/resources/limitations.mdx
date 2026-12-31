@@ -15,6 +15,7 @@ One full pass of every test uses about 75, so running them all once is no proble
 ## Contracts
 
 - The payment channel contract and the agent wallet have not been audited. The hosted gateway accepts at most 5 units per channel.
+- The agent wallet's daily budget [resets](/guides/agent-wallet#how-the-daily-budget-resets) with the first payment after about a day. Around a reset, an agent can spend up to twice the budget within a short time.
 - A refund without the gateway takes about a day on Mainnet, because the gateway gets time to claim what you signed.
 
 ## Payments

@@ -51,9 +51,15 @@ jobs:
         if: github.event_name == 'push' || inputs.target != 'pypi'
         run: |
           VERSION=$(jq -r .version server.json)
-          MISSING=""
-          for NAME in shared sdk-client mcp-server cli; do
-            [ "$(npm view "@inferenx/$NAME@$VERSION" version 2>/dev/null)" = "$VERSION" ] || MISSING="$MISSING @inferenx/$NAME"
+          # npm shows a new version to everyone only after a while, so ask for up to ten minutes.
+          for ATTEMPT in $(seq 1 40); do
+            MISSING=""
+            for NAME in shared sdk-client mcp-server cli; do
+              [ "$(npm view "@inferenx/$NAME@$VERSION" version 2>/dev/null)" = "$VERSION" ] || MISSING="$MISSING @inferenx/$NAME"
+            done
+            [ -n "$MISSING" ] || break
+            echo "Not visible yet:$MISSING"
+            sleep 15
           done
           if [ -n "$MISSING" ]; then
             echo "::error::Not on npm in version $VERSION:$MISSING. Our packages need each other in the same version, so nobody can install them now."

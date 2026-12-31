@@ -30,7 +30,7 @@ The product at work comes first, then its code, then the attempts to break it.
 | ID | What it covers | Runs offline |
 | :--- | :--- | :--- |
 | `agents` | [Two agents do real work](../agents/README.md) and pay for it | |
-| `features` | Every CLI command as its own process, a refund without the gateway, the accepted assets, the official Vercel AI SDK, OpenAI SDK and A2A client, the agent plugin, image generation, image and audio input | |
+| `features` | Every CLI command as its own process, a refund without the gateway, XLM and stablecoins, the official Vercel AI SDK, OpenAI SDK and A2A client, the agent plugin, image generation, image and audio input | |
 | `e2e` | One small agent, in under a minute | |
 | `channel` | Parallel calls, cost limits, top-up and exact close | |
 | `wallet` | Agent wallet limits, inference, refund without the gateway, withdrawal by the owner | |
@@ -89,7 +89,6 @@ With `--local-gateway`, a run needs 8 XLM and 1 USDC more. The gateway gets an a
 ## Known limits
 
 - **Free models.** On Testnet, everyone on the hosted gateway shares 1,000 free answers a day and 20 a minute. One full pass uses about 75. A check that gets no answer after three attempts is inconclusive and does not count as a pass. Mainnet uses paid models and has no such quota.
-- **EURC on Testnet.** Nobody sells it on the Testnet exchange. It comes only from [Circle's faucet](https://faucet.circle.com), which wants a person. F08 therefore pays in XLM and USDC there and says that EURC was not tested. On Mainnet it pays in all six assets.
 - **Free models and pictures.** Nvidia's free models are listed with image input, but answered every picture we sent with HTTP 503. The checks, and `inferenx chat --image-url`, use Google's Gemma on Testnet.
 - **Prepaying.** Whoever signs a large total in advance can lose it in a dispute, because the contract pays only totals that were signed. For bills up to 0.0001 USDC the gateway claims nothing instead (G20). The SDK, CLI and proxy sign a little at a time, so this needs `submitCommitment` or a large commitment through the hosted MCP server.
 - **Killed clients.** The gateway stops 10 ms after a connection is cut (G19). A proxy in between can keep the connection open. We measured 11 seconds with curl from inside a cloud sandbox, for 124 to 215 units.

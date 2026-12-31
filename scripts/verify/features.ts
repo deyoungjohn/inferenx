@@ -317,13 +317,14 @@ const checks: Array<Check<Live>> = [
   {
     id: "F08",
     area: "Gateway",
-    title: "Accepted assets pay for an answer and are settled on chain",
+    title: "XLM and stablecoins pay for an answer and are settled on chain",
     run: async (live) => {
       const seen: string[] = [];
       const missing: string[] = [];
       const main = live.asset;
       try {
-        for (const asset of live.assets.filter((a) => a.enabled !== false)) {
+        // Mainnet: all of them. Testnet: the ones that a new account can get without a person.
+        for (const asset of live.assets.filter((a) => a.enabled !== false && (live.mainnet || ["XLM", "USDC"].includes(a.code)))) {
           if (!(await acquire(live, asset))) {
             missing.push(asset.code);
             continue;
@@ -346,10 +347,8 @@ const checks: Array<Check<Live>> = [
       } finally {
         live.asset = main;
       }
-      if (live.mainnet && missing.length) throw new Inconclusive(`paid in ${seen.join(", ")}. The funder holds less than 0.10 of ${missing.join(", ")}`);
-      // XLM is free on Testnet and USDC is sold there. EURC comes only from Circle's faucet, which wants a person.
-      if (missing.includes("USDC")) throw new Inconclusive(`paid in ${seen.join(", ")}. The Testnet exchange has too little USDC`);
-      return `${seen.join(", ")}${missing.length ? `. Not tested here: ${missing.join(", ")}, which nobody sells on Testnet. Mainnet runs test it` : ""}`;
+      if (missing.length) throw new Inconclusive(`paid in ${seen.join(", ")}. ${live.mainnet ? "The funder holds less than 0.10 of" : "The Testnet exchange has too little of"} ${missing.join(", ")}`);
+      return seen.join(", ");
     },
   },
   {

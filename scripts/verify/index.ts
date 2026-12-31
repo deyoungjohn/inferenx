@@ -34,7 +34,7 @@ const live = (file: string, ...args: string[]) => (network?: Network) => (networ
 /** The product at work comes first, then its code, then the attempts to break it. */
 const SUITES: Suite[] = [
   { id: "agents", group: "Product", title: "Two agents do real work and pay for it", commands: live("agents/index.ts") },
-  { id: "features", group: "Product", title: "Every CLI command, accepted assets, official AI SDK, OpenAI and A2A clients, plugin, images, vision and audio", commands: live("verify/features.ts") },
+  { id: "features", group: "Product", title: "Every CLI command, XLM and stablecoins, official AI SDK, OpenAI and A2A clients, plugin, images, vision and audio", commands: live("verify/features.ts") },
   { id: "e2e", group: "Product", title: "One small agent: open, work, settle, close", commands: live("live-e2e.ts") },
   { id: "channel", group: "Product", title: "Parallel calls, cost limits, top-up and exact close on one channel", commands: live("verify/channel.ts") },
   { id: "wallet", group: "Product", title: "Agent wallet: limits, inference, refund without the gateway, withdrawal", commands: live("verify/wallet.ts") },
@@ -303,8 +303,6 @@ async function main(): Promise<number> {
   const count = (outcome: string) => results.filter((r) => r.outcome === outcome).length;
   // A check without a result must not hide behind the word PASS of its suite.
   const inconclusive = results.flatMap((r) => [...r.output.matchAll(/^SKIP (\S+) .+$/gm)].map((m) => `${m[1]} (${r.id})`));
-  const untested = results.flatMap((r) => r.output.replace(/\s+/g, " ").match(/Not tested here: [^.]+/g) ?? []);
-  for (const text of untested) console.log(`\n${c.warn(text)}.`);
   const line = `${count("pass")} of ${results.length} suites passed${count("skip") ? `, ${count("skip")} not run` : ""}${count("rpc") ? `, ${count("rpc")} stopped by a failing Stellar RPC node (run again: --only ${results.filter((r) => r.outcome === "rpc").map((r) => r.id).join(",")})` : ""}, ${results.reduce((n, r) => n + (r.total ? r.passed : Number(r.outcome === "pass")), 0)} checks passed${inconclusive.length ? `, ${inconclusive.length} without a result: ${inconclusive.join(", ")}` : ""}, in ${time(seconds)}.`;
   console.log(`\n${count("fail") ? c.err(line) : count("skip") || count("rpc") || inconclusive.length ? c.warn(line) : c.okBold(line)}`);
   if (flags.has("--report")) {

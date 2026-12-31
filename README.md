@@ -31,6 +31,39 @@ npx -y @inferenx/cli chat "Explain payment channels in one sentence."
 npx -y @inferenx/cli close                               # pays the bill, returns the rest
 ```
 
+### Run everything from a clone
+
+It needs Node.js 22.12 or later and git, and no account, key or money. On Testnet it funds itself.
+
+**In a hurry?** Paste this and see results in about 2 minutes: one agent that works and pays on Testnet, then every bug we ever fixed, repeated.
+
+```bash
+git clone https://github.com/deyoungjohn/inferenx.git
+cd inferenx
+npm install -g pnpm@10
+pnpm install
+pnpm run verify --testnet --only e2e,adversarial
+```
+
+**Then the rest,** in the same folder:
+
+```bash
+pnpm run agents                             # 3 minutes: two agents do real work and pay for it
+pnpm run verify --testnet --skip agents     # 20 minutes: the other 14 suites, with transaction links
+pnpm run local                              # the website and your own gateway, on http://localhost:5173
+```
+
+If your terminal or agent stops commands after 10 minutes, run the 14 suites in parts:
+
+```bash
+pnpm run verify --testnet --only features
+pnpm run verify --testnet --only e2e,channel,wallet,payments,python,action
+pnpm run verify --testnet --only code
+pnpm run verify --testnet --only adversarial,adversarial-live,security
+```
+
+Suites that need Python or Rust are skipped, and say so, if you do not have them. [All commands](#all-commands), also for Mainnet, are further down.
+
 More real money on Mainnet: [`MAINNET_PROOFS.md`](MAINNET_PROOFS.md) lists 44 transactions with their times, from six assets to a refund without the gateway.
 
 > [!NOTE]
@@ -247,7 +280,21 @@ The full list is under [known limitations](https://inferenx.incepture.dev/docs/r
 | Agent wallet factory | [`CDFZVZWJKGLRAGADKLCNUZ3ZMHQSYU6ZTKPBD2JL5HGNRMJQQLVF4L3D`](https://stellar.expert/explorer/public/contract/CDFZVZWJKGLRAGADKLCNUZ3ZMHQSYU6ZTKPBD2JL5HGNRMJQQLVF4L3D) | [`CBFHG6GV3PQR3K5IL53WU5QXY7ZZJQEC27GUYW4CIDDAPIUNKZ7RK36L`](https://stellar.expert/explorer/testnet/contract/CBFHG6GV3PQR3K5IL53WU5QXY7ZZJQEC27GUYW4CIDDAPIUNKZ7RK36L) |
 | Gateway | [`api.inferenx.incepture.dev`](https://api.inferenx.incepture.dev/health) | [`testnet-api.inferenx.incepture.dev`](https://testnet-api.inferenx.incepture.dev/health) |
 
-The code is the same on both networks. SHA-256 of the channel: `3fa539813cd0aa12bf73b3fbb2013ab9e7249a0a7b82825fe7f3531350947b62`. Of the agent wallet: `0749e331c3fc3a081b31254cc271ffaa5ffe6945e3a3bcee81485872ae03d7b8`. `pnpm run verify:contracts` proves it. Asset contracts are in the [docs](https://inferenx.incepture.dev/docs/resources/contracts).
+The code is the same on both networks, and `pnpm run verify:contracts` proves it.
+
+SHA-256 of the channel:
+
+```text
+3fa539813cd0aa12bf73b3fbb2013ab9e7249a0a7b82825fe7f3531350947b62
+```
+
+SHA-256 of the agent wallet:
+
+```text
+0749e331c3fc3a081b31254cc271ffaa5ffe6945e3a3bcee81485872ae03d7b8
+```
+
+Asset contracts are in the [docs](https://inferenx.incepture.dev/docs/resources/contracts).
 
 ## For judges
 
@@ -258,21 +305,9 @@ The code is the same on both networks. SHA-256 of the channel: `3fa539813cd0aa12
 | People who need it | It fits what agents already use: ElizaOS, Stellar Agent Kit, Daydreams, Rig, MCP, any OpenAI client, LangChain, n8n and [more](#what-it-works-with) |
 | Code quality | 15 test suites, [51 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 66 of our own old bugs, then their fixes |
 
-## Run everything from a clone
+## All commands
 
-Paste this. It needs Node.js 22.12 or later and git, and no account, key or money. On Testnet it funds itself.
-
-```bash
-git clone https://github.com/deyoungjohn/inferenx.git
-cd inferenx
-npm install -g pnpm@10
-pnpm install
-pnpm run agents                             # 3 minutes: two agents do real work and pay for it
-pnpm run verify --testnet --skip agents     # 20 minutes: the other 14 suites, with transaction links
-pnpm run local                              # the website and your own gateway, on http://localhost:5173
-```
-
-In a hurry? `pnpm run verify --testnet --only e2e,adversarial` takes 2 minutes. If your terminal or agent stops commands after 10 minutes, run the parts one by one: `--only features`, `--only e2e,channel,wallet,payments,python,action`, `--only code`, `--only adversarial,adversarial-live,security`. Suites that need Python or Rust are skipped, and say so, if you do not have them.
+In the folder of [your clone](#run-everything-from-a-clone):
 
 | Command | What it shows | Time |
 | :--- | :--- | ---: |

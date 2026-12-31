@@ -176,7 +176,7 @@ function printUsage(): void {
       "",
       c.step("Usage:"),
       "  pnpm run e2e:live -- --mainnet [--asset USDC|PYUSD|USDT0|EURC|USDe] [--deposit 0.50] [--model openai/gpt-4o-mini] [--sponsored] [--keep-open] [--gateway <url>] [--prompt <one question instead of the agent>]",
-      "  pnpm run e2e:live -- --testnet [--asset XLM|USDC|EURC] [--deposit 1.00] [--model nvidia/nemotron-3.5-super-vl:free] [--sponsored]",
+      "  pnpm run e2e:live -- --testnet [--asset XLM|USDC] [--deposit 1.00] [--model nvidia/nemotron-3.5-super-vl:free] [--sponsored]",
       "",
       c.step("Environment:"),
       "  INFERENX_FUNDER_SECRET   Funded Stellar secret key (S...). Required on --mainnet.",

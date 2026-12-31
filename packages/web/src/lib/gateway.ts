@@ -495,11 +495,14 @@ export async function fetchGatewayModels(baseUrl = getGatewayUrl()): Promise<Mod
   return json.data ?? [];
 }
 
+/** Testnet EURC. The gateway accepts it, but nobody sells it there, so it is not offered. */
+const NOT_OFFERED = "CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ";
+
 export async function fetchGatewayAssets(baseUrl = getGatewayUrl()): Promise<GatewayAsset[]> {
   const res = await fetch(`${baseUrl}/v1/assets`);
   if (!res.ok) return [];
   const json = (await res.json()) as { data?: GatewayAsset[] };
-  return (json.data ?? []).filter((a) => a.enabled && a.allowlisted && a.validation?.valid !== false);
+  return (json.data ?? []).filter((a) => a.enabled && a.allowlisted && a.validation?.valid !== false && a.contractId !== NOT_OFFERED);
 }
 
 export async function fetchGatewayStats(

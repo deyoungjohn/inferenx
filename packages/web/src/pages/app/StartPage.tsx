@@ -13,7 +13,6 @@ import {
   type ChannelStatusResponse,
   fetchChannelStatus,
   formatAssetAmount,
-  formatExactAmount,
   openChannelInBrowser,
   shortenAddress,
 } from "../../lib/gateway";
@@ -304,7 +303,7 @@ export function StartPage() {
                 <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
                   {[
                     ["Tokens used", current.tokensMetered.toLocaleString()],
-                    ["Paid so far", formatExactAmount(current.billedUnits ?? current.latestCommittedUnits, current.assetCode, activeNetwork)],
+                    ["Paid so far", formatAssetAmount(current.billedUnits ?? current.latestCommittedUnits, current.assetCode, activeNetwork)],
                     ["Left in the channel", formatAssetAmount(current.balanceUnits, current.assetCode, activeNetwork)],
                   ].map(([label, value]) => (
                     <div key={label}>

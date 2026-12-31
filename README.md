@@ -20,7 +20,7 @@
 | :--- | :--- | :--- |
 | 1 | Open the [explorer](https://inferenx.incepture.dev/explorer) | Channels that were opened, settled and closed on Mainnet, each linked to its Stellar transaction |
 | 2 | Open the [setup page](https://inferenx.incepture.dev/app/start) and press "Open a free channel" | A Testnet channel with 1 XLM, in about 20 seconds and without a wallet |
-| 3 | Press "Try it in the Playground", then "Send" | Your browser signs small payments while the answer is written. Then the exact bill, such as 0.0000108 XLM, on a verified receipt |
+| 3 | Press "Try it in the Playground", then "Send" | Your browser signs small payments while the answer is written. Then the bill, usually under 0.0001 XLM, on a verified receipt |
 | 4 | Open **Channels** in the menu and press "Close channel" | One Stellar transaction pays that bill and returns the rest. The page shows both amounts and links to it |
 
 Steps 2 to 4 run on Testnet with a free model. The picture above shows the same page on Mainnet.

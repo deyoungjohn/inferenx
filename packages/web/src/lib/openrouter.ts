@@ -162,8 +162,8 @@ export async function fetchLiveOpenRouterModels(onlyFree: boolean): Promise<Open
       provider: m.provider,
       contextLength: m.contextWindow,
       isFree: onlyFree,
-      inputPriceUsdPer1M: Number(m.inputPriceUsdPer1M).toFixed(2),
-      outputPriceUsdPer1M: Number(m.outputPriceUsdPer1M).toFixed(2),
+      inputPriceUsdPer1M: showPrice(Number(m.inputPriceUsdPer1M)),
+      outputPriceUsdPer1M: showPrice(Number(m.outputPriceUsdPer1M)),
     }));
   const list =
     prices.size === 0
@@ -172,10 +172,13 @@ export async function fetchLiveOpenRouterModels(onlyFree: boolean): Promise<Open
           const price = prices.get(m.id);
           if (!price) return [];
           if (m.isFree) return [m];
-          return [{ ...m, inputPriceUsdPer1M: Number(price.inputPriceUsdPer1M).toFixed(2), outputPriceUsdPer1M: Number(price.outputPriceUsdPer1M).toFixed(2) }];
+          return [{ ...m, inputPriceUsdPer1M: showPrice(Number(price.inputPriceUsdPer1M)), outputPriceUsdPer1M: showPrice(Number(price.outputPriceUsdPer1M)) }];
         })];
   return onlyFree ? list.filter((m) => m.isFree) : list;
 }
+
+/** 2 decimals, or 3 where the third one says something: "$0.075". */
+const showPrice = (usd: number) => usd.toFixed(3).replace(/0$/, "");
 
 async function loadOpenRouterModels(): Promise<OpenRouterModel[]> {
   if (!cachedModels) {
@@ -232,10 +235,10 @@ async function loadOpenRouterModels(): Promise<OpenRouterModel[]> {
               (!Number.isFinite(imageUsd) || imageUsd === 0) &&
               (!Number.isFinite(audioUsd) || audioUsd === 0));
           const inPer1M = Number.isFinite(promptUsdPerToken)
-            ? (promptUsdPerToken * 1_000_000).toFixed(promptUsdPerToken === 0 ? 0 : 2)
+            ? (promptUsdPerToken === 0 ? "0" : showPrice(promptUsdPerToken * 1_000_000))
             : "0";
           const outPer1M = Number.isFinite(completionUsdPerToken)
-            ? (completionUsdPerToken * 1_000_000).toFixed(completionUsdPerToken === 0 ? 0 : 2)
+            ? (completionUsdPerToken === 0 ? "0" : showPrice(completionUsdPerToken * 1_000_000))
             : "0";
           return {
             id: m.id,

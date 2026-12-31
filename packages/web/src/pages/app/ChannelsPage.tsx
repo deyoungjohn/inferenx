@@ -16,7 +16,6 @@ import {
   fetchGatewayStats,
   fetchWalletChannels,
   formatAssetAmount,
-  formatExactAmount,
   normalizeExplorerUrl,
   postChannelAction,
   shortenAddress,
@@ -273,7 +272,7 @@ export function ChannelsPage() {
   const paidOut = BigInt(status?.withdrawnUnits || "0");
   const billed = closed ? paidOut : max(BigInt(status?.billedUnits || "0"), paidOut);
   const left = max(deposited - billed, 0n);
-  const exact = (units: bigint) => formatExactAmount(units, status?.assetCode, network);
+  const amount = (units: bigint) => formatAssetAmount(units, status?.assetCode, network);
   const assetLabel = `${assetDisplay} on ${network === "mainnet" ? "Mainnet" : "Testnet"}`;
   const explorerPrefix =
     network === "mainnet"
@@ -419,9 +418,9 @@ export function ChannelsPage() {
                 <div>
                   <p className="text-[15px] font-semibold text-fg">This channel is closed</p>
                   <p className="mt-1 text-[13px] leading-relaxed text-fg-secondary">
-                    Of {exact(deposited)}, the gateway got <strong className="font-semibold tabular-nums text-fg">{exact(billed)}</strong> for{" "}
+                    Of {amount(deposited)}, the gateway got <strong className="font-semibold tabular-nums text-fg">{amount(billed)}</strong> for{" "}
                     {status.tokensMetered.toLocaleString("en-US")} tokens, and{" "}
-                    <strong className="font-semibold tabular-nums text-fg">{exact(left)}</strong> went back to{" "}
+                    <strong className="font-semibold tabular-nums text-fg">{amount(left)}</strong> went back to{" "}
                     {session?.mode === "ephemeral" && session.funderPublicKey === status.from ? "your test account" : shortenAddress(status.from, 5, 4)}.
                   </p>
                 </div>
@@ -459,12 +458,12 @@ export function ChannelsPage() {
             />
             <KpiCard
               label={closed ? "Paid" : "Used so far"}
-              value={exact(billed)}
+              value={amount(billed)}
               hint={`${status.tokensMetered.toLocaleString("en-US")} tokens`}
             />
             <KpiCard
               label={closed ? "Returned" : "Left"}
-              value={exact(left)}
+              value={amount(left)}
               hint={closed ? "To the account that opened it" : "Comes back when you close"}
             />
           </div>
@@ -472,7 +471,7 @@ export function ChannelsPage() {
           {!closed && (
           <SectionCard
             title="Close or settle"
-            subtitle="Closing pays the exact bill and returns the rest, in one transaction. Settling pays the gateway so far, and the channel stays open."
+            subtitle="Closing pays the bill and returns the rest, in one transaction. Settling pays the gateway so far, and the channel stays open."
             action={
               <a
                 href={`${explorerPrefix}/contract/${status.channelId}`}

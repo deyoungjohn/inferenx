@@ -477,15 +477,6 @@ export function shortenAddress(addr: string, head = 4, tail = 4): string {
   return `${addr.slice(0, head)}…${addr.slice(-tail)}`;
 }
 
-export function formatBaseUnits(unitsStr: string | bigint): string {
-  const val = typeof unitsStr === "bigint" ? unitsStr : BigInt(unitsStr || "0");
-  const num = Number(val) / 10_000_000;
-  return num.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
 export async function fetchGatewayHealth(baseUrl = getGatewayUrl()): Promise<GatewayHealth> {
   return getJson<GatewayHealth>(`${baseUrl}/health`, "The gateway could not be checked.");
 }
@@ -937,19 +928,10 @@ export async function signCommitmentBrowser(params: {
   return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function formatUsdFromUnits(units: string | bigint | null | undefined): string {
-  if (units === null || units === undefined) return "$0.00";
-  try {
-    const raw = typeof units === "bigint" ? units : BigInt(units || "0");
-    if (raw <= 0n) return "$0.00";
-    const usd = Number(raw) / 10_000_000;
-    if (usd < 0.01) return "<$0.01";
-    return `$${usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  } catch {
-    return "$0.00";
-  }
-}
-
+/**
+ * At least 2 decimals, and at most 4 for XLM or 3 for every other asset. More digits are cut, not rounded, so
+ * that a balance never looks higher than it is. An amount too small to show reads "<0.0001 XLM" or "<$0.001".
+ */
 export function formatAssetAmount(
   units: string | bigint | null | undefined,
   assetCode?: string | null,
@@ -957,39 +939,21 @@ export function formatAssetAmount(
 ): string {
   const code = (assetCode ?? "").toUpperCase();
   const isNative = code === "NATIVE" || code === "XLM" || (!code && network === "testnet");
-  const isEur = code === "EURC";
-  const suffix = isNative ? "XLM" : isEur ? "EURC" : null;
+  const suffix = isNative ? "XLM" : code === "EURC" ? "EURC" : null;
+  const show = (amount: string, sign = "") => (suffix ? `${sign}${amount} ${suffix}` : `${sign}$${amount}`);
 
-  if (units === null || units === undefined) {
-    return suffix ? `0.00 ${suffix}` : "$0.00";
-  }
-  try {
-    const raw = typeof units === "bigint" ? units : BigInt(units || "0");
-    if (raw <= 0n) return suffix ? `0.00 ${suffix}` : "$0.00";
-    const amount = Number(raw) / 10_000_000;
-    if (amount < 0.01) return suffix ? `<0.01 ${suffix}` : "<$0.01";
-    const formatted = amount.toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-    return suffix ? `${formatted} ${suffix}` : `$${formatted}`;
-  } catch {
-    return suffix ? `0.00 ${suffix}` : "$0.00";
-  }
-}
-
-/** Every digit, for a bill and what it leaves: "0.0000108 XLM". Other figures use `formatAssetAmount`. */
-export function formatExactAmount(units: string | bigint | null | undefined, assetCode?: string | null, network?: NetworkMode): string {
   let raw: bigint;
   try {
     raw = BigInt(units || "0");
   } catch {
     raw = 0n;
   }
-  if (raw <= 0n) return formatAssetAmount(0n, assetCode, network);
-  const decimals = (raw % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "").padEnd(2, "0");
-  const amount = `${(raw / 10_000_000n).toLocaleString("en-US")}.${decimals}`;
-  return formatAssetAmount(0n, assetCode, network).replace("0.00", amount);
+  if (raw <= 0n) return show("0.00");
+  const max = isNative ? 4 : 3;
+  const smallest = 10n ** BigInt(7 - max);
+  if (raw < smallest) return show(`0.${"1".padStart(max, "0")}`, "<");
+  const decimals = ((raw % 10_000_000n) / smallest).toString().padStart(max, "0").replace(/0+$/, "").padEnd(2, "0");
+  return show(`${(raw / 10_000_000n).toLocaleString("en-US")}.${decimals}`);
 }
 
 export function normalizeExplorerUrl(

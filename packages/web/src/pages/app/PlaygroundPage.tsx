@@ -15,7 +15,6 @@ import {
   type NetworkMode,
   buildBrowserAuthHeaders,
   formatAssetAmount,
-  formatExactAmount,
   shortenAddress,
   signCommitmentBrowser,
   verifyReceiptBrowser,
@@ -128,7 +127,6 @@ function nowStamp(): string {
 export function PlaygroundPage() {
   const { gatewayUrl, session, openWalletSheet, health, activeNetwork, channelAsset } = useAppShell();
   const activeChannelAsset = channelAsset ?? (activeNetwork === "mainnet" ? "USDC" : "XLM");
-  const exact = (units: string | bigint | null | undefined) => formatExactAmount(units, activeChannelAsset, activeNetwork);
   const formatWireCost = (units: string | bigint | null | undefined) => formatAssetAmount(units, activeChannelAsset, activeNetwork);
   const [searchParams] = useSearchParams();
 
@@ -347,7 +345,7 @@ export function PlaygroundPage() {
       if (res.status === 402) {
         const challenge = res.headers.get("WWW-Authenticate") ?? "";
         const rawBody = await res.text();
-        let estimatedUsd = "<$0.01";
+        let estimatedUsd = "<$0.001";
         let requiredCumulativeUnits: string | undefined;
         let depositedUnits: string | undefined;
         try {
@@ -746,7 +744,7 @@ export function PlaygroundPage() {
                     <p className="flex min-w-0 items-start gap-2 text-fg">
                       {receipt.verified ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" /> : <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" />}
                       <span>
-                        This answer cost <strong className="font-semibold tabular-nums">{exact(receipt.costUnits)}</strong>.{" "}
+                        This answer cost <strong className="font-semibold tabular-nums">{formatWireCost(receipt.costUnits)}</strong>.{" "}
                         <span className="text-fg-secondary">{receipt.verified ? "Its receipt is verified." : "Its receipt could not be verified."}</span>
                       </span>
                     </p>
@@ -756,7 +754,7 @@ export function PlaygroundPage() {
                   </>
                 ) : (
                   <p className="tabular-nums text-fg-secondary">
-                    {signed.count} {signed.count === 1 ? "payment" : "payments"} signed, for up to {exact(signed.units)} on this channel
+                    {signed.count} {signed.count === 1 ? "payment" : "payments"} signed, for up to {formatWireCost(signed.units)} on this channel
                   </p>
                 )}
               </div>
@@ -895,7 +893,7 @@ export function PlaygroundPage() {
                   <div className="rounded-control border border-line-subtle bg-well p-2.5">
                     <p className="text-[11px] text-muted">Cost</p>
                     <p className="mt-0.5 tabular-nums text-link">
-                      {exact(receipt.costUnits)}
+                      {formatWireCost(receipt.costUnits)}
                     </p>
                   </div>
                 </div>

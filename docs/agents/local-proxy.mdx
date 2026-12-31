@@ -15,15 +15,15 @@ Any app that lets you set an OpenAI base URL can use Inferenx. The proxy adds th
   </Step>
   <Step title="Start the proxy">
     ```bash Terminal
-    npx -y @inferenx/cli proxy --port 4020 --api-key local-key
+    npx -y @inferenx/cli proxy --port 4020
     ```
 
-    Leave it running. Without `--api-key` it makes up a new key and prints it.
+    Leave it running. It makes up a new key and prints it. To keep one key across restarts, put a long random one in `INFERENX_PROXY_API_KEY` first.
   </Step>
   <Step title="Point your app at it">
     ```text App settings
     Base URL:  http://127.0.0.1:4020/v1
-    API key:   local-key
+    API key:   <the OPENAI_API_KEY that the proxy prints>
     Model:     nvidia/nemotron-3.5-super-vl:free
     ```
   </Step>
@@ -34,8 +34,9 @@ Any app that lets you set an OpenAI base URL can use Inferenx. The proxy adds th
 <AccordionGroup>
   <Accordion title="Aider">
     ```bash Terminal
-    aider --openai-api-base http://127.0.0.1:4020/v1 --openai-api-key local-key \
-      --model openai/nvidia/nemotron-3.5-super-vl:free
+    # After the two export lines that the proxy prints. Aider calls the first one OPENAI_API_BASE.
+    export OPENAI_API_BASE=$OPENAI_BASE_URL
+    aider --model openai/nvidia/nemotron-3.5-super-vl:free
     ```
   </Accordion>
   <Accordion title="Cline">
@@ -57,13 +58,15 @@ Any app that lets you set an OpenAI base URL can use Inferenx. The proxy adds th
   </Accordion>
   <Accordion title="CrewAI">
     ```python agent.py
+    import os
+
     from crewai import LLM
 
     llm = LLM(
         model="nvidia/nemotron-3.5-super-vl:free",
         provider="openai",
         base_url="http://127.0.0.1:4020/v1",
-        api_key="local-key",
+        api_key=os.environ["OPENAI_API_KEY"],  # printed by the proxy
     )
     ```
   </Accordion>

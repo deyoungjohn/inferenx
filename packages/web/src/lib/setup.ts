@@ -30,7 +30,6 @@ export const CHAT_MODELS: Record<NetworkMode, string> = {
 };
 
 const QUESTION = "Explain payment channels in one sentence.";
-const PROXY_KEY = "local-key";
 
 export interface SetupContext {
   network: NetworkMode;
@@ -127,6 +126,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: deyoungjohn/inferenx/.github/actions/inferenx-run@v0.1.18
         with:
           agent-token: \${{ secrets.INFERENX_AGENT_TOKEN }}
@@ -140,23 +140,27 @@ export function buildSnippets(method: MethodId, ctx: SetupContext, mcpClient: Mc
   const model = CHAT_MODELS[ctx.network];
   const withChannel = (title: string, text: string, code: string): Snippet => ({ title, text, code, secrets, needsChannel: true });
   const plain = (title: string, text: string, code: string): Snippet => ({ title, text, code, secrets: [], needsChannel: false });
-  const importToken = withChannel(
-    "Terminal",
-    "Give the command line your channel. You only do this once.",
-    `npx -y @inferenx/cli import-token ${token}`,
-  );
-  const exportToken = withChannel(
-    "Terminal",
-    "Put your channel in the environment, so that it is not in your code.",
-    `export INFERENX_AGENT_TOKEN=${token}`,
-  );
+  /** A key inside a command stays in the shell's history. So the key is copied alone and pasted into a hidden prompt. */
+  const readKey = (what: string, value: string, name: string): Snippet[] => [
+    withChannel(`Your ${what}`, `Copy the ${what}. Whoever has it can spend this channel, so do not share it.`, value),
+    plain(
+      "Terminal",
+      `Run this, paste the ${what} and press Enter. You will not see it, and it stays out of your shell's history. In PowerShell, run $env:${name} = Read-Host instead.`,
+      `read -rs ${name} && export ${name}`,
+    ),
+  ];
+  const readToken = readKey("agent token", token, "INFERENX_AGENT_TOKEN");
+  const importToken = [
+    ...readToken,
+    plain("Terminal", "Give the command line your channel. You only do this once.", "npx -y @inferenx/cli import-token"),
+  ];
 
   switch (method) {
     case "mcp": {
       const env: Array<[string, string]> = [
         ["CHAIN_NETWORK", ctx.network],
         ["INFERENX_CHANNEL_ID", channelId],
-        ["INFERENX_COMMITMENT_SECRET", secret],
+        ["INFERENX_COMMITMENT_SECRET", mcpClient === "json" ? secret : '"$INFERENX_COMMITMENT_SECRET"'],
       ];
       const hosted = `https://${ctx.network === "mainnet" ? "" : "testnet-"}api.inferenx.incepture.dev`;
       if (ctx.gatewayUrl !== hosted) env.push(["INFERENX_GATEWAY_URL", ctx.gatewayUrl]);
@@ -181,9 +185,10 @@ export function buildSnippets(method: MethodId, ctx: SetupContext, mcpClient: Mc
       }
       const flags = env.map(([key, value]) => `  --env ${key}=${value} \\`).join("\n");
       return [
+        ...readKey("channel key", secret, "INFERENX_COMMITMENT_SECRET"),
         withChannel(
           "Terminal",
-          "Add the Inferenx tools. Payments are signed on your computer.",
+          "In the same terminal, add the Inferenx tools. Payments are signed on your computer.",
           mcpClient === "claude"
             ? `claude mcp add \\\n${flags}\n  --transport stdio inferenx -- npx -y @inferenx/mcp-server`
             : `codex mcp add inferenx \\\n${flags}\n  -- npx -y @inferenx/mcp-server`,
@@ -192,51 +197,49 @@ export function buildSnippets(method: MethodId, ctx: SetupContext, mcpClient: Mc
       ];
     }
     case "cli":
-      return [importToken, plain("Terminal", "Ask something. The answer is paid for as it streams.", `npx -y @inferenx/cli chat "${QUESTION}"`)];
+      return [...importToken, plain("Terminal", "Ask something. The answer is paid for as it streams.", `npx -y @inferenx/cli chat "${QUESTION}"`)];
     case "agent":
       return [
-        withChannel(
+        ...readToken,
+        plain(
           "Terminal",
-          "Run this in a project folder. The agent reads files there, and writes only the report.",
-          `npx -y @inferenx/cli agent run "Summarize this project and list its three biggest risks" \\\n  --workspace . --out report.md --token ${token}`,
+          "In the same terminal, go to a project folder and run this. The agent reads files there, and writes only the report.",
+          `npx -y @inferenx/cli agent run "Summarize this project and list its three biggest risks" \\\n  --workspace . --out report.md`,
         ),
       ];
     case "proxy":
       return [
-        importToken,
-        plain("Terminal", "Start the proxy and leave it running. It signs the payments for your app.", `npx -y @inferenx/cli proxy --port 4020 --api-key ${PROXY_KEY}`),
+        ...importToken,
+        plain("Terminal", "Start the proxy and leave it running. It signs the payments for your app, and prints a new key for it.", "npx -y @inferenx/cli proxy --port 4020"),
         plain(
           "App settings",
           "In your app, choose an OpenAI-compatible provider and enter:",
-          `Base URL:  http://127.0.0.1:4020/v1\nAPI key:   ${PROXY_KEY}\nModel:     ${model}`,
+          `Base URL:  http://127.0.0.1:4020/v1\nAPI key:   the OPENAI_API_KEY that the proxy prints\nModel:     ${model}`,
         ),
         plain(
           "Terminal",
-          "Or try it first from a second terminal:",
-          `curl http://127.0.0.1:4020/v1/chat/completions \\\n  -H "Authorization: Bearer ${PROXY_KEY}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"${QUESTION}"}]}'`,
+          "Or try it first from a second terminal. Run the two export lines that the proxy prints, then:",
+          `curl http://127.0.0.1:4020/v1/chat/completions \\\n  -H "Authorization: Bearer $OPENAI_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"${QUESTION}"}]}'`,
         ),
       ];
     case "typescript":
       return [
         plain("Terminal", "Install the packages in a new folder.", "npm init -y\nnpm install @inferenx/sdk-client @inferenx/shared @stellar/stellar-sdk openai"),
         plain("agent.mjs", "Save this as agent.mjs. It is the OpenAI SDK with one extra option, fetch.", TS_AGENT(model)),
-        exportToken,
-        plain("Terminal", "Run it.", "node agent.mjs"),
+        ...readToken,
+        plain("Terminal", "Run it in the same terminal.", "node agent.mjs"),
       ];
     case "python":
       return [
         plain("Terminal", "Install the package.", 'python3 -m venv .venv\nsource .venv/bin/activate\npip install "inferenx[openai]"'),
         plain("agent.py", "Save this as agent.py. It is the OpenAI SDK with its own HTTP client.", PY_AGENT(model)),
-        exportToken,
-        plain("Terminal", "Run it.", "python agent.py"),
+        ...readToken,
+        plain("Terminal", "Run it in the same terminal.", "python agent.py"),
       ];
     case "action":
       return [
-        withChannel(
-          "Terminal",
-          "In your repository, save the channel as a secret.",
-          `gh secret set INFERENX_AGENT_TOKEN --body ${token}`,
-        ),
+        readToken[0]!,
+        plain("Terminal", "In your repository, save the channel as a secret. The command asks for it: paste the token.", "gh secret set INFERENX_AGENT_TOKEN"),
         plain(".github/workflows/inferenx-review.yml", "Add this workflow, commit it, and open a pull request.", WORKFLOW(model)),
       ];
   }
@@ -252,8 +255,9 @@ const GOALS: Record<MethodId, (model: string) => string> = {
   agent: () => `Run the ready-made agent in this folder. Export the channel first, without printing it:
    INFERENX_AGENT_TOKEN="$(npx -y @inferenx/cli export-token)" npx -y @inferenx/cli agent run "Summarize this project and list its three biggest risks" --workspace . --out report.md
    Then show me report.md.`,
-  proxy: (model) => `Start the local proxy in the background: npx -y @inferenx/cli proxy --port 4020 --api-key ${PROXY_KEY}
-   Ask me which app I want to connect. Configure it as an OpenAI-compatible provider with base URL http://127.0.0.1:4020/v1, API key ${PROXY_KEY} and model ${model}. Test it with one request.`,
+  proxy: (model) => `Start the local proxy in the background: npx -y @inferenx/cli proxy --port 4020
+   It prints an API key of its own.
+   Ask me which app I want to connect. Configure it as an OpenAI-compatible provider with base URL http://127.0.0.1:4020/v1, that API key and model ${model}. Test it with one request.`,
   typescript: (model) => `Install @inferenx/sdk-client, @inferenx/shared, @stellar/stellar-sdk and openai. Create agent.mjs with exactly this code:
 
 ${TS_AGENT(model)}
@@ -283,7 +287,7 @@ export function buildPrompt(method: MethodId, network: NetworkMode): string {
       ? `Open a free channel on Stellar Testnet: npx -y @inferenx/cli open --faucet --network testnet
    It creates its own test account, so no key or money of mine is needed.`
       : `Use my Mainnet channel, which I have already given to the CLI. Check it with: npx -y @inferenx/cli status --network mainnet
-   If there is no channel, stop and tell me to run "npx -y @inferenx/cli import-token" myself. Never ask me for a key.`;
+   If there is no channel, stop and tell me to follow the steps under "Do it myself", Terminal, on https://inferenx.incepture.dev/app/start. Never ask me for a key.`;
   const free =
     network === "testnet"
       ? "Testnet accepts only models whose IDs end in :free. If one is busy, wait a minute or pick another from: npx -y @inferenx/cli models"

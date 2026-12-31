@@ -3065,4 +3065,31 @@ print(json.dumps(seen))
       return `${trusted} such jobs, none installs anything; the build tools are pinned by hash`;
     },
   },
+  {
+    id: "W01",
+    area: "Website",
+    title: "No command on the setup page holds a key",
+    seenIn: "0.1.18",
+    bug: "the commands held the channel's key, which the shell's history then kept, and every proxy was started with the key local-key",
+    run: async (code) => {
+      const setup = (await import(pathToFileURL(join(code.root, "packages/web/src/lib/setup.ts")).href)) as typeof import("../../../packages/web/src/lib/setup.js");
+      const channel = { channelId: stellar.StrKey.encodeContract(Buffer.alloc(32, 7)), commitmentSecret: stellar.Keypair.random().secret(), assetCode: "USDC" };
+      let commands = 0;
+      for (const network of ["testnet", "mainnet"] as const) {
+        const token = code.shared.encodeAgentToken({ network, gatewayUrl: "https://gateway.example", ...channel });
+        for (const { id } of setup.SETUP_METHODS) {
+          for (const client of ["claude", "codex", "json"] as const) {
+            const snippets = setup.buildSnippets(id, { network, gatewayUrl: "https://gateway.example", channel }, client);
+            for (const { title, code: text } of snippets.filter((s) => s.title === "Terminal")) {
+              commands += 1;
+              must(!text.includes(token) && !text.includes(channel.commitmentSecret), `${id}: "${text.split("\n")[0]!.slice(0, 50)}..." holds the channel's key`);
+              must(!/--api-key/.test(text), `${id}: ${title} starts the proxy with a key that everyone knows`);
+            }
+          }
+          must(!/--api-key/.test(setup.buildPrompt(id, network)), `${id}: the prompt starts the proxy with a key that everyone knows`);
+        }
+      }
+      return `${commands} commands, none with a key; the proxy makes up its own`;
+    },
+  },
 ];

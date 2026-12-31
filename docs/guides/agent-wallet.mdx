@@ -22,6 +22,8 @@ npx -y @inferenx/cli wallet deploy --network testnet --faucet \
   --daily-budget 5.0 --max-tx 3.0 --fund 5.0
 ```
 
+The agent key is saved in `~/.inferenx/wallet.json`, or in the folder that `INFERENX_CONFIG_DIR` names. A new wallet moves the key of the last one to a backup next to it.
+
 Then let an agent pay from it:
 
 ```bash Terminal

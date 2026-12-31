@@ -6,8 +6,8 @@ We tested Inferenx hard from 26 to 28 December and fixed what broke. This suite 
 git clone https://github.com/deyoungjohn/inferenx && cd inferenx
 corepack enable && pnpm install
 
-pnpm adversarial                # 69 local checks: 1 minute, no network, no money
-pnpm adversarial --before       # the same checks on the old code, where 64 bugs show up
+pnpm adversarial                # 71 local checks: 1 minute, no network, no money
+pnpm adversarial --before       # the same checks on the old code, where 66 bugs show up
 pnpm adversarial --testnet      # plus 17 live checks; funds itself, about 5 minutes
 ```
 
@@ -56,7 +56,7 @@ Channel keys are kept on disk until each channel is closed: in the temporary fol
 
 ## Other suites
 
-This is one part of [`pnpm run verify`](../README.md), which also covers the Python client, agent wallets, images, payments to other servers and attacks.
+This is one part of [`pnpm run verify`](../README.md), which also covers the Python client, agent wallets, payments to other servers and attacks.
 
 ## Adding a check
 

@@ -3,7 +3,7 @@
  * accepted asset, the official AI SDK, OpenAI and A2A clients, the agent plugin, and media input.
  */
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClientFactory } from "@a2a-js/sdk/client";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
@@ -183,9 +183,10 @@ const checks: Array<Check<Live>> = [
         asked(await command(live, "bin", ["chat", "Say hello.", "--model", live.model, "--max-tokens", "400"]), /verified=true|verified/i, "chat");
       });
       const picture = join(live.dir, "picture.png");
-      await command(live, "bin", ["image", "A small lighthouse", "--out", picture]);
+      const drawn = await command(live, "bin", ["image", "A small lighthouse", "--out", picture]);
       const size = readFileSync(picture).length;
       must(size > 100, "the image is empty");
+      asked(drawn, /verified=true/, "image receipt");
       asked(await command(live, "bin", ["topup", "--amount", live.mainnet ? "0.02" : "0.5"]), /\/tx\/\w+/, "topup");
       const settle = await command(live, "bin", ["settle"]).catch((err: Error) => err.message);
       asked(settle, /threshold|\/tx\/\w+/i, "settle");
@@ -247,6 +248,7 @@ const checks: Array<Check<Live>> = [
       const deployed = await command(live, "bin", ["wallet", "deploy", "--asset", live.asset.code, ...limits, "--fund", amount, "--wallet-factory", walletFactory(live.options.network)]);
       const wallet = deployed.match(/\bC[A-Z2-7]{55}\b/)?.[0];
       must(wallet, `no wallet address: ${deployed.slice(-250)}`);
+      must(existsSync(join(live.dir, "wallet.json")), "the wallet's key was not saved in INFERENX_CONFIG_DIR, so it may have replaced one of yours");
       const net = live.code.sdk.defaultRpcConfig(live.options.network, undefined, undefined, `${live.gatewayUrl}/v1/rpc`);
       try {
         asked(await command(live, "bin", ["wallet", "status", wallet]), /budget/i, "status");
@@ -315,7 +317,7 @@ const checks: Array<Check<Live>> = [
   {
     id: "F08",
     area: "Gateway",
-    title: "Every accepted asset pays for an answer and is settled on chain",
+    title: "Accepted assets pay for an answer and are settled on chain",
     run: async (live) => {
       const seen: string[] = [];
       const missing: string[] = [];
@@ -344,8 +346,10 @@ const checks: Array<Check<Live>> = [
       } finally {
         live.asset = main;
       }
-      if (missing.length) throw new Inconclusive(`paid in ${seen.join(", ")}. ${live.mainnet ? "The funder holds less than 0.10 of" : "The Testnet exchange has too little of"} ${missing.join(", ")}`);
-      return seen.join(", ");
+      if (live.mainnet && missing.length) throw new Inconclusive(`paid in ${seen.join(", ")}. The funder holds less than 0.10 of ${missing.join(", ")}`);
+      // XLM is free on Testnet and USDC is sold there. EURC comes only from Circle's faucet, which wants a person.
+      if (missing.includes("USDC")) throw new Inconclusive(`paid in ${seen.join(", ")}. The Testnet exchange has too little USDC`);
+      return `${seen.join(", ")}${missing.length ? `. Not tested here: ${missing.join(", ")}, which nobody sells on Testnet. Mainnet runs test it` : ""}`;
     },
   },
   {
@@ -469,7 +473,8 @@ const checks: Array<Check<Live>> = [
     run: async (live) => {
       const models = live.mainnet
         ? ["openai/gpt-4o-mini", "qwen/qwen3.8-omni-flash"]
-        : ["nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
+        : // Nvidia's free models are listed with image input too, but answer every picture with 503.
+          ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"];
       const { model, text } = await firstAnswer(live, models, [
         { type: "text", text: "Which color fills this picture? Answer with one word." },
         { type: "image_url", image_url: { url: `data:image/png;base64,${RED_SQUARE}` } },

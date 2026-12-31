@@ -6,6 +6,7 @@ import {
   type InferenxClient,
   type StreamChatParams,
 } from "@inferenx/sdk-client";
+import { DEFAULT_CHAT_MODELS, DEFAULT_VISION_MODELS } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseArgv, runCli } from "../src/cli.js";
@@ -53,14 +54,40 @@ async function chat(script: Array<string | number>) {
 }
 
 describe("chat output", () => {
-  it("frames the answer and never splits a word around a checkpoint", async () => {
+  const checkpoint = (n: number) => `[mpp_checkpoint] about ${n} tokens so far -> signed for at most ${n} units on this channel\n`;
+
+  it("frames the answer on a terminal and never splits a word around a checkpoint", async () => {
     vi.stubEnv("NO_COLOR", "1");
-    const { stdout, screen } = await chat(["\n\n", 1, "Pay", 2, "ments", " work", 3, "."]);
-    expect(stdout).toBe("Payments work.\n");
-    const cp = (n: number) => `[mpp_checkpoint] tokens=${n} -> signed cumulative=${n} units\n`;
-    expect(screen).toBe(
-      `${cp(1)}\n--- Model Response ---\nPayments\n${cp(2)} work.\n----------------------\n${cp(3)}`,
-    );
+    const { isTTY } = process.stdout;
+    process.stdout.isTTY = true;
+    try {
+      const { stdout, screen } = await chat(["\n\n", 1, "Pay", 2, "ments", " work", 3, "."]);
+      expect(stdout).toBe("Payments work.\n");
+      expect(screen).toBe(
+        `${checkpoint(1)}\n--- Model Response ---\nPayments\n${checkpoint(2)} work.\n----------------------\n${checkpoint(3)}`,
+      );
+    } finally {
+      process.stdout.isTTY = isTTY;
+    }
+  });
+
+  it("writes the whole answer first when a program reads it", async () => {
+    vi.stubEnv("NO_COLOR", "1");
+    const { screen } = await chat([1, "Pay", 2, "ments", " work", 3, "."]);
+    expect(screen).toBe(`Payments work.\n${checkpoint(1)}${checkpoint(2)}${checkpoint(3)}`);
+  });
+
+  it("asks a model that sees pictures when a picture is sent", async () => {
+    const asked: string[] = [];
+    const client = {
+      getHealth: async () => ({}),
+      chatCompletionsStream: async (params: StreamChatParams) => (asked.push(params.model), { costLimit: null, receipt: null }),
+    } as unknown as InferenxClient;
+    const io = { client, stdout: () => {}, stderr: () => {} };
+    const common = ["--network", "testnet", "--channel", CHANNEL_ID, "--commitment-secret", Keypair.random().secret()];
+    await runCli(["chat", "hi", ...common], io);
+    await runCli(["chat", "What is this?", "--image-url", "https://example.org/a.png", ...common], io);
+    expect(asked).toEqual([DEFAULT_CHAT_MODELS.testnet, DEFAULT_VISION_MODELS.testnet]);
   });
 
   it("colours the answer differently from checkpoints and strips the model's own escape codes", async () => {

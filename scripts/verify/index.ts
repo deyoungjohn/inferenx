@@ -34,16 +34,10 @@ const live = (file: string, ...args: string[]) => (network?: Network) => (networ
 /** The product at work comes first, then its code, then the attempts to break it. */
 const SUITES: Suite[] = [
   { id: "agents", group: "Product", title: "Two agents do real work and pay for it", commands: live("agents/index.ts") },
-  { id: "features", group: "Product", title: "Every CLI command, every asset, official AI SDK, OpenAI and A2A clients, plugin, vision and audio", commands: live("verify/features.ts") },
+  { id: "features", group: "Product", title: "Every CLI command, accepted assets, official AI SDK, OpenAI and A2A clients, plugin, images, vision and audio", commands: live("verify/features.ts") },
   { id: "e2e", group: "Product", title: "One small agent: open, work, settle, close", commands: live("live-e2e.ts") },
   { id: "channel", group: "Product", title: "Parallel calls, cost limits, top-up and exact close on one channel", commands: live("verify/channel.ts") },
   { id: "wallet", group: "Product", title: "Agent wallet: limits, inference, refund without the gateway, withdrawal", commands: live("verify/wallet.ts") },
-  {
-    id: "images",
-    group: "Product",
-    title: "Image generation, vision, and taking a deposit back without the gateway",
-    commands: (network) => (network ? [script("verify/dispute-and-images.ts", `--${network}`, ...(network === "mainnet" ? ["--sponsored"] : []))] : null),
-  },
   { id: "payments", group: "Product", title: "Real payments to x402 and MPP servers", commands: live("verify/payments.ts") },
   { id: "python", group: "Product", title: "Python client on a real channel", commands: live("verify/python-client.ts") },
   { id: "action", group: "Product", title: "GitHub Action: a question, a pull request review and a cost limit", commands: live("verify/action.ts") },
@@ -92,11 +86,14 @@ const HELP = `Usage: pnpm run verify [options]
                      to spare. Returns what is not spent
   --local-gateway    Starts the gateway of this code on this computer and tests that one instead
                      of the hosted one. On Mainnet it needs 8 XLM and 1 USDC more
-  --only <ids>       Some suites, such as --only threats,wallet
+  --only <ids>       Some suites, such as --only threats,wallet, or a group: product, code, security
   --skip <ids>       Leave some out
   --quiet            Show only the result of each suite
   --report           Write scripts/verify/results/<local|testnet|mainnet>.md
   --list             List the suites`;
+
+/** `adversarial` is not among them, because a suite has that name. */
+const GROUPS = ["Product", "Code", "Security"];
 
 const argv = process.argv.slice(2).filter((a) => a !== "--");
 const lists = new Map<string, Set<string>>();
@@ -105,7 +102,10 @@ for (let i = 0; i < argv.length; i += 1) {
   const arg = argv[i]!;
   if (["--testnet", "--mainnet", "--local-gateway", "--quiet", "--report", "--list", "--help"].includes(arg)) flags.add(arg);
   else if ((arg === "--only" || arg === "--skip") && argv[i + 1]) {
-    const ids = argv[(i += 1)]!.split(",").map((s) => s.trim());
+    const ids = argv[(i += 1)]!.split(",").map((s) => s.trim()).flatMap((id) => {
+      const group = GROUPS.find((g) => g.toLowerCase() === id);
+      return group ? SUITES.filter((s) => s.group === group).map((s) => s.id) : [id];
+    });
     const unknown = ids.filter((id) => !SUITES.some((s) => s.id === id));
     if (unknown.length) fail(`Unknown suite: ${unknown.join(", ")}. Use --list to see them.`);
     lists.set(arg, new Set(ids));
@@ -301,8 +301,12 @@ async function main(): Promise<number> {
     console.log(`  ${badge} ${c.value(r.id.padEnd(16))} ${checks(r).padStart(10)}  ${c.label(time(r.seconds).padStart(7))}  ${wrap(r.title, (terminalColumns() ?? 200) - 47, 0).replaceAll("\n", `\n${" ".repeat(46)}`)}`);
   }
   const count = (outcome: string) => results.filter((r) => r.outcome === outcome).length;
-  const line = `${count("pass")} of ${results.length} suites passed${count("skip") ? `, ${count("skip")} not run` : ""}${count("rpc") ? `, ${count("rpc")} stopped by a failing Stellar RPC node (run again: --only ${results.filter((r) => r.outcome === "rpc").map((r) => r.id).join(",")})` : ""}, ${results.reduce((n, r) => n + (r.total ? r.passed : Number(r.outcome === "pass")), 0)} checks in ${time(seconds)}.`;
-  console.log(`\n${count("fail") ? c.err(line) : count("skip") || count("rpc") ? c.warn(line) : c.okBold(line)}`);
+  // A check without a result must not hide behind the word PASS of its suite.
+  const inconclusive = results.flatMap((r) => [...r.output.matchAll(/^SKIP (\S+) .+$/gm)].map((m) => `${m[1]} (${r.id})`));
+  const untested = results.flatMap((r) => r.output.replace(/\s+/g, " ").match(/Not tested here: [^.]+/g) ?? []);
+  for (const text of untested) console.log(`\n${c.warn(text)}.`);
+  const line = `${count("pass")} of ${results.length} suites passed${count("skip") ? `, ${count("skip")} not run` : ""}${count("rpc") ? `, ${count("rpc")} stopped by a failing Stellar RPC node (run again: --only ${results.filter((r) => r.outcome === "rpc").map((r) => r.id).join(",")})` : ""}, ${results.reduce((n, r) => n + (r.total ? r.passed : Number(r.outcome === "pass")), 0)} checks passed${inconclusive.length ? `, ${inconclusive.length} without a result: ${inconclusive.join(", ")}` : ""}, in ${time(seconds)}.`;
+  console.log(`\n${count("fail") ? c.err(line) : count("skip") || count("rpc") || inconclusive.length ? c.warn(line) : c.okBold(line)}`);
   if (flags.has("--report")) {
     const name = process.env.INFERENX_OWN_KEY ? `${mode}-own-stack` : gateway ? `${mode}-local-gateway` : mode;
     const file = join(REPO_ROOT, "scripts/verify/results", `${name}.md`);

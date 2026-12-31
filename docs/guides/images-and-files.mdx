@@ -10,6 +10,8 @@ icon: image
 npx -y @inferenx/cli chat "What is in this picture?" --image-url https://example.com/photo.jpg
 ```
 
+On Testnet, add `--model google/gemma-4-31b-it:free`. Free models that see pictures are slower than the others, so give it up to a minute.
+
 In code, use the OpenAI message format with `image_url`, `input_audio` or `video_url`. Links must be `https`. A request can hold up to four images, one audio file and one video.
 
 For audio, `qwen/qwen3.8-omni-flash` and `openai/gpt-audio-mini` work on Mainnet. A few models charge extra for audio, and the gateway refuses audio for those.

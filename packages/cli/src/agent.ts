@@ -95,7 +95,8 @@ const SENSITIVE_BASENAME_PATTERNS: ReadonlyArray<RegExp> = [
   /^\.env(\..+)?$/i,
   /\.env$/i,
   /\.(pem|key|p12|pfx|jks|keystore)$/i,
-  /^(wallet|session)\.json$/i,
+  // With their backups, such as wallet.json.CABC.bak.json.
+  /^(wallet|session)\.json(\..+)?$/i,
   /^\.(npmrc|netrc|pypirc|htpasswd|pgpass)$/i,
   /^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i,
   /^secrets?\.(json|ya?ml|toml|txt|ini|cfg)$/i,

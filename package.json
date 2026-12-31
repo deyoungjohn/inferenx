@@ -12,6 +12,12 @@
     "onlyBuiltDependencies": [
       "esbuild"
     ],
+    "ignoredBuiltDependencies": [
+      "@reown/appkit",
+      "bufferutil",
+      "secp256k1",
+      "utf-8-validate"
+    ],
     "overrides": {
       "@hono/node-server": ">=2.1.13",
       "axios": ">=1.21.0",
@@ -45,7 +51,6 @@
     "verify": "node scripts/lib/build.mjs && tsx scripts/verify/index.ts",
     "verify:contracts": "tsx scripts/contracts/verify-build.ts",
     "verify:threats": "tsx scripts/verify/threats.ts",
-    "verify:dispute": "tsx scripts/verify/dispute-and-images.ts",
     "adversarial": "node scripts/lib/build.mjs && tsx scripts/verify/adversarial/index.ts",
     "build:packages": "node scripts/lib/build.mjs"
   },

@@ -201,7 +201,7 @@ All of it was recorded on 28 and 29 December 2026: Mainnet with versions 0.1.12 
 | `e2e` | One small agent: open, work, settle, close | 1 of 1 | 32s | 1 of 1 | 32s | 1 of 1 | 45s |
 | `channel` | Parallel calls, cost limits, top-up and exact close on one channel | 10 of 10 | 1m 03s | 10 of 10 | 1m 44s | 10 of 10 | 2m 26s |
 | `wallet` | Agent wallet: limits, inference, refund without the gateway, withdrawal | 7 of 7 | 1m 47s | 7 of 7 | 1m 24s | 7 of 7 | 1m 28s |
-| `images` | Image generation, vision, and taking a deposit back without the gateway | 2 of 2 | 1m 21s | 3 of 3 | 1m 45s | 2 of 3 | 1m 15s |
+| `images` | Image generation, vision, and a refund without the gateway. Now part of `features` | 2 of 2 | 1m 21s | 3 of 3 | 1m 45s | 2 of 3 | 1m 15s |
 | `payments` | Real payments to x402 and MPP servers | 5 of 5 | 1m 09s | 5 of 5 | 32s | 5 of 5 | 30s |
 | `python` | Python client on a real channel | 6 of 6 | 43s | 6 of 6 | 49s | 6 of 6 | 45s |
 | `action` | GitHub Action: a question, a pull request review and a cost limit | 4 of 4 | 59s | 4 of 4 | 42s | 4 of 4 | 40s |
@@ -214,8 +214,6 @@ All of it was recorded on 28 and 29 December 2026: Mainnet with versions 0.1.12 
 | `threats` | Attacks on the deployed gateway and on our client | 12 of 12 | 32s | 12 of 12 | 27s | 12 of 12 | 27s |
 
 </details>
-
-`action` is newer than the runs marked `-`.
 
 The first run of `contracts` takes about 3 minutes longer, to compile.
 
@@ -258,7 +256,7 @@ The code is the same on both networks. SHA-256 of the channel: `3fa539813cd0aa12
 | A working product | Live on Mainnet with real money: [326 of 326 checks](scripts/verify/results/mainnet.md) on our hosted gateway and [44 documented transactions](MAINNET_PROOFS.md). [397 of 397 on Testnet](scripts/verify/results/testnet-own-stack.md), which you can repeat for free |
 | Something new | Metering inside a running answer, paid by signature. Limits that also hold in the contract |
 | People who need it | It fits what agents already use: ElizaOS, Stellar Agent Kit, Daydreams, Rig, MCP, any OpenAI client, LangChain, n8n and [more](#what-it-works-with) |
-| Code quality | 16 test suites, [51 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 64 of our own old bugs, then their fixes |
+| Code quality | 15 test suites, [51 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 66 of our own old bugs, then their fixes |
 
 ## Run everything from a clone
 
@@ -270,22 +268,21 @@ cd inferenx
 npm install -g pnpm@10
 pnpm install
 pnpm run agents                             # 3 minutes: two agents do real work and pay for it
-pnpm run verify --testnet --skip agents     # 20 minutes: the other 15 suites, with transaction links
+pnpm run verify --testnet --skip agents     # 20 minutes: the other 14 suites, with transaction links
 pnpm run local                              # the website and your own gateway, on http://localhost:5173
 ```
 
-In a hurry? `pnpm run verify --testnet --only e2e,adversarial` takes 2 minutes. Suites that need Python or Rust are skipped, and say so, if you do not have them.
+In a hurry? `pnpm run verify --testnet --only e2e,adversarial` takes 2 minutes. If your terminal or agent stops commands after 10 minutes, run the parts one by one: `--only features`, `--only e2e,channel,wallet,payments,python,action`, `--only code`, `--only adversarial,adversarial-live,security`. Suites that need Python or Rust are skipped, and say so, if you do not have them.
 
 | Command | What it shows | Time |
 | :--- | :--- | ---: |
 | `pnpm run agents` | One agent repairs a broken code library until its tests pass. Another writes a briefing from live Stellar data, from a wallet that limits its spending. Both pay per token and get the rest back | 3 min |
-| `pnpm run verify --testnet` | All 16 suites on our hosted gateway. Add `--local-gateway` to test a gateway built from your clone | 23 min |
+| `pnpm run verify --testnet` | All 15 suites on our hosted gateway. Add `--local-gateway` to test a gateway built from your clone | 23 min |
 | `pnpm run reproduce --deploy-contracts` | The same with nothing of ours: your OpenRouter key, a new gateway, and your own copy of all four contracts. Needs Rust | 25 min |
 | `pnpm run e2e:live --testnet` | One small agent: open, work, settle, close | 30 s |
-| `pnpm adversarial` | Every bug we fixed, repeated: 69 of 69. With `--before`, on the old code: 64 bugs show up | 1 min |
+| `pnpm adversarial` | Every bug we fixed, repeated: 71 of 71. With `--before`, on the old code: 66 bugs show up | 1 min |
 | `pnpm run verify:threats --testnet` | Attacks on the deployed gateway and on our client | 30 s |
 | `pnpm run verify:contracts` | Rebuilds all four contracts and compares them, byte for byte, with Mainnet and Testnet. Needs Rust | 5 min |
-| `pnpm run verify:dispute --testnet` | Images, and a refund without the gateway | 1 min |
 | `pnpm run local` | The website and a gateway of your own. Ctrl-C stops both and returns the money | stays on |
 | `pnpm run gateway` | Only the gateway, on http://127.0.0.1:8787 | stays on |
 

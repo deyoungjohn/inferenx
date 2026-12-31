@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { createFilePayoutLog, InferenxClient } from "@inferenx/sdk-client";
 import {
   DEFAULT_CHAT_MODELS,
+  DEFAULT_VISION_MODELS,
   formatCostLimitNotice,
   MAINNET_STABLECOINS,
   TESTNET_ASSETS,
@@ -609,11 +610,13 @@ export async function runCli(
       throw new Error("Missing commitment secret. Run `inferenx open` or pass --commitment-secret.");
     }
 
+    const imageUrl = getStringFlag(flags, "image-url");
     const model =
-      getStringFlag(flags, "model") ?? process.env.DEMO_MODEL ?? DEFAULT_CHAT_MODELS[network];
+      getStringFlag(flags, "model") ??
+      process.env.DEMO_MODEL ??
+      (imageUrl ? DEFAULT_VISION_MODELS : DEFAULT_CHAT_MODELS)[network];
     const maxTokens = getCountFlag(flags, "max-tokens");
 
-    const imageUrl = getStringFlag(flags, "image-url");
     const messages = imageUrl
       ? [
           {
@@ -642,8 +645,10 @@ export async function runCli(
       }
     }
 
-    // The answer goes to stdout; everything about paying for it goes to stderr. Checkpoints that
-    // arrive while a word is being written wait until it is complete.
+    // The answer goes to stdout; everything about paying for it goes to stderr. On a terminal,
+    // checkpoints that arrive while a word is being written wait until it is complete. Elsewhere,
+    // such as in an agent that reads both streams, they wait until the whole answer is out, because
+    // nothing keeps two streams in order.
     const onTerminal = isTerminal(process.stdout);
     const showInColor = streamSupportsColor(process.stdout);
     const write = (text: string) => {
@@ -654,6 +659,7 @@ export async function runCli(
     };
     let leadingSpace = "";
     const waiting: string[] = [];
+    let checkpoints = 0;
     let answerStarted = false;
     let midLine = false;
     const flushCheckpoints = () => {
@@ -671,10 +677,12 @@ export async function runCli(
         leadingSpace += token;
         if (leadingSpace.trim().length === 0) return;
         token = leadingSpace.replace(/^(?:[^\S\n]*\n)+/, "");
-        flushCheckpoints();
         answerStarted = true;
-        io.stderr(`\n${err.responseHdr("--- Model Response ---")}\n`);
-      } else if (/^\s/.test(token)) {
+        if (onTerminal) {
+          flushCheckpoints();
+          io.stderr(`\n${err.responseHdr("--- Model Response ---")}\n`);
+        }
+      } else if (onTerminal && /^\s/.test(token)) {
         flushCheckpoints();
       }
       write(token);
@@ -692,16 +700,18 @@ export async function runCli(
       maxDeltaUnitsPerCheckpoint,
       onToken: printToken,
       onCheckpoint: (cp) => {
+        checkpoints += 1;
         waiting.push(
-          `${err.magenta("[mpp_checkpoint]")} ${err.label(`tokens=${cp.tokensEmitted} -> signed cumulative=${cp.requiredCumulativeUnits} units`)}\n`,
+          `${err.magenta("[mpp_checkpoint]")} ${err.label(`about ${cp.tokensEmitted} tokens so far -> signed for at most ${cp.requiredCumulativeUnits} units on this channel`)}\n`,
         );
-        if (!answerStarted || !midLine) flushCheckpoints();
+        if (onTerminal && (!answerStarted || !midLine)) flushCheckpoints();
       },
     });
 
     io.stdout("\n");
     midLine = false;
-    if (answerStarted) io.stderr(`${err.responseHdr("----------------------")}\n`);
+    if (!onTerminal) await new Promise((resolve) => setTimeout(resolve, 50));
+    else if (answerStarted) io.stderr(`${err.responseHdr("----------------------")}\n`);
     flushCheckpoints();
     if (!answerStarted && !result.costLimit) {
       io.stderr(
@@ -718,6 +728,9 @@ export async function runCli(
       io.stderr(
         `${err.magenta("[mpp_receipt]")} ${err.label(`model=${used} tokens=${promptTokens}+${completionTokens}`)} ${err.value(`cost=${costUnits} units (${dec})`)} ${result.receiptVerified ? err.okBold(verified) : err.err(verified)}\n`,
       );
+      if (checkpoints > 0) {
+        io.stderr(`${err.label("You pay the cost on the receipt. Checkpoints sign a little ahead of it, for everything on the channel.")}\n`);
+      }
     }
     return 0;
   }

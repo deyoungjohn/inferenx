@@ -28,7 +28,7 @@ try {
   await gateway.start();
   web = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--port", "5173", "--strictPort", "--logLevel", "warn"], {
     cwd: fileURLToPath(new URL("../../packages/web", import.meta.url)),
-    env: { ...process.env, VITE_TESTNET_GATEWAY_URL: "http://localhost:8788", VITE_GATEWAY_URL: `${WEB}/gateway/mainnet` },
+    env: { ...process.env, VITE_TESTNET_GATEWAY_URL: gateway.url, VITE_GATEWAY_URL: `${WEB}/gateway/mainnet` },
     stdio: ["ignore", "inherit", "inherit"],
   });
   web.on("exit", () => {

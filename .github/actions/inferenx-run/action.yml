@@ -152,6 +152,10 @@ runs:
           exit 1
         fi
 
+        # The prompt can come from an issue or a comment. A leading dash would make it an option of the CLI,
+        # such as one that sends the request to another gateway.
+        if [[ "$PROMPT_TEXT" == [-‐‑‒–—―−]* ]]; then PROMPT_TEXT=" $PROMPT_TEXT"; fi
+
         # Never pass commitment secrets on argv; CLI reads INFERENX_AGENT_TOKEN / INFERENX_COMMITMENT_SECRET from env
         ARGS=(chat "$PROMPT_TEXT" --model "$INFERENX_MODEL" --max-tokens "$INFERENX_MAX_TOKENS" --max-cost-units "$MAX_COST_UNITS")
         if [ -n "${INFERENX_GATEWAY_URL:-}" ]; then
@@ -168,7 +172,7 @@ runs:
         # folder in the current directory, so it has to run in an empty one.
         OUT_FILE=$(mktemp)
         CLI_DIR=$(mktemp -d)
-        (cd "$CLI_DIR" && npx -y "@inferenx/cli@${INFERENX_CLI_VERSION}" "${ARGS[@]}") > "$OUT_FILE"
+        (cd "$CLI_DIR" && NPM_CONFIG_IGNORE_SCRIPTS=true npx -y "@inferenx/cli@${INFERENX_CLI_VERSION}" "${ARGS[@]}") > "$OUT_FILE"
 
         # Use a cryptographic per-run delimiter to prevent $GITHUB_OUTPUT heredoc injection
         EOF_DELIM="INFERENX_$(node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))')"

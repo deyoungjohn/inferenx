@@ -78,6 +78,11 @@ export function parseArgv(argv: string[]): ParsedFlags {
 
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i]!;
+    // Everything after `--` is text, even if it looks like an option.
+    if (token === "--") {
+      positionals.push(...rest.slice(i + 1));
+      break;
+    }
     if (token.startsWith("--")) {
       const eq = token.indexOf("=");
       if (eq !== -1) {

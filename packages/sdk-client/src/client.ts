@@ -863,12 +863,15 @@ export class InferenxClient {
     channelId: string;
     funderKeypair: Keypair;
     amountUnits: bigint;
+    /** The channel's asset. With it, the transaction may move no other one. */
+    assetContractId?: string;
   }): Promise<{ txHash: string; explorerUrl: string }> {
     return topUpChannelOnChain({
       net: this.net,
       channelId: params.channelId,
       funderKeypair: params.funderKeypair,
       amountUnits: params.amountUnits,
+      assetContractId: params.assetContractId,
     });
   }
 
@@ -1377,13 +1380,14 @@ export class InferenxClient {
 
     return async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
       const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      let path = "/v1/chat/completions";
-      try {
-        path = new URL(urlStr).pathname;
-      } catch {
-        // Keep default path for relative URLs
+      const gateway = new URL(this.gatewayUrl);
+      const target = new URL(urlStr, gateway);
+      // The signatures prove who pays, and a 402 answer makes this client sign. Only the gateway may see either.
+      if (target.origin !== gateway.origin) {
+        throw new Error(`Refused: this fetch pays only ${gateway.origin}, not ${target.origin}. Nothing was sent.`);
       }
-      const method = (init?.method ?? "POST").toUpperCase();
+      const path = target.pathname;
+      const method = (init?.method ?? (input instanceof Request ? input.method : "POST")).toUpperCase();
       const isInference =
         method === "POST" && /\/v1\/(chat\/completions|images\/generations)$/.test(path);
       const { body, limit } =
@@ -1409,7 +1413,7 @@ export class InferenxClient {
         for (const [k, v] of Object.entries(auth)) {
           headers.set(k, v);
         }
-        return { ...init, body, headers };
+        return { ...init, body, headers, redirect: "error" };
       };
 
       const verifyReceiptHeader = (res: Response): Response => {
@@ -1431,9 +1435,8 @@ export class InferenxClient {
         return res;
       };
 
-      if (method !== "POST") {
-        return verifyReceiptHeader(await this.fetchImpl(input, buildInit()));
-      }
+      // Reading needs no signature.
+      if (method !== "POST") return this.fetchImpl(input, { ...init, redirect: "error" });
 
       const guard = await this.openSpendGuard({
         channelId: params.channelId,

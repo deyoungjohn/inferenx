@@ -20,7 +20,7 @@ There is no limit unless you set one. Amounts are in base units: 10,000,000 unit
 An answer that reaches the limit stops with `finish_reason: "cost_limit"`. The response also holds `inferenx_cost_limit`, which says why and what you can do: raise the limit, continue from the partial answer, or use a cheaper model. A limit too low for the prompt is refused with `COST_LIMIT_TOO_LOW`, and nothing is billed.
 
 <Note>
-  The gateway has to estimate the length of the prompt before the model counts it. If the estimate was too low, the cost can pass the limit slightly, and the response says so with `COST_LIMIT_EXCEEDED`.
+  You never pay more than the limit. The gateway estimates the prompt before the model counts it, and pays the difference if the estimate was too low. So it plans for large images, which can need a higher limit, and accepts no limit on a request with a video.
 </Note>
 
 ## Per channel

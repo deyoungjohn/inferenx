@@ -209,7 +209,7 @@ export function ChannelsPage() {
       toasts.done(
         action === "settle" ? "Settled" : "Channel closed",
         action === "settle" ? "The gateway was paid for the answers so far. The channel stays open." : session?.mode === "ephemeral" ? "The bill is paid, and the rest is back in your test account." : "The bill is paid, and the rest is back in your wallet.",
-        typeof res.explorerUrl === "string" ? res.explorerUrl : null,
+        typeof res.txHash === "string" ? normalizeExplorerUrl(String(res.explorerUrl ?? ""), res.txHash, activeNetwork) : null,
       );
       await inspect(status.channelId);
       if (action === "close") closedCard.current?.scrollIntoView({ behavior: "smooth", block: "center" });

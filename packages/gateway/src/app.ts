@@ -68,8 +68,8 @@ import { keepReservationAlive, type ChannelStore } from "./store.js";
 import {
   RoutedUpstreamProvider,
   createUpstreamProvider,
-  estimateMessagesPromptTokens,
-  estimatePromptTextTokens,
+  estimateRequestPromptTokens,
+  mostImageTokens,
   type UpstreamProvider,
 } from "./upstream.js";
 
@@ -90,6 +90,7 @@ const ChatCompletionsBodySchema = ChatCompletionRequestSchema.extend({
 });
 
 const MAX_OUTPUT_TOKENS = 32_768;
+const CHAIN_READ_TTL_MS = 2_000;
 const DEFAULT_OUTPUT_TOKENS = 2048;
 
 export interface GatewayDependencies {
@@ -294,13 +295,20 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
     return "local";
   };
+  /** Whom to count requests for. Without a proxy it is the address of the connection. */
+  const countedClient = (c: Context): string => {
+    const ip = resolveClientIp(c.req);
+    if (ip !== "local") return ip;
+    const { incoming } = (c.env ?? {}) as { incoming?: { socket?: { remoteAddress?: string } } };
+    return incoming?.socket?.remoteAddress ?? "local";
+  };
   /** The caller's address, or nothing when a proxy does not tell. */
   const clientAddress = (req: Parameters<typeof resolveClientIp>[0]): string | undefined => {
     const ip = resolveClientIp(req);
     return ip === "local" ? undefined : ip;
   };
   app.use("*", async (c, next) => {
-    const ip = resolveClientIp(c.req);
+    const ip = countedClient(c);
     const now = Date.now();
     const [buckets, maxPerMinute] = isCommitRequest(c.req.method, c.req.path)
       ? [commitRateBuckets, config.commitRateLimitMaxPerMinute]
@@ -324,7 +332,6 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   });
 
   const startedAt = Date.now();
-  const settleCooldowns = new Map<string, number>();
 
   const resolvePublicOrigin = (reqUrl: string): string => {
     if (config.publicBaseUrl) return config.publicBaseUrl;
@@ -366,7 +373,6 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
   const rpcReadBuckets = new Map<string, { count: number; resetAt: number }>();
   const rpcSendBuckets = new Map<string, { count: number; resetAt: number }>();
   const rpcPerIpDailyUsage = new Map<string, { dayKey: string; count: number }>();
-  let rpcDailyUsage = { dayKey: new Date().toISOString().slice(0, 10), count: 0 };
 
   app.post("/v1/rpc", async (c) => {
     if (!config.rpcProxyEnabled || !config.paidRpcUrl) {
@@ -434,10 +440,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
 
     const now = Date.now();
     const today = new Date(now).toISOString().slice(0, 10);
-    if (rpcDailyUsage.dayKey !== today) {
-      rpcDailyUsage = { dayKey: today, count: 0 };
-    }
-    if (rpcDailyUsage.count >= config.rpcProxyDailyCap) {
+    if ((await store.countToday("rpc", 0)) >= config.rpcProxyDailyCap) {
       return c.json(
         {
           error: "RPC_DAILY_QUOTA_EXCEEDED",
@@ -447,7 +450,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    const ip = resolveClientIp(c.req);
+    const ip = countedClient(c);
     const ipDay = rpcPerIpDailyUsage.get(ip);
     if (ipDay && ipDay.dayKey === today && ipDay.count >= config.rpcProxyPerIpDailyCap) {
       return c.json(
@@ -566,7 +569,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       }
     }
 
-    rpcDailyUsage.count += 1;
+    await store.countToday("rpc", 1);
     if (!ipDay || ipDay.dayKey !== today) {
       rpcPerIpDailyUsage.set(ip, { dayKey: today, count: 1 });
     } else {
@@ -743,7 +746,6 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
    * authoritative on-chain commitment key, dispute status, and deposit cap.
    */
   const sponsorOpenBuckets = new Map<string, { count: number; resetAt: number }>();
-  let sponsorOpenDailyUsage = { dayKey: new Date().toISOString().slice(0, 10), count: 0 };
 
   app.post("/v1/channels/sponsor-open", async (c) => {
     if (
@@ -761,21 +763,17 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     const now = Date.now();
-    const today = new Date(now).toISOString().slice(0, 10);
-    if (sponsorOpenDailyUsage.dayKey !== today) {
-      sponsorOpenDailyUsage = { dayKey: today, count: 0 };
-    }
-    if (sponsorOpenDailyUsage.count >= config.sponsorOpenDailyCap) {
-      return c.json(
+    const dailyCapReached = () =>
+      c.json(
         {
           error: "SPONSOR_DAILY_CAP_EXCEEDED",
           message: "Daily fee-bump sponsorship quota reached; open the channel directly with your own XLM gas.",
         },
         429,
       );
-    }
+    if ((await store.countToday("sponsor-open", 0)) >= config.sponsorOpenDailyCap) return dailyCapReached();
 
-    const ip = resolveClientIp(c.req);
+    const ip = countedClient(c);
     const bucket = sponsorOpenBuckets.get(ip);
     if (!bucket || now >= bucket.resetAt) {
       sponsorOpenBuckets.set(ip, { count: 1, resetAt: now + 60_000 });
@@ -823,7 +821,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       );
     }
 
-    sponsorOpenDailyUsage.count += 1;
+    if ((await store.countToday("sponsor-open", 1)) > config.sponsorOpenDailyCap) return dailyCapReached();
     try {
       const result = await chain.sponsorOpenChannel(parsed.data.txXdr);
       return c.json(result, 200);
@@ -1030,6 +1028,28 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     return c.json({ channel: regResult.record }, 201);
   });
 
+  // One read costs eight calls to the Stellar node and anyone may ask, so callers share a recent answer.
+  const chainReads = new Map<string, { until: number; state: ReturnType<typeof chain.getOnChainState> }>();
+  const readChain = (channelId: string): ReturnType<typeof chain.getOnChainState> => {
+    const now = Date.now();
+    const recent = chainReads.get(channelId);
+    if (recent && now < recent.until) return recent.state;
+    if (chainReads.size > 1_000) {
+      for (const [k, v] of chainReads) if (now >= v.until) chainReads.delete(k);
+    }
+    const entry = { until: Infinity, state: chain.getOnChainState(channelId) };
+    chainReads.set(channelId, entry);
+    entry.state.then(
+      () => {
+        entry.until = Date.now() + CHAIN_READ_TTL_MS;
+      },
+      () => {
+        if (chainReads.get(channelId) === entry) chainReads.delete(channelId);
+      },
+    );
+    return entry.state;
+  };
+
   app.get("/v1/channels/:id", async (c) => {
     const channelId = c.req.param("id");
     const parsedId = ContractIdSchema.safeParse(channelId);
@@ -1043,7 +1063,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     }
 
     try {
-      const onChain = await chain.getOnChainState(channelId);
+      const onChain = await readChain(channelId);
       const preservedDeposited =
         onChain.depositedUnits > BigInt(stored.depositedUnits || "0")
           ? onChain.depositedUnits.toString()
@@ -1360,22 +1380,12 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
           final: parsedBody.final,
           isOperator,
           minSettleUnits: config.autoSettleThresholdUnits,
-          allowNow: () => {
-            const nowMs = Date.now();
-            if (!isOperator && nowMs - (settleCooldowns.get(channelId) ?? 0) < 30_000) return false;
-            settleCooldowns.set(channelId, nowMs);
-            if (settleCooldowns.size > 5_000) {
-              for (const [k, ts] of settleCooldowns.entries()) {
-                if (nowMs - ts >= 30_000) settleCooldowns.delete(k);
-              }
-            }
-            return true;
-          },
         },
       );
     } catch (err) {
       return chainUnavailable(c, err);
     }
+    chainReads.delete(channelId);
     if (!outcome.ok) return refusedSettlement(c, outcome);
     if (outcome.kind !== "paid") throw new Error("Unexpected settle outcome");
     return c.json({
@@ -1443,6 +1453,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     } catch (err) {
       return chainUnavailable(c, err);
     }
+    chainReads.delete(channelId);
     if (!outcome.ok) return refusedSettlement(c, outcome);
     if (outcome.kind === "already_closed") {
       return c.json({
@@ -1557,9 +1568,26 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       body.max_completion_tokens ?? body.max_tokens ?? DEFAULT_OUTPUT_TOKENS,
       MAX_OUTPUT_TOKENS,
     );
-    const promptTokensEstimate =
-      estimateMessagesPromptTokens(body.messages) +
-      (body.tools ? estimatePromptTextTokens(JSON.stringify(body.tools)) : 0);
+    const promptParts = {
+      messages: body.messages,
+      tools: body.tools,
+      toolChoice: body.tool_choice,
+      responseFormat: body.response_format,
+    };
+    const promptTokensEstimate = estimateRequestPromptTokens(promptParts);
+    // Nobody can tell how long a video is before it is processed, so no limit on it could be kept.
+    if (
+      body.max_cost_units !== undefined &&
+      body.messages.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "video_url"))
+    ) {
+      return c.json(
+        {
+          error: "COST_LIMIT_NOT_SUPPORTED",
+          message: "A request with a video cannot have a cost limit, because its length is not known before it runs. Leave out max_cost_units, or leave out the video.",
+        },
+        400,
+      );
+    }
     if (model.maxPromptTokens && promptTokensEstimate > model.maxPromptTokens) {
       return c.json(
         {
@@ -1662,7 +1690,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
     if (body.max_cost_units !== undefined) {
       const planned = RequestCostLimit.plan({
         maxCostUnits: BigInt(body.max_cost_units),
-        promptTokensEstimate,
+        promptTokensEstimate: estimateRequestPromptTokens(promptParts, mostImageTokens(model.id)),
         requestedMaxTokens: effectiveMaxTokens,
         cost: (promptTokens, completionTokens) =>
           convertUsdUnitsToAssetUnits(

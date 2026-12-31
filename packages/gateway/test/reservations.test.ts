@@ -121,6 +121,30 @@ describe.each(stores)("reservation leases (%s store)", (_name, makeStore) => {
   });
 });
 
+describe.each(stores)("payout records (%s store)", (_name, makeStore) => {
+  it("never lowers what was paid out, and counts per day", async () => {
+    const store = await makeStore();
+    await store.registerChannel(channel());
+    const tx = { type: "settle" as const, channelId: CHANNEL_ID, assetCode: "XLM", amountUnits: "1", txHash: "a".repeat(64), explorerUrl: "", timestamp: "" };
+    expect((await store.recordSettle(CHANNEL_ID, 1000n, tx))?.withdrawnUnits).toBe("1000");
+    expect((await store.recordSettle(CHANNEL_ID, 999n, tx))?.withdrawnUnits).toBe("1000");
+    expect((await store.updateOnChainSnapshot(CHANNEL_ID, { withdrawnUnits: "20" }))?.withdrawnUnits).toBe("1000");
+    expect((await store.recordClose(CHANNEL_ID, 1200n, tx))?.withdrawnUnits).toBe("1200");
+
+    const key = `test-${crypto.randomUUID()}`;
+    expect(await store.countToday(key, 0)).toBe(0);
+    await store.countToday(key, 2);
+    expect(await store.countToday(key, 1)).toBe(3);
+    await store.closeConnection?.();
+  });
+});
+
+it("keeps the daily counts of the file store over a restart", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "ifx-")), "db.json");
+  await new FileBackedChannelStore(file).countToday("sponsor-open", 7);
+  expect(await new FileBackedChannelStore(file).countToday("sponsor-open", 0)).toBe(7);
+});
+
 /** Throws when aborted, as the fetch-based providers do. */
 class AbortingUpstream extends MockUpstreamProvider {
   override async *streamChatCompletion(

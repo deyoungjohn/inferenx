@@ -77,7 +77,7 @@ Give the server a funding key instead of a channel, and the agent can open, top 
 | `inferenx_open_channel` | Opens and registers a channel |
 | `inferenx_chat` | Gets an answer and pays for it |
 | `inferenx_channel_status` | Shows the balance and what was billed |
-| `inferenx_top_up` | Adds money to the channel |
+| `inferenx_top_up` | Adds money to its own channel |
 | `inferenx_close_channel` | Pays the bill and returns the rest |
 
 ## Settings
@@ -88,7 +88,12 @@ Give the server a funding key instead of a channel, and the agent can open, top 
 | `INFERENX_FUNDER_SECRET` | Account that opens and tops up channels |
 | `INFERENX_CHANNEL_ID`, `INFERENX_COMMITMENT_SECRET` | A channel that is already open, and its key |
 | `INFERENX_MAX_COST_UNITS` | Most each request may cost. 10000000 units are 1 USDC or 1 XLM |
+| `INFERENX_MAX_DEPOSIT_UNITS` | Most a channel may hold, top-ups included. Default: 50000000, which is 5 USDC or 5 XLM |
+| `INFERENX_MAX_OPEN_CHANNELS` | Channels it may have open at a time. Default: 1 |
 | `INFERENX_GATEWAY_URL` | Another gateway |
+| `CHANNEL_FACTORY_CONTRACT` | Your own channel factory, if your gateway uses one |
+
+A model decides when to call these tools, and a web page or a file can talk it into bad calls. So the limits are settings, not arguments: the model cannot raise them, pay into a contract that is not its channel, or lock the deposit for longer than a week.
 
 The server keeps the key of an open channel in `~/.inferenx/recovery` until the channel is closed, so it goes on with the same channel after a restart. The file can spend that channel's deposit, but not the account that paid for it.
 

@@ -37,6 +37,21 @@
       "import": "./dist/payout.js",
       "default": "./dist/payout.js"
     },
+    "./assets": {
+      "types": "./dist/assets.d.ts",
+      "import": "./dist/assets.js",
+      "default": "./dist/assets.js"
+    },
+    "./commitment": {
+      "types": "./dist/commitment.d.ts",
+      "import": "./dist/commitment.js",
+      "default": "./dist/commitment.js"
+    },
+    "./simulation-auth": {
+      "types": "./dist/simulation-auth.d.ts",
+      "import": "./dist/simulation-auth.js",
+      "default": "./dist/simulation-auth.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -55,6 +70,6 @@
   "devDependencies": {
     "@types/node": "^22.14.0",
     "typescript": "^5.8.3",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   }
 }

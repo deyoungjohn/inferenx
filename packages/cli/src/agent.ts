@@ -148,6 +148,7 @@ export function isSensitiveWorkspacePath(relOrAbsPath: string): boolean {
 export function redactSensitiveSecrets(text: string): string {
   return text
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]")
+    .replace(/\bifx_tok_v1\.[A-Za-z0-9_-]{20,}/g, "[REDACTED_INFERENX_AGENT_TOKEN]")
     .replace(/\bS[A-Z2-7]{55}\b/g, "[REDACTED_STELLAR_SECRET]")
     .replace(/\bsk-(?:or-v1-|proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_API_KEY]")
     .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[REDACTED_GITHUB_TOKEN]")

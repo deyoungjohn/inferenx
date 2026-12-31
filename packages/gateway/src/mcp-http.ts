@@ -1041,6 +1041,18 @@ export function registerMcpHttpRoutes(app: Hono, deps: McpHttpDeps): void {
           }
 
           const promptTokensEstimate = estimateMessagesPromptTokens(messages);
+          if (model.maxPromptTokens && promptTokensEstimate > model.maxPromptTokens) {
+            return c.json(
+              jsonRpcOk(
+                id,
+                toolErr(
+                  `This gateway accepts prompts of up to about ${model.maxPromptTokens.toLocaleString("en-US")} tokens for ${model.id}, because its provider charges more for longer ones.`,
+                  { code: "PROMPT_TOO_LONG" },
+                ),
+              ),
+              200,
+            );
+          }
           const costOf = (promptTokens: number, completionTokens: number): bigint =>
             convertUsdUnitsToAssetUnits(
               calculateTokenCostUnits(

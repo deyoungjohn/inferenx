@@ -188,6 +188,9 @@ export async function closeForAmountDue(
   };
 }
 
+const SETTLE_COOLDOWN_MS = 30_000;
+const payoutsInProgress = new Set<string>();
+
 /** Pays out part of the bill and keeps the channel open. Never takes more than was billed. */
 export async function settleBilledUsage(
   deps: SettlementDeps,
@@ -196,8 +199,6 @@ export async function settleBilledUsage(
     final?: FinalCommitment;
     isOperator?: boolean;
     minSettleUnits: bigint;
-    /** Called once the request is valid, just before paying. Return false to refuse. */
-    allowNow?: () => boolean;
   },
 ): Promise<SettlementOutcome> {
   const { record } = params;
@@ -253,10 +254,30 @@ export async function settleBilledUsage(
     payout = held;
   }
 
-  if (params.allowNow && !params.allowNow()) {
-    return refuse(429, "SETTLE_COOLDOWN", "Please wait before triggering another settle.");
+  // Each payout costs the gateway a network fee, so the amount paid counts, not the amount billed.
+  const delta = BigInt(payout.units) - withdrawn;
+  if (!params.isOperator && delta < params.minSettleUnits) {
+    return refuse(
+      400,
+      "SETTLE_THRESHOLD_NOT_MET",
+      `This would pay out ${delta} units, below the minimum of ${params.minSettleUnits}. Sign for all ${billed} units billed, or close the channel.`,
+      { requiredUnits: billed.toString(), unsettledDeltaUnits: delta.toString(), minSettleUnits: params.minSettleUnits.toString() },
+    );
   }
-  return payOut(deps, record, payout);
+
+  const { channelId } = record;
+  if (payoutsInProgress.has(channelId)) {
+    return refuse(409, "SETTLE_IN_PROGRESS", "This channel is being settled already. Read its status in a few seconds.");
+  }
+  payoutsInProgress.add(channelId);
+  try {
+    if (!params.isOperator && !(await deps.store.claimOnce(`settle:${channelId}`, SETTLE_COOLDOWN_MS))) {
+      return refuse(429, "SETTLE_COOLDOWN", "Please wait before triggering another settle.");
+    }
+    return await payOut(deps, record, payout);
+  } finally {
+    payoutsInProgress.delete(channelId);
+  }
 }
 
 async function payOut(
@@ -287,8 +308,6 @@ async function payOut(
   };
 }
 
-const claimsInProgress = new Set<string>();
-
 /**
  * Claims what a disputed channel owes. The payer has stopped cooperating, so this uses the smallest
  * commitment held that covers the bill. If only a large prepayment does, and the bill is negligible,
@@ -303,11 +322,11 @@ export async function claimDisputedUsage(
   const payout = billed > withdrawn ? commitmentCovering(record, billed) : null;
   if (!payout || BigInt(payout.units) <= withdrawn) return null;
   if (BigInt(payout.units) - billed > NEGLIGIBLE_UNITS && billed - withdrawn <= NEGLIGIBLE_UNITS) return null;
-  if (claimsInProgress.has(record.channelId)) return null;
-  claimsInProgress.add(record.channelId);
+  if (payoutsInProgress.has(record.channelId)) return null;
+  payoutsInProgress.add(record.channelId);
   try {
     return await payOut(deps, record, payout);
   } finally {
-    claimsInProgress.delete(record.channelId);
+    payoutsInProgress.delete(record.channelId);
   }
 }

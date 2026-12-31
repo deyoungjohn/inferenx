@@ -1,7 +1,9 @@
 import {
   MAINNET_STABLECOINS,
+  MAX_REFUND_WAITING_PERIOD_LEDGERS,
   MppCheckpointEventSchema,
   TESTNET_ASSETS,
+  TRUSTED_CHANNEL_FACTORIES,
   signChannelAuthHeaders,
   verifyReceipt,
   type L1Network,
@@ -176,15 +178,7 @@ const CONTRACT_ID_RE = /^C[A-Z2-7]{55}$/;
 const STELLAR_ADDRESS_RE = /^[GC][A-Z2-7]{55}$/;
 const MIN_X402_TIMEOUT_SECONDS = 15;
 const MAX_X402_TIMEOUT_SECONDS = 300;
-const MAX_REFUND_WAITING_PERIOD_LEDGERS: Record<L1Network, number> = {
-  mainnet: 120_960, // ~7 days
-  testnet: 17_280, // ~24 hours
-};
-
-export const TRUSTED_CHANNEL_FACTORIES: Record<L1Network, ReadonlySet<string>> = {
-  mainnet: new Set(["CB6EPALRD6YWCPQCY7DYP7VTTIHOH6ZT3E4OLZD3GD3XNLIUJ5LFBJUO"]),
-  testnet: new Set(["CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN"]),
-};
+export { TRUSTED_CHANNEL_FACTORIES };
 
 function assertAllowedAssetContract(
   network: L1Network,

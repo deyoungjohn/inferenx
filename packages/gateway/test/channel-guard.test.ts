@@ -296,4 +296,44 @@ describe("Gateway HTTP lifecycle & security guards", () => {
     });
     expect(await listed()).toMatchObject({ status: "CLOSED", balanceUnits: "0" });
   });
+
+  it("reads the chain once for many status requests, and again after a payout", async () => {
+    const recipient = Keypair.random().publicKey();
+    const store = new InMemoryChannelStore();
+    let reads = 0;
+    const chain = new MockChainChannelService({
+      from: Keypair.random().publicKey(),
+      to: recipient,
+      token: TOKEN_ID,
+      depositedUnits: 10_000_000n,
+      withdrawnUnits: 0n,
+      balanceUnits: 10_000_000n,
+      refundWaitingPeriodLedgers: 10,
+      closeEffectiveAtLedger: null,
+    });
+    const read = chain.getOnChainState.bind(chain);
+    chain.getOnChainState = async () => {
+      reads += 1;
+      return read();
+    };
+    const config = loadGatewayConfig({ NODE_ENV: "development", CHAIN_NETWORK: "testnet", DEFAULT_ASSET_CONTRACT: TOKEN_ID, GATEWAY_RECIPIENT_PUBLIC_KEY: recipient, OPERATOR_API_KEY: "o".repeat(40) });
+    const app = createGatewayApp({ config, store, chain });
+    const registered = await app.request("/v1/channels/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channelId: CHANNEL_ID, commitmentKey: Keypair.random().publicKey() }),
+    });
+    expect(registered.status).toBe(201);
+    reads = 0;
+    const status = async () => (await (await app.request(`/v1/channels/${CHANNEL_ID}`)).json()) as { withdrawnUnits: string };
+    await Promise.all(Array.from({ length: 20 }, status));
+    expect(reads).toBe(1);
+
+    await store.compareAndSwapCommitment(CHANNEL_ID, 500n, SIG_VALID);
+    await store.recordBilledUsage(CHANNEL_ID, 500n, 1, 1);
+    const settled = await app.request(`/v1/channels/${CHANNEL_ID}/settle`, { method: "POST", headers: { "x-inferenx-operator-key": "o".repeat(40) } });
+    expect(settled.status).toBe(200);
+    expect((await status()).withdrawnUnits).toBe("500");
+    expect(reads).toBe(2);
+  });
 });

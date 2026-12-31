@@ -26,6 +26,7 @@ describe("GatewayConfig Mainnet-only production guardrail", () => {
       GATEWAY_SIGNER_SECRET_KEY: signer.secret(),
       GATEWAY_RECIPIENT_PUBLIC_KEY: signer.publicKey(),
       MPP_SECRET_KEY: "a".repeat(64),
+      PUBLIC_BASE_URL: "https://testnet-api.example.test",
     });
     expect(overridden.network).toBe("testnet");
   });
@@ -53,6 +54,7 @@ describe("GatewayConfig Mainnet-only production guardrail", () => {
       GATEWAY_SIGNER_SECRET_KEY: signer.secret(),
       GATEWAY_RECIPIENT_PUBLIC_KEY: signer.publicKey(),
       MPP_SECRET_KEY: "b".repeat(64),
+      PUBLIC_BASE_URL: "https://api.example.test",
     });
     expect(cfg.network).toBe("mainnet");
     expect(cfg.maxChannelDepositUnits).toBe(50_000_000n);

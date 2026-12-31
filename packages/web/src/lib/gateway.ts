@@ -978,6 +978,20 @@ export function formatAssetAmount(
   }
 }
 
+/** Every digit, for a bill and what it leaves: "0.0000108 XLM". Other figures use `formatAssetAmount`. */
+export function formatExactAmount(units: string | bigint | null | undefined, assetCode?: string | null, network?: NetworkMode): string {
+  let raw: bigint;
+  try {
+    raw = BigInt(units || "0");
+  } catch {
+    raw = 0n;
+  }
+  if (raw <= 0n) return formatAssetAmount(0n, assetCode, network);
+  const decimals = (raw % 10_000_000n).toString().padStart(7, "0").replace(/0+$/, "").padEnd(2, "0");
+  const amount = `${(raw / 10_000_000n).toLocaleString("en-US")}.${decimals}`;
+  return formatAssetAmount(0n, assetCode, network).replace("0.00", amount);
+}
+
 export function normalizeExplorerUrl(
   url: string | undefined,
   txHash: string,

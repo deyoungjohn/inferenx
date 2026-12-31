@@ -236,4 +236,64 @@ describe("Gateway HTTP lifecycle & security guards", () => {
     });
     expect(reg.status).toBe(400);
   });
+
+  it("lists a closed channel with nothing left in it", async () => {
+    const funder = Keypair.random().publicKey();
+    const recipient = Keypair.random().publicKey();
+    const commitmentKey = Keypair.random().publicKey();
+    const store = new InMemoryChannelStore();
+    const app = createGatewayApp({
+      config: loadGatewayConfig({
+        NODE_ENV: "development",
+        CHAIN_NETWORK: "testnet",
+        DEFAULT_ASSET_CONTRACT: TOKEN_ID,
+        GATEWAY_RECIPIENT_PUBLIC_KEY: recipient,
+      }),
+      store,
+      chain: new MockChainChannelService({
+        from: funder,
+        to: recipient,
+        token: TOKEN_ID,
+        depositedUnits: 10_000_000n,
+        withdrawnUnits: 0n,
+        balanceUnits: 10_000_000n,
+        refundWaitingPeriodLedgers: 10,
+        closeEffectiveAtLedger: null,
+      }),
+    });
+    await store.registerChannel({
+      channelId: CHANNEL_ID,
+      network: "testnet",
+      token: TOKEN_ID,
+      assetCode: "XLM",
+      funder,
+      recipient,
+      commitmentKey,
+      depositedUnits: "10000000",
+      withdrawnUnits: "0",
+      latestCommittedUnits: "108",
+      latestSignatureHex: SIG_VALID,
+      status: "OPEN",
+      refundWaitingPeriodLedgers: 10,
+      closeEffectiveAtLedger: null,
+      closeSends: 0,
+      tokensMetered: 0,
+      updatedAt: new Date().toISOString(),
+    });
+    const listed = async () => {
+      const res = await app.request(`/v1/channels?from=${funder}`);
+      return ((await res.json()) as { data: Array<{ status: string; balanceUnits: string }> }).data[0];
+    };
+    expect(await listed()).toMatchObject({ status: "OPEN", balanceUnits: "9999892" });
+    await store.recordClose(CHANNEL_ID, 108n, {
+      type: "close",
+      channelId: CHANNEL_ID,
+      assetCode: "XLM",
+      amountUnits: "108",
+      txHash: "close_tx",
+      explorerUrl: "",
+      timestamp: new Date().toISOString(),
+    });
+    expect(await listed()).toMatchObject({ status: "CLOSED", balanceUnits: "0" });
+  });
 });

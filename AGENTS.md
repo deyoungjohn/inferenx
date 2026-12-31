@@ -79,7 +79,7 @@ pnpm run agents
 - **Table Pagination & Active Circle Invariant:** Every data `<table>` across `packages/web` MUST paginate with a maximum of **10 rows per page** using `Pagination.tsx`, and the active page highlight circle MUST remain solid white (`bg-white` with dark text).
 - **Models Search & Sidebar Chrome Invariant:** Keep the suggestive `LiquidGlassSearch` modal bar on `ModelsPage`, and do not place status dots inside the `Mainnet` / `Testnet` tabs or the `Connect Wallet` chip.
 - **Typography Invariant:** The web UI uses Inter with `tabular-nums` for numbers. Only code uses JetBrains Mono.
-- **Decimal Cap Invariant:** All displayed currency, asset, and percentage figures are capped at 2 decimal places (`0.00%`, `$0.00`, `<$0.01`, `1.00 XLM`).
+- **Decimal Cap Invariant:** All displayed currency, asset, and percentage figures are capped at 2 decimal places (`0.00%`, `$0.00`, `<$0.01`, `1.00 XLM`). The one exception is a bill and what it leaves (receipt, channel, closing): these show every digit, with `formatExactAmount`.
 
 - **Floating Menus Invariant:** Menus and dialogs float over the page (`FloatingMenu.tsx`, or a portal to `document.body`), so that no card can cut them off.
 - **Messages Invariant:** Results and errors go through `useToasts()` in plain words. Status codes and model IDs appear only in the wire inspector.

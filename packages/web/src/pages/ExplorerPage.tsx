@@ -242,7 +242,7 @@ export function ExplorerPage() {
             <p className="mt-0.5 text-[12px] text-muted">Stellar Expert ({network})</p>
           </div>
         </div>
-        <AssetAmounts title="Settled by asset" totals={settledByAsset} network={network} />
+        <AssetAmounts title="Settled by asset" totals={settledByAsset} network={network} loading={loading} />
 
         {/* Filter bar + search */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -269,10 +269,10 @@ export function ExplorerPage() {
           <table className="w-full text-left text-[13px]">
             <thead>
               <tr className="border-b border-line-subtle text-[12px] text-muted">
-                <th className="pb-3 pr-4 font-medium">Action</th>
+                <th className="pb-3 pr-2 font-medium sm:pr-4">Action</th>
                 <th className="hidden pb-3 pr-4 font-medium sm:table-cell">Asset</th>
-                <th className="pb-3 pr-4 font-medium">Channel</th>
-                <th className="pb-3 pr-4 font-medium">Amount</th>
+                <th className="pb-3 pr-2 font-medium sm:pr-4">Channel</th>
+                <th className="pb-3 pr-2 font-medium sm:pr-4">Amount</th>
                 <th className="pb-3 font-medium max-sm:text-right sm:pr-4">Timestamp</th>
                 <th className="hidden pb-3 text-right font-medium sm:table-cell">Transaction</th>
               </tr>
@@ -286,16 +286,17 @@ export function ExplorerPage() {
                     onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
                     className="group cursor-pointer transition-colors hover:bg-surface-2/60"
                   >
-                    <td className="py-3 pr-4 font-medium text-fg">
+                    <td className="py-3 pr-2 font-medium text-fg sm:pr-4">
                       <span className={tx.type === "dispute" ? "text-warning" : "text-fg"}>
                         {ACTION_LABELS[tx.type] ?? tx.type}
                       </span>
                     </td>
                     <td className="hidden py-3 pr-4 text-fg-secondary sm:table-cell">{tx.assetCode === "NATIVE" ? "XLM" : tx.assetCode}</td>
-                    <td className="py-3 pr-3 tabular-nums text-fg-secondary sm:pr-4">
-                      {shortenAddress(tx.channelId, 6, 5)}
+                    <td className="whitespace-nowrap py-3 pr-2 tabular-nums text-fg-secondary sm:pr-4">
+                      <span className="hidden sm:inline">{shortenAddress(tx.channelId, 6, 5)}</span>
+                      <span className="sm:hidden">{shortenAddress(tx.channelId, 4, 4)}</span>
                     </td>
-                    <td className="py-3 pr-4 tabular-nums text-fg">
+                    <td className="py-3 pr-2 tabular-nums text-fg sm:pr-4">
                       {formatAssetAmount(tx.amountUnits, tx.assetCode, network)}
                     </td>
                     <td className="whitespace-nowrap py-3 tabular-nums text-muted max-sm:text-right sm:pr-4">
@@ -307,6 +308,16 @@ export function ExplorerPage() {
                           </span>
                         </>
                       ) : "—"}
+                      <a
+                        href={url}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label="View the transaction on Stellar"
+                        onClick={(e) => e.stopPropagation()}
+                        className="-my-2 -mr-2 inline-flex p-2 align-middle text-fg sm:hidden"
+                      >
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </a>
                     </td>
                     <td className="hidden py-3 text-right sm:table-cell">
                       <a
@@ -323,10 +334,10 @@ export function ExplorerPage() {
                   </tr>
                 );
               })}
-              {!loading && paginatedTxs.length === 0 && (
+              {paginatedTxs.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-muted">
-                    No matching transactions found on {network}.
+                    {loading ? "Loading…" : `No matching transactions found on ${network}.`}
                   </td>
                 </tr>
               )}
@@ -337,8 +348,9 @@ export function ExplorerPage() {
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-4">
               <p className="text-[12px] tabular-nums text-muted">
                 Showing {(safePage - 1) * TX_PAGE_SIZE + 1}–
-                {Math.min(safePage * TX_PAGE_SIZE, filteredTxs.length)} of {filteredTxs.length}{" "}
-                transactions
+                {Math.min(safePage * TX_PAGE_SIZE, filteredTxs.length)} of{" "}
+                {/* The gateway sends the newest 100. */}
+                {filteredTxs.length === 100 ? "the newest 100" : filteredTxs.length} transactions
               </p>
               <Pagination
                 totalPages={totalPages}

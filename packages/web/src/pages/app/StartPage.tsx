@@ -13,6 +13,7 @@ import {
   type ChannelStatusResponse,
   fetchChannelStatus,
   formatAssetAmount,
+  formatExactAmount,
   openChannelInBrowser,
   shortenAddress,
 } from "../../lib/gateway";
@@ -253,6 +254,11 @@ export function StartPage() {
                 {connected && !ownChannel && !opening ? null : connected && !opening ? (
                   <div className="btn-row flex flex-wrap items-center gap-2">
                     {ownChannel && !testnet && <CopyChannelToken session={connected} assetCode={assetCode} gatewayUrl={gatewayUrl} />}
+                    {ownChannel && (
+                      <Link to="/app/playground" className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90">
+                        Try it in the Playground
+                      </Link>
+                    )}
                     <Link to="/app/channels" className="btn inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
                       Manage
                     </Link>
@@ -298,7 +304,7 @@ export function StartPage() {
                 <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
                   {[
                     ["Tokens used", current.tokensMetered.toLocaleString()],
-                    ["Paid so far", formatAssetAmount(current.billedUnits ?? current.latestCommittedUnits, current.assetCode, activeNetwork)],
+                    ["Paid so far", formatExactAmount(current.billedUnits ?? current.latestCommittedUnits, current.assetCode, activeNetwork)],
                     ["Left in the channel", formatAssetAmount(current.balanceUnits, current.assetCode, activeNetwork)],
                   ].map(([label, value]) => (
                     <div key={label}>

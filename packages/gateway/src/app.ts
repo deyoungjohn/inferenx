@@ -712,7 +712,7 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       .map((ch) => {
         const dep = BigInt(ch.depositedUnits || "0");
         const committed = BigInt(ch.latestCommittedUnits || "0");
-        const bal = dep > committed ? dep - committed : 0n;
+        const bal = ch.status !== "CLOSED" && dep > committed ? dep - committed : 0n;
         return {
           channelId: ch.channelId,
           network: ch.network,

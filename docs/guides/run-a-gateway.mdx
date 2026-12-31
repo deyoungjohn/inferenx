@@ -35,7 +35,7 @@ A gateway can sell models from any service with an OpenAI-compatible API: Ollama
       "name": "cloudflare",
       "baseUrl": "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1",
       "apiKeyEnv": "CLOUDFLARE_API_TOKEN",
-      "models": [{ "id": "@cf/meta/llama-3.1-8b-instruct-fp8-fast", "inputUsdPer1M": 0.045, "outputUsdPer1M": 0.384 }]
+      "models": [{ "id": "@cf/openai/gpt-oss-20b", "inputUsdPer1M": 0.2, "outputUsdPer1M": 0.3, "contextWindow": 128000 }]
     }
   ]
 }

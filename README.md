@@ -19,9 +19,11 @@
 | Step | Do this | What you see |
 | :--- | :--- | :--- |
 | 1 | Open the [explorer](https://inferenx.incepture.dev/explorer) | Channels that were opened, settled and closed on Mainnet, each linked to its Stellar transaction |
-| 2 | Open the [setup page](https://inferenx.incepture.dev/app/start), choose "Do it myself" and "Open a free channel" | A funded Testnet channel in about 20 seconds, without a wallet |
-| 3 | In the same tab, open **Playground** in the menu and send a prompt | The screenshot above, live: `402`, signed checkpoints, verified receipt |
-| 4 | Open **Channels** in the menu and press "Close channel" | One transaction pays the exact bill and returns the rest |
+| 2 | Open the [setup page](https://inferenx.incepture.dev/app/start) and press "Open a free channel" | A Testnet channel with 1 XLM, in about 20 seconds and without a wallet |
+| 3 | Press "Try it in the Playground", then "Send" | Your browser signs small payments while the answer is written. Then the bill, usually under 0.0001 XLM, on a verified receipt |
+| 4 | Open **Channels** in the menu and press "Close channel" | One Stellar transaction pays that bill and returns the rest. The page shows both amounts and links to it |
+
+Steps 2 to 4 run on Testnet with a free model. The picture above shows the same page on Mainnet.
 
 From a terminal, without a clone:
 
@@ -304,7 +306,7 @@ Asset contracts are in the [docs](https://inferenx.incepture.dev/docs/resources/
 | A working product | Live on Mainnet with real money: [326 of 326 checks](scripts/verify/results/mainnet.md) on our hosted gateway and [44 documented transactions](MAINNET_PROOFS.md). [397 of 397 on Testnet](scripts/verify/results/testnet-own-stack.md), which you can repeat for free |
 | Something new | Metering inside a running answer, paid by signature. Limits that also hold in the contract |
 | People who need it | It fits what agents already use: ElizaOS, Stellar Agent Kit, Daydreams, Rig, MCP, any OpenAI client, LangChain, n8n and [more](#what-it-works-with) |
-| Code quality | 15 test suites, [51 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 65 of our own old bugs, then their fixes |
+| Code quality | 15 test suites, [51 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 76 of our own old bugs, then their fixes |
 
 ## All commands
 
@@ -316,7 +318,7 @@ In the folder of [your clone](#run-everything-from-a-clone):
 | `pnpm run verify --testnet` | All 15 suites on our hosted gateway. Add `--local-gateway` to test a gateway built from your clone | 23 min |
 | `pnpm run reproduce --deploy-contracts` | The same with nothing of ours: your OpenRouter key, a new gateway, and your own copy of all four contracts. Needs Rust | 25 min |
 | `pnpm run e2e:live --testnet` | One small agent: open, work, settle, close | 30 s |
-| `pnpm adversarial` | Every bug we fixed, repeated: 70 of 70. With `--before`, on the old code: 65 bugs show up | 1 min |
+| `pnpm adversarial` | Every bug we fixed, repeated: 81 of 81. With `--before`, on the old code: 76 bugs show up | 1 min |
 | `pnpm run verify:threats --testnet` | Attacks on the deployed gateway and on our client | 30 s |
 | `pnpm run verify:contracts` | Rebuilds all four contracts and compares them, byte for byte, with Mainnet and Testnet. Needs Rust | 5 min |
 | `pnpm run local` | The website and a gateway of your own. Ctrl-C stops both and returns the money | stays on |

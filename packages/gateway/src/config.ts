@@ -179,6 +179,8 @@ export function loadGatewayConfig(
     if (!mppSecretKey || mppSecretKey === DEV_PLACEHOLDER_MPP_SECRET) {
       missing.push("MPP_SECRET_KEY (non-placeholder)");
     }
+    // Without it, the links in the discovery files would repeat whatever host a caller names.
+    if (!env.PUBLIC_BASE_URL?.trim()) missing.push("PUBLIC_BASE_URL");
     if (missing.length > 0) {
       throw new Error(
         `SECURITY GUARDRAIL: Missing required production configuration: ${missing.join(", ")}`,

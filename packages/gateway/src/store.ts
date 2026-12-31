@@ -166,11 +166,19 @@ export interface ChannelStore {
   recordRequestMetrics(promptTokens: number, completionTokens: number): Promise<void>;
   /** Returns true the first time `key` is seen and false for repeats within `ttlMs`. */
   claimOnce(key: string, ttlMs: number): Promise<boolean>;
+  /** Adds to a count that starts again each UTC day and survives a restart. Returns the new count; add 0 to read it. */
+  countToday(key: string, add: number): Promise<number>;
   getStats(network: L1Network): Promise<GatewayStats>;
   getRecentTxs(limit?: number): Promise<RecentTxRecord[]>;
   appendTx(tx: RecentTxRecord): Promise<void>;
   closeConnection?(): Promise<void>;
 }
+
+const today = (): string => new Date().toISOString().slice(0, 10);
+
+/** What a contract has paid out only grows, so an older answer or a slower transaction must not lower it. */
+const larger = (current: string, next: string | undefined): string =>
+  next !== undefined && BigInt(next) > BigInt(current || "0") ? next : current;
 
 function releaseExpired(rec: StoredChannelRecord, now: number): boolean {
   const leases = rec.reservations ?? {};
@@ -233,6 +241,7 @@ export class InMemoryChannelStore implements ChannelStore {
   protected totalCompletionTokens = 0;
   protected readonly settledByAsset = new Map<string, bigint>();
   private readonly claimedKeys = new Map<string, number>();
+  protected daily: { day: string; counts: Record<string, number> } = { day: "", counts: {} };
   private nextClaimCleanupAt = 0;
 
   protected persist(): void {
@@ -285,6 +294,7 @@ export class InMemoryChannelStore implements ChannelStore {
     const updated: StoredChannelRecord = {
       ...rec,
       ...patch,
+      withdrawnUnits: larger(rec.withdrawnUnits, patch.withdrawnUnits),
       updatedAt: new Date().toISOString(),
     };
     this.channels.set(channelId, updated);
@@ -495,7 +505,7 @@ export class InMemoryChannelStore implements ChannelStore {
 
     const prevWithdrawn = BigInt(rec.withdrawnUnits);
     const delta = newWithdrawnUnits > prevWithdrawn ? newWithdrawnUnits - prevWithdrawn : 0n;
-    rec.withdrawnUnits = newWithdrawnUnits.toString();
+    rec.withdrawnUnits = larger(rec.withdrawnUnits, newWithdrawnUnits.toString());
     rec.updatedAt = new Date().toISOString();
 
     this.settledByAsset.set(
@@ -517,7 +527,7 @@ export class InMemoryChannelStore implements ChannelStore {
 
     const prevWithdrawn = BigInt(rec.withdrawnUnits);
     const delta = finalWithdrawnUnits > prevWithdrawn ? finalWithdrawnUnits - prevWithdrawn : 0n;
-    rec.withdrawnUnits = finalWithdrawnUnits.toString();
+    rec.withdrawnUnits = larger(rec.withdrawnUnits, finalWithdrawnUnits.toString());
     rec.status = "CLOSED";
     rec.updatedAt = new Date().toISOString();
 
@@ -584,6 +594,17 @@ export class InMemoryChannelStore implements ChannelStore {
     return true;
   }
 
+  async countToday(key: string, add: number): Promise<number> {
+    const day = today();
+    if (this.daily.day !== day) this.daily = { day, counts: {} };
+    const count = (this.daily.counts[key] ?? 0) + add;
+    if (add > 0) {
+      this.daily.counts[key] = count;
+      this.persist();
+    }
+    return count;
+  }
+
   async getRecentTxs(limit: number = 25): Promise<RecentTxRecord[]> {
     return this.recentTxs.slice(0, limit);
   }
@@ -608,6 +629,7 @@ interface PersistedDbSnapshot {
   totalPromptTokens: number;
   totalCompletionTokens: number;
   settledByAsset: Record<string, string>;
+  daily: { day: string; counts: Record<string, number> };
 }
 
 /**
@@ -643,6 +665,7 @@ export class FileBackedChannelStore extends InMemoryChannelStore {
       for (const [asset, amt] of Object.entries(parsed.settledByAsset ?? {})) {
         this.settledByAsset.set(asset, BigInt(amt || "0"));
       }
+      if (parsed.daily?.day && parsed.daily.counts) this.daily = parsed.daily;
     } catch (err) {
       console.warn(
         `[inferenx-gateway] Could not load local DB ${this.filePath}, starting fresh:`,
@@ -666,6 +689,7 @@ export class FileBackedChannelStore extends InMemoryChannelStore {
           totalPromptTokens: this.totalPromptTokens,
           totalCompletionTokens: this.totalCompletionTokens,
           settledByAsset,
+          daily: this.daily,
         },
         null,
         2,
@@ -743,6 +767,16 @@ local function subIntStrClamped(a, b)
   for k = #out, 1, -1 do rev[#rev + 1] = out[k] end
   return stripZeros(table.concat(rev))
 end
+`;
+
+/** Raises withdrawnUnits, never lowers it. Returns what it was before. */
+const LUA_RAISE_WITHDRAWN = `
+${LUA_BIGINT_HELPERS}
+local before = redis.call("HGET", KEYS[1], "withdrawnUnits") or "0"
+if cmpIntStr(ARGV[1], before) > 0 then
+  redis.call("HSET", KEYS[1], "withdrawnUnits", stripZeros(ARGV[1]))
+end
+return before
 `;
 
 const LUA_REGISTER_IF_ABSENT = `
@@ -1100,7 +1134,7 @@ export class RedisChannelStore implements ChannelStore {
     if (!existing) return null;
     const fields: Record<string, string> = { updatedAt: new Date().toISOString() };
     if (patch.depositedUnits !== undefined) fields.depositedUnits = patch.depositedUnits;
-    if (patch.withdrawnUnits !== undefined) fields.withdrawnUnits = patch.withdrawnUnits;
+    if (patch.withdrawnUnits !== undefined) await this.raiseWithdrawn(channelId, BigInt(patch.withdrawnUnits));
     if (patch.closeEffectiveAtLedger !== undefined) {
       fields.closeEffectiveAtLedger =
         patch.closeEffectiveAtLedger === null ? "" : String(patch.closeEffectiveAtLedger);
@@ -1296,16 +1330,10 @@ export class RedisChannelStore implements ChannelStore {
   ): Promise<StoredChannelRecord | null> {
     const existing = await this.getChannel(channelId);
     if (!existing) return null;
-    const prev = BigInt(existing.withdrawnUnits);
+    const prev = await this.raiseWithdrawn(channelId, newWithdrawnUnits);
     const delta = newWithdrawnUnits > prev ? newWithdrawnUnits - prev : 0n;
 
-    await this.redis.hset(
-      this.channelKey(channelId),
-      "withdrawnUnits",
-      newWithdrawnUnits.toString(),
-      "updatedAt",
-      new Date().toISOString(),
-    );
+    await this.redis.hset(this.channelKey(channelId), "updatedAt", new Date().toISOString());
     await this.incrementSettledAsset(existing.assetCode, delta);
     await this.pushTx(tx);
     return this.getChannel(channelId);
@@ -1318,13 +1346,11 @@ export class RedisChannelStore implements ChannelStore {
   ): Promise<StoredChannelRecord | null> {
     const existing = await this.getChannel(channelId);
     if (!existing) return null;
-    const prev = BigInt(existing.withdrawnUnits);
+    const prev = await this.raiseWithdrawn(channelId, finalWithdrawnUnits);
     const delta = finalWithdrawnUnits > prev ? finalWithdrawnUnits - prev : 0n;
 
     await this.redis.hset(
       this.channelKey(channelId),
-      "withdrawnUnits",
-      finalWithdrawnUnits.toString(),
       "status",
       "CLOSED",
       "updatedAt",
@@ -1368,6 +1394,18 @@ export class RedisChannelStore implements ChannelStore {
       totalCompletionTokens: Number(rawStats.totalCompletionTokens ?? "0"),
       totalSettledUnitsByAsset: settledRaw,
     };
+  }
+
+  private async raiseWithdrawn(channelId: string, units: bigint): Promise<bigint> {
+    return BigInt(String(await this.redis.eval(LUA_RAISE_WITHDRAWN, 1, this.channelKey(channelId), units.toString())));
+  }
+
+  async countToday(key: string, add: number): Promise<number> {
+    const name = `${this.keyPrefix}:daily:${today()}:${key}`;
+    if (add === 0) return Number((await this.redis.get(name)) ?? 0);
+    const count = await this.redis.incrby(name, add);
+    await this.redis.expire(name, 2 * 86_400);
+    return count;
   }
 
   async claimOnce(key: string, ttlMs: number): Promise<boolean> {

@@ -13,7 +13,10 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 
+import { MAINNET_STABLECOINS, TESTNET_ASSETS } from "@inferenx/shared/assets";
+import { MAX_REFUND_WAITING_PERIOD_LEDGERS, TRUSTED_CHANNEL_FACTORIES, buildCommitmentPayload } from "@inferenx/shared/commitment";
 import { decodePayoutRecord, encodePayoutRecord, planPayout, type PayoutLog } from "@inferenx/shared/payout";
+import { verifyEoaSimulationAuthAndFee } from "@inferenx/shared/simulation-auth";
 
 export type NetworkMode = "mainnet" | "testnet";
 
@@ -477,15 +480,6 @@ export function shortenAddress(addr: string, head = 4, tail = 4): string {
   return `${addr.slice(0, head)}…${addr.slice(-tail)}`;
 }
 
-export function formatBaseUnits(unitsStr: string | bigint): string {
-  const val = typeof unitsStr === "bigint" ? unitsStr : BigInt(unitsStr || "0");
-  const num = Number(val) / 10_000_000;
-  return num.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
 export async function fetchGatewayHealth(baseUrl = getGatewayUrl()): Promise<GatewayHealth> {
   return getJson<GatewayHealth>(`${baseUrl}/health`, "The gateway could not be checked.");
 }
@@ -575,7 +569,6 @@ export async function postChannelAction(
         cumulativeAmountUnits,
         network: status.network,
         commitmentKeypair: Keypair.fromSecret(commitmentSecret),
-        gatewayUrl: baseUrl,
       });
     // Signatures are deterministic, so making the latest one again proves that it is ours.
     const committed = BigInt(status.latestCommittedUnits);
@@ -629,6 +622,56 @@ export async function retryNewAccount<T>(network: string, run: () => Promise<T>,
   }
 }
 
+const isLocal = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(url);
+
+/** What a gateway says about itself decides where the deposit goes, so it is compared with what this site knows. */
+function assertSafeToOpen(p: { network: NetworkMode; gatewayUrl: string; factory: string; asset: string; assetCode?: string; waitLedgers: number }): void {
+  const longest = MAX_REFUND_WAITING_PERIOD_LEDGERS[p.network];
+  if (!(p.waitLedgers >= 1 && p.waitLedgers <= longest)) {
+    throw new Error("This gateway wants to lock the deposit for too long if it stops answering. Nothing was sent. Check the gateway URL in Settings.");
+  }
+  // Someone testing their own contracts runs the gateway on this computer.
+  if (p.network === "testnet" && isLocal(p.gatewayUrl)) return;
+  if (!TRUSTED_CHANNEL_FACTORIES[p.network].has(p.factory)) {
+    throw new Error("This gateway opens channels with a contract that Inferenx does not know. Nothing was sent. Check the gateway URL in Settings.");
+  }
+  const asset = (p.network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS).find((a) => a.contractId === p.asset);
+  const same = (code: string) => (code.toUpperCase() === "NATIVE" ? "XLM" : code.toUpperCase());
+  if (!asset || (p.assetCode && same(p.assetCode) !== same(asset.code))) {
+    throw new Error("This gateway gave a wrong address for the asset. Nothing was sent. Check the gateway URL in Settings.");
+  }
+}
+
+/**
+ * Prepares one contract call for signing. The Stellar node adds the fee and the permissions, and it may be
+ * the gateway's, so both are checked against the call before anyone is asked to sign.
+ */
+async function prepareCall(
+  server: rpc.Server,
+  source: string,
+  network: NetworkMode,
+  operation: ReturnType<Contract["call"]>,
+): Promise<ReturnType<TransactionBuilder["build"]>> {
+  const account = await server.getAccount(source);
+  const rawTx = new TransactionBuilder(account, {
+    fee: network === "mainnet" ? "100000" : "10000",
+    networkPassphrase: network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET,
+  })
+    .addOperation(operation)
+    .setTimeout(SIGNING_SECONDS)
+    .build();
+  const sim = await server.simulateTransaction(rawTx);
+  if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
+  const call = (operation as unknown as { body: { invokeHostFunctionOp: { hostFunction: xdr.HostFunction } } }).body.invokeHostFunctionOp.hostFunction;
+  try {
+    verifyEoaSimulationAuthAndFee({ rawAuthEntries: sim.result?.auth ?? [], expectedHostFunction: call, minResourceFee: sim.minResourceFee });
+  } catch (err) {
+    console.error(err);
+    throw new Error("The Stellar server asked for more permissions or a higher fee than needed, so nothing was signed. Try again later.");
+  }
+  return rpc.assembleTransaction(rawTx, sim).build();
+}
+
 export async function openChannelInBrowser(
   params: OpenChannelInBrowserParams,
 ): Promise<OpenChannelInBrowserResult> {
@@ -665,31 +708,32 @@ export async function openChannelInBrowser(
     health.minRefundWaitingPeriodLedgers ??
     (health.network === "mainnet" ? 17_280 : 10);
 
+  const assetContractId = params.assetContractId ?? health.defaultAssetContract;
+  assertSafeToOpen({
+    network: health.network,
+    gatewayUrl,
+    factory: health.channelFactoryContract,
+    asset: assetContractId,
+    assetCode: params.assetCode,
+    waitLedgers: refundWaitingPeriodLedgers,
+  });
+
   const fallbackRpcUrl = health.rpcProxyAvailable ? `${gatewayUrl}/v1/rpc` : undefined;
   const factory = new Contract(health.channelFactoryContract);
 
-  const prepared = await retryNewAccount(health.network, () => withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
-    const account = await server.getAccount(params.funderPublicKey);
-    const rawTx = new TransactionBuilder(account, {
-      fee: health.network === "mainnet" ? "100000" : "10000",
-      networkPassphrase,
-    })
-      .addOperation(
-        factory.call(
-          "open",
-          nativeToScVal(salt, { type: "bytes" }),
-          nativeToScVal(params.assetContractId ?? health.defaultAssetContract, { type: "address" }),
-          nativeToScVal(params.funderPublicKey, { type: "address" }),
-          nativeToScVal(commitmentKeypair.rawPublicKey(), { type: "bytes" }),
-          nativeToScVal(health.gatewayRecipientPublicKey, { type: "address" }),
-          nativeToScVal(initialDepositUnits, { type: "i128" }),
-          nativeToScVal(refundWaitingPeriodLedgers, { type: "u32" }),
-        ),
-      )
-      .setTimeout(SIGNING_SECONDS)
-      .build();
-    return server.prepareTransaction(rawTx);
-  }));
+  const operation = factory.call(
+    "open",
+    nativeToScVal(salt, { type: "bytes" }),
+    nativeToScVal(assetContractId, { type: "address" }),
+    nativeToScVal(params.funderPublicKey, { type: "address" }),
+    nativeToScVal(commitmentKeypair.rawPublicKey(), { type: "bytes" }),
+    nativeToScVal(health.gatewayRecipientPublicKey, { type: "address" }),
+    nativeToScVal(initialDepositUnits, { type: "i128" }),
+    nativeToScVal(refundWaitingPeriodLedgers, { type: "u32" }),
+  );
+  const prepared = await retryNewAccount(health.network, () =>
+    withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) => prepareCall(server, params.funderPublicKey, health.network, operation)),
+  );
 
   let signedTx: ReturnType<typeof TransactionBuilder.fromXDR>;
   if (params.funderSecret) {
@@ -784,17 +828,9 @@ export async function disputeChannelInBrowser(params: {
     params.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
 
   const ch = new Contract(params.channelId);
-  const prepared = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
-    const account = await server.getAccount(params.funderPublicKey);
-    const rawTx = new TransactionBuilder(account, {
-      fee: params.network === "mainnet" ? "100000" : "10000",
-      networkPassphrase,
-    })
-      .addOperation(ch.call(params.action))
-      .setTimeout(SIGNING_SECONDS)
-      .build();
-    return server.prepareTransaction(rawTx);
-  });
+  const prepared = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
+    prepareCall(server, params.funderPublicKey, params.network, ch.call(params.action)),
+  );
 
   let signedTx: ReturnType<typeof TransactionBuilder.fromXDR>;
   if (params.funderSecret) {
@@ -892,64 +928,26 @@ async function withBrowserRpcFallback<T>(
 const SIMULATION_DUMMY_ACCOUNT =
   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 
+/** Signs a payment. The bytes are built here, so neither the gateway nor a Stellar node can choose what is signed. */
 export async function signCommitmentBrowser(params: {
   channelId: string;
   cumulativeAmountUnits: bigint;
   network: NetworkMode;
   commitmentKeypair: Keypair;
-  gatewayUrl?: string;
 }): Promise<string> {
-  const rpcUrl = getChainRpcUrl(params.network);
-  const gatewayUrl = (params.gatewayUrl ?? getGatewayUrl(params.network)).replace(/\/+$/, "");
-  const fallbackRpcUrl = `${gatewayUrl}/v1/rpc`;
-  const networkPassphrase =
-    params.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
-
-  const ch = new Contract(params.channelId);
-  const dummy = new Account(SIMULATION_DUMMY_ACCOUNT, "0");
-
-  const simTx = new TransactionBuilder(dummy, {
-    fee: "100",
-    networkPassphrase,
-  })
-    .addOperation(
-      ch.call(
-        "prepare_commitment",
-        nativeToScVal(params.cumulativeAmountUnits, { type: "i128" }),
-      ),
-    )
-    .setTimeout(30)
-    .build();
-
-  const sim = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
-    server.simulateTransaction(simTx),
-  );
-  if (rpc.Api.isSimulationError(sim) || !sim.result?.retval) {
-    throw new Error(
-      `prepare_commitment simulation failed: ${
-        rpc.Api.isSimulationError(sim) ? sim.error : "missing retval"
-      }`,
-    );
-  }
-
-  const rawBytes = scValToNative(sim.result.retval) as Uint8Array;
-  const sig = params.commitmentKeypair.sign(rawBytes as unknown as Buffer);
+  const payload = buildCommitmentPayload({
+    channelId: params.channelId,
+    cumulativeAmountUnits: params.cumulativeAmountUnits,
+    networkPassphrase: params.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET,
+  });
+  const sig = params.commitmentKeypair.sign(payload as unknown as Buffer);
   return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function formatUsdFromUnits(units: string | bigint | null | undefined): string {
-  if (units === null || units === undefined) return "$0.00";
-  try {
-    const raw = typeof units === "bigint" ? units : BigInt(units || "0");
-    if (raw <= 0n) return "$0.00";
-    const usd = Number(raw) / 10_000_000;
-    if (usd < 0.01) return "<$0.01";
-    return `$${usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  } catch {
-    return "$0.00";
-  }
-}
-
+/**
+ * At least 2 decimals, and at most 4 for XLM or 3 for every other asset. More digits are cut, not rounded, so
+ * that a balance never looks higher than it is. An amount too small to show reads "<0.0001 XLM" or "<$0.001".
+ */
 export function formatAssetAmount(
   units: string | bigint | null | undefined,
   assetCode?: string | null,
@@ -957,25 +955,21 @@ export function formatAssetAmount(
 ): string {
   const code = (assetCode ?? "").toUpperCase();
   const isNative = code === "NATIVE" || code === "XLM" || (!code && network === "testnet");
-  const isEur = code === "EURC";
-  const suffix = isNative ? "XLM" : isEur ? "EURC" : null;
+  const suffix = isNative ? "XLM" : code === "EURC" ? "EURC" : null;
+  const show = (amount: string, sign = "") => (suffix ? `${sign}${amount} ${suffix}` : `${sign}$${amount}`);
 
-  if (units === null || units === undefined) {
-    return suffix ? `0.00 ${suffix}` : "$0.00";
-  }
+  let raw: bigint;
   try {
-    const raw = typeof units === "bigint" ? units : BigInt(units || "0");
-    if (raw <= 0n) return suffix ? `0.00 ${suffix}` : "$0.00";
-    const amount = Number(raw) / 10_000_000;
-    if (amount < 0.01) return suffix ? `<0.01 ${suffix}` : "<$0.01";
-    const formatted = amount.toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-    return suffix ? `${formatted} ${suffix}` : `$${formatted}`;
+    raw = BigInt(units || "0");
   } catch {
-    return suffix ? `0.00 ${suffix}` : "$0.00";
+    raw = 0n;
   }
+  if (raw <= 0n) return show("0.00");
+  const max = isNative ? 4 : 3;
+  const smallest = 10n ** BigInt(7 - max);
+  if (raw < smallest) return show(`0.${"1".padStart(max, "0")}`, "<");
+  const decimals = ((raw % 10_000_000n) / smallest).toString().padStart(max, "0").replace(/0+$/, "").padEnd(2, "0");
+  return show(`${(raw / 10_000_000n).toLocaleString("en-US")}.${decimals}`);
 }
 
 export function normalizeExplorerUrl(
@@ -983,11 +977,10 @@ export function normalizeExplorerUrl(
   txHash: string,
   network: NetworkMode,
 ): string {
-  if (url && !url.includes("explorer.inferenx.dev")) {
-    return url;
-  }
+  // A gateway names the address, so only the explorer itself may be behind a "View on Stellar" link.
+  if (url?.startsWith("https://stellar.expert/")) return url;
   const segment = network === "mainnet" ? "public" : "testnet";
-  return `https://stellar.expert/explorer/${segment}/tx/${txHash}`;
+  return `https://stellar.expert/explorer/${segment}/tx/${encodeURIComponent(txHash)}`;
 }
 
 export interface AgentWalletBrowserState {
@@ -1290,24 +1283,9 @@ export async function fundAgentWalletInBrowser(params: {
     nativeToScVal(params.amountUnits, { type: "i128" }),
   );
 
-  const prepared = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, async (server) => {
-    const account = await server.getAccount(params.funderPublicKey);
-    const rawTx = new TransactionBuilder(account, {
-      fee: params.network === "mainnet" ? "100000" : "10000",
-      networkPassphrase,
-    })
-      .addOperation(operation)
-      .setTimeout(SIGNING_SECONDS)
-      .build();
-    const sim = await server.simulateTransaction(rawTx);
-    if (rpc.Api.isSimulationError(sim)) {
-      throw new Error(`Funding simulation failed: ${sim.error}`);
-    }
-    if (BigInt(sim.minResourceFee ?? 0) > MAX_BROWSER_RESOURCE_FEE_STROOPS) {
-      throw new Error("The Stellar server asked for an unusually high fee, so nothing was signed. Try again later.");
-    }
-    return rpc.assembleTransaction(rawTx, sim).build();
-  });
+  const prepared = await withBrowserRpcFallback(rpcUrl, fallbackRpcUrl, (server) =>
+    prepareCall(server, params.funderPublicKey, params.network, operation),
+  );
 
   let signedTx: ReturnType<typeof TransactionBuilder.fromXDR>;
   if (params.funderSecret) {

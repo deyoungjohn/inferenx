@@ -1,6 +1,6 @@
 import { encodeAgentToken } from "@inferenx/shared/agent-token";
 import { Check, ExternalLink, KeyRound } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { SetupInstructions } from "../../components/setup/SetupInstructions";
 import { Tabs } from "../../components/ui/Tabs";
@@ -13,8 +13,10 @@ import {
   type ChannelStatusResponse,
   disputeChannelInBrowser,
   fetchChannelStatus,
+  fetchGatewayStats,
   fetchWalletChannels,
   formatAssetAmount,
+  normalizeExplorerUrl,
   postChannelAction,
   shortenAddress,
 } from "../../lib/gateway";
@@ -36,8 +38,10 @@ function formatExitWindow(ledgers: number): string {
     const mins = Math.max(1, Math.round(totalSeconds / 60));
     return `~${mins}m (${ledgers.toLocaleString()} ledgers)`;
   }
-  return `${ledgers.toLocaleString()} ledgers`;
+  return `~${totalSeconds}s (${ledgers.toLocaleString()} ledgers)`;
 }
+
+const max = (a: bigint, b: bigint) => (a > b ? a : b);
 
 /** "OPEN" as "Open". */
 const statusLabel = (status: string) => status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
@@ -52,6 +56,8 @@ export function ChannelsPage() {
   const [manualInput, setManualInput] = useState("");
   const [status, setStatus] = useState<ChannelStatusResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [closing, setClosing] = useState<{ channelId: string; url: string } | null>(null);
+  const closedCard = useRef<HTMLDivElement>(null);
   const [actionBusy, setActionBusy] = useState<"settle" | "close" | "close_start" | "refund" | null>(
     null,
   );
@@ -147,6 +153,24 @@ export function ChannelsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.funderPublicKey, session?.channelId, gatewayUrl, activeNetwork, channelRevision]);
 
+  // The transaction that closed the channel, so that it can still be found after the message is gone.
+  const closedId = status?.status === "CLOSED" ? status.channelId : null;
+  useEffect(() => {
+    if (!closedId) return;
+    let cancelled = false;
+    fetchGatewayStats(gatewayUrl, { channelId: closedId })
+      .then(({ recentTxs }) => {
+        const tx = recentTxs.find((t) => t.type === "close");
+        if (tx && !cancelled) setClosing({ channelId: closedId, url: normalizeExplorerUrl(tx.explorerUrl, tx.txHash, activeNetwork) });
+      })
+      .catch(() => {
+        // The contract link is still there.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [closedId, gatewayUrl, activeNetwork]);
+
   const channelOptions = useMemo<MorphSelectOption[]>(() => {
     const seen = new Set<string>();
     const opts: MorphSelectOption[] = [];
@@ -157,7 +181,7 @@ export function ChannelsPage() {
         value: ch.channelId,
         label: shortenAddress(ch.channelId, 8, 6),
         provider: `${statusLabel(ch.status)} · ${assetTag} · Deposited ${formatAssetAmount(ch.depositedUnits, ch.assetCode, ch.network)}`,
-        meta: `${formatAssetAmount(ch.balanceUnits, ch.assetCode, ch.network)} left`,
+        meta: ch.status === "CLOSED" ? undefined : `${formatAssetAmount(ch.balanceUnits, ch.assetCode, ch.network)} left`,
         badge: ch.status === "CLOSING" ? "Closing" : ch.status === "CLOSED" ? "Closed" : undefined,
       });
     }
@@ -184,10 +208,11 @@ export function ChannelsPage() {
       );
       toasts.done(
         action === "settle" ? "Settled" : "Channel closed",
-        action === "settle" ? "The gateway was paid for the answers so far. The channel stays open." : "The bill is paid, and the rest is back in the wallet.",
-        typeof res.explorerUrl === "string" ? res.explorerUrl : null,
+        action === "settle" ? "The gateway was paid for the answers so far. The channel stays open." : session?.mode === "ephemeral" ? "The bill is paid, and the rest is back in your test account." : "The bill is paid, and the rest is back in your wallet.",
+        typeof res.txHash === "string" ? normalizeExplorerUrl(String(res.explorerUrl ?? ""), res.txHash, activeNetwork) : null,
       );
       await inspect(status.channelId);
+      if (action === "close") closedCard.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       bumpChannelRevision();
       if (session?.funderPublicKey) {
         const refreshed = await fetchWalletChannels(session.funderPublicKey, gatewayUrl);
@@ -241,6 +266,13 @@ export function ChannelsPage() {
     status?.assetCode === "NATIVE"
       ? "XLM"
       : status?.assetCode || (network === "mainnet" ? "USDC" : "XLM");
+  const closed = status?.status === "CLOSED";
+  const deposited = BigInt(status?.depositedUnits || "0");
+  // What the gateway has earned. After closing, it is what the contract paid out.
+  const paidOut = BigInt(status?.withdrawnUnits || "0");
+  const billed = closed ? paidOut : max(BigInt(status?.billedUnits || "0"), paidOut);
+  const left = max(deposited - billed, 0n);
+  const amount = (units: bigint) => formatAssetAmount(units, status?.assetCode, network);
   const assetLabel = `${assetDisplay} on ${network === "mainnet" ? "Mainnet" : "Testnet"}`;
   const explorerPrefix =
     network === "mainnet"
@@ -377,7 +409,36 @@ export function ChannelsPage() {
 
       {status && (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {closed && (
+            <div ref={closedCard} className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-line-subtle bg-surface p-5">
+              <div className="flex min-w-0 flex-1 basis-[280px] items-start gap-3">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--green-3)] text-success">
+                  <Check className="h-3.5 w-3.5" />
+                </span>
+                <div>
+                  <p className="text-[15px] font-semibold text-fg">This channel is closed</p>
+                  <p className="mt-1 text-[13px] leading-relaxed text-fg-secondary">
+                    Of {amount(deposited)}, the gateway got <strong className="font-semibold tabular-nums text-fg">{amount(billed)}</strong> for{" "}
+                    {status.tokensMetered.toLocaleString("en-US")} tokens, and{" "}
+                    <strong className="font-semibold tabular-nums text-fg">{amount(left)}</strong> went back to{" "}
+                    {session?.mode === "ephemeral" && session.funderPublicKey === status.from ? "your test account" : shortenAddress(status.from, 5, 4)}.
+                  </p>
+                </div>
+              </div>
+              <a
+                href={closing?.channelId === status.channelId ? closing.url : `${explorerPrefix}/contract/${status.channelId}`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-4 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90"
+              >
+                {closing?.channelId === status.channelId ? "View the transaction" : "View on Stellar"}
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          )}
+          {/* On a phone the four figures would push the buttons out of sight, so they come second. */}
+          <div className="flex flex-col gap-6">
+          <div className="grid grid-cols-1 max-sm:order-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <KpiCard
               label="State"
               value={statusLabel(status.status)}
@@ -388,7 +449,7 @@ export function ChannelsPage() {
                     ? "warning"
                     : "default"
               }
-              hint={`Exit window: ${formatExitWindow(status.refundWaitingPeriodLedgers)}`}
+              hint={closed ? "Nothing more can be spent" : `Refund without the gateway: ${formatExitWindow(status.refundWaitingPeriodLedgers).replace(/ \(.*/, "")}`}
             />
             <KpiCard
               label="Deposited"
@@ -396,55 +457,21 @@ export function ChannelsPage() {
               hint={assetLabel}
             />
             <KpiCard
-              label="Latest Committed"
-              value={formatAssetAmount(status.latestCommittedUnits, status.assetCode, network)}
-              hint={`Settled: ${formatAssetAmount(status.withdrawnUnits, status.assetCode, network)}`}
+              label={closed ? "Paid" : "Used so far"}
+              value={amount(billed)}
+              hint={`${status.tokensMetered.toLocaleString("en-US")} tokens`}
             />
             <KpiCard
-              label="Remaining Balance"
-              value={formatAssetAmount(status.balanceUnits, status.assetCode, network)}
-              hint={`${status.tokensMetered.toLocaleString()} tokens metered`}
+              label={closed ? "Returned" : "Left"}
+              value={amount(left)}
+              hint={closed ? "To the account that opened it" : "Comes back when you close"}
             />
           </div>
 
-          {status.status === "OPEN" && (
-            <SectionCard
-              title="Use this channel"
-              subtitle="Commands for your agent. Their key can spend only what is in this channel."
-            >
-              {canExportAgentToken && session?.commitmentSecret ? (
-                <div className="space-y-5">
-                  <Tabs
-                    label="Connection method"
-                    options={SETUP_METHODS.map(({ id, label }) => ({ id, label }))}
-                    value={setupMethod}
-                    onChange={setSetupMethod}
-                  />
-                  <SetupInstructions
-                    method={setupMethod}
-                    context={{
-                      network,
-                      gatewayUrl,
-                      channel: {
-                        channelId: status.channelId,
-                        commitmentSecret: session.commitmentSecret,
-                        assetCode: status.assetCode || (network === "mainnet" ? "USDC" : "XLM"),
-                      },
-                    }}
-                  />
-                </div>
-              ) : (
-                <p className="text-[13px] leading-relaxed text-fg-secondary">
-                  This browser session does not hold the channel&apos;s spending key. Attach the channel with its
-                  key in the wallet panel, or open a new one there.
-                </p>
-              )}
-            </SectionCard>
-          )}
-
+          {!closed && (
           <SectionCard
-            title="Channel Lifecycle Controls"
-            subtitle="Settle accrued commitments onchain while keeping the channel open, or cooperatively close to refund unspent funds."
+            title="Close or settle"
+            subtitle="Closing pays the bill and returns the rest, in one transaction. Settling pays the gateway so far, and the channel stays open."
             action={
               <a
                 href={`${explorerPrefix}/contract/${status.channelId}`}
@@ -460,6 +487,14 @@ export function ChannelsPage() {
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
+                disabled={actionBusy !== null || status.status === "CLOSED"}
+                onClick={() => void handleAction("close")}
+                className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                {actionBusy === "close" ? "Closing…" : "Close channel"}
+              </button>
+              <button
+                type="button"
                 disabled={
                   actionBusy !== null ||
                   status.status !== "OPEN" ||
@@ -471,7 +506,7 @@ export function ChannelsPage() {
                     : undefined
                 }
                 onClick={() => void handleAction("settle")}
-                className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#0b0c0d] transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="btn inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036] disabled:opacity-50"
               >
                 {actionBusy === "settle" ? "Settling…" : "Settle now"}
               </button>
@@ -497,14 +532,6 @@ export function ChannelsPage() {
                     Copy Agent Token
                   </>
                 )}
-              </button>
-              <button
-                type="button"
-                disabled={actionBusy !== null || status.status === "CLOSED"}
-                onClick={() => void handleAction("close")}
-                className="btn inline-flex h-8 items-center rounded-full bg-[var(--red-3)] px-4 text-[12px] font-medium text-danger transition-colors hover:bg-[#4e1821] disabled:opacity-50"
-              >
-                {actionBusy === "close" ? "Closing…" : "Close channel"}
               </button>
             </div>
 
@@ -551,6 +578,43 @@ export function ChannelsPage() {
               </div>
             </details>
           </SectionCard>
+          )}
+          </div>
+
+          {status.status === "OPEN" && (
+            <SectionCard
+              title="Use this channel"
+              subtitle="Commands for your agent. Their key can spend only what is in this channel."
+            >
+              {canExportAgentToken && session?.commitmentSecret ? (
+                <div className="space-y-5">
+                  <Tabs
+                    label="Connection method"
+                    options={SETUP_METHODS.map(({ id, label }) => ({ id, label }))}
+                    value={setupMethod}
+                    onChange={setSetupMethod}
+                  />
+                  <SetupInstructions
+                    method={setupMethod}
+                    context={{
+                      network,
+                      gatewayUrl,
+                      channel: {
+                        channelId: status.channelId,
+                        commitmentSecret: session.commitmentSecret,
+                        assetCode: status.assetCode || (network === "mainnet" ? "USDC" : "XLM"),
+                      },
+                    }}
+                  />
+                </div>
+              ) : (
+                <p className="text-[13px] leading-relaxed text-fg-secondary">
+                  This browser session does not hold the channel&apos;s spending key. Attach the channel with its
+                  key in the wallet panel, or open a new one there.
+                </p>
+              )}
+            </SectionCard>
+          )}
         </>
       )}
     </div>

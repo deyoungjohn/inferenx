@@ -129,7 +129,7 @@ export const ChatCompletionRequestSchema = z.object({
   max_cost_units: MaxCostUnitsSchema.optional(),
   tools: z.array(z.record(z.string(), z.unknown())).max(64).optional(),
   tool_choice: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
-  response_format: z.record(z.string(), z.unknown()).optional(),
+  response_format: z.looseObject({ type: z.enum(["text", "json_object", "json_schema"]) }).optional(),
   stream_options: z
     .object({
       include_usage: z.boolean().optional(),

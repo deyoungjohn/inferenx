@@ -6,5 +6,6 @@ export * from "./receipt.js";
 export * from "./auth.js";
 export * from "./agent-token.js";
 export * from "./commitment.js";
+export * from "./simulation-auth.js";
 export * from "./cost-limit.js";
 export * from "./payout.js";

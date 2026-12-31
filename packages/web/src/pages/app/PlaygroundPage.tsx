@@ -1,8 +1,6 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import {
   CheckCircle2,
-  ExternalLink,
-  Lock,
   ShieldAlert,
   Wallet,
 } from "lucide-react";
@@ -11,6 +9,7 @@ import { useSearchParams } from "react-router-dom";
 import { useAppShell } from "../../components/shell/AppShellLayout";
 import { PageHeader } from "../../components/shell/PageHeader";
 import { SectionCard } from "../../components/shell/SectionCard";
+import { AnswerText } from "../../components/ui/AnswerText";
 import { MorphSelect, type MorphSelectOption } from "../../components/ui/MorphSelect";
 import {
   type NetworkMode,
@@ -47,7 +46,13 @@ interface ReceiptSummary {
   gatewayPublicKey?: string;
   gatewaySignature?: string;
   verified?: boolean;
+  /** Set here: whether the model thought first, and whether the answer hit this page's limit. */
+  thought?: boolean;
+  cut?: boolean;
 }
+
+/** The longest answer that this page asks for. */
+const MAX_TOKENS = 2048;
 
 const MAX_AUTO_SIGN_DELTA_UNITS = 2_000_000n; // $0.20 per step
 const MAX_AUTO_SIGN_REQUEST_UNITS = 10_000_000n; // $1.00 per turn
@@ -140,6 +145,10 @@ export function PlaygroundPage() {
   const [prompt, setPrompt] = useState(initialSnap.prompt);
   const [streaming, setStreaming] = useState(false);
   const [thinking, setThinking] = useState(false);
+  /** Payments signed for the answer that is on its way. */
+  const [signed, setSigned] = useState<{ count: number; units: bigint }>({ count: 0, units: 0n });
+  const wireBox = useRef<HTMLDivElement>(null);
+  const receiptCard = useRef<HTMLDivElement>(null);
   const [output, setOutput] = useState(initialSnap.output);
   const [wireLog, setWireLog] = useState<WireEntry[]>(initialSnap.wireLog);
   const [receipt, setReceipt] = useState<ReceiptSummary | null>(initialSnap.receipt);
@@ -227,6 +236,14 @@ export function PlaygroundPage() {
     [models],
   );
 
+  // The newest line stays in view, unless someone has scrolled up to read.
+  const followWire = useRef(true);
+  const wireTop = useRef(0);
+  useEffect(() => {
+    const box = wireBox.current;
+    if (box && followWire.current) box.scrollTop = box.scrollHeight;
+  }, [wireLog]);
+
   function pushLog(tag: WireEntry["tag"], detail: string) {
     setWireLog((prev) => [...prev, { ts: nowStamp(), tag, detail }]);
   }
@@ -246,12 +263,15 @@ export function PlaygroundPage() {
     setReceipt(null);
     setPaymentRequired(null);
     setWireLog([]);
+    setSigned({ count: 0, units: 0n });
+    followWire.current = true;
+    wireTop.current = 0;
 
     try {
       const requestBody = JSON.stringify({
         model,
         stream: true,
-        max_tokens: 2048,
+        max_tokens: MAX_TOKENS,
         messages: [{ role: "user", content: prompt }],
       });
       const requestBaselineUnits = session?.channelId
@@ -325,7 +345,7 @@ export function PlaygroundPage() {
       if (res.status === 402) {
         const challenge = res.headers.get("WWW-Authenticate") ?? "";
         const rawBody = await res.text();
-        let estimatedUsd = "<$0.01";
+        let estimatedUsd = "<$0.001";
         let requiredCumulativeUnits: string | undefined;
         let depositedUnits: string | undefined;
         try {
@@ -393,6 +413,7 @@ export function PlaygroundPage() {
               fail(REFUSED, plainError(commitRes.status, parseBody(commitErr), REFUSED));
               return;
             }
+            setSigned((prev) => ({ count: prev.count + 1, units: reqUnits }));
             lastSignedUnits = reqUnits;
             lastSignedUnitsRef.current.set(session.channelId, reqUnits);
             pushLog(
@@ -459,6 +480,7 @@ export function PlaygroundPage() {
       let currentEvent = "message";
       let sawThinking = false;
       let sawVisibleOutput = false;
+      let cut = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -527,6 +549,7 @@ export function PlaygroundPage() {
                   },
                 );
                 if (commitRes.ok) {
+                  setSigned((prev) => ({ count: prev.count + 1, units: reqUnits }));
                   lastSignedUnits = reqUnits;
                   lastSignedUnitsRef.current.set(session.channelId, reqUnits);
                   pushLog(
@@ -585,7 +608,7 @@ export function PlaygroundPage() {
           if (currentEvent === "mpp_receipt") {
             const r = JSON.parse(dataStr) as ReceiptSummary;
             const isVerified = verifyReceiptBrowser(r, health?.gatewayRecipientPublicKey);
-            setReceipt({ ...r, verified: isVerified });
+            setReceipt({ ...r, verified: isVerified, thought: sawThinking, cut });
             pushLog(
               isVerified ? "RECEIPT" : "ERROR",
               `cost=${formatWireCost(r.costUnits)} · tokens=${r.promptTokens ?? 0}+${r.completionTokens ?? 0} · sig=${isVerified ? "verified" : "UNVERIFIED"}`,
@@ -596,9 +619,15 @@ export function PlaygroundPage() {
           try {
             const parsed = JSON.parse(dataStr) as {
               choices?: Array<{
+                finish_reason?: string | null;
                 delta?: { content?: string; reasoning?: string; reasoning_content?: string };
               }>;
             };
+            if (parsed.choices?.[0]?.finish_reason === "length") {
+              cut = true;
+              // The receipt may have come first.
+              setReceipt((prev) => (prev ? { ...prev, cut } : prev));
+            }
             const delta = parsed.choices?.[0]?.delta;
             const piece = delta?.content ?? delta?.reasoning ?? delta?.reasoning_content ?? "";
             if (piece) {
@@ -652,29 +681,6 @@ export function PlaygroundPage() {
         }
       />
 
-      {/* Testnet Free Models Policy Banner */}
-      {isTestnet && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-line-subtle bg-surface px-4 py-3 text-[12px]">
-          <div className="flex items-center gap-2.5 text-fg-secondary">
-            <Lock className="h-3.5 w-3.5 shrink-0 text-fg-secondary" />
-            <span>
-              <strong className="font-semibold text-fg">Testnet testing mode:</strong> Only free
-              models ({models.length} available) are accepted on Testnet. Switch to
-              Mainnet to test all paid models.
-            </span>
-          </div>
-          <a
-            href="https://openrouter.ai/models?max_price=0"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[12px] font-medium text-link hover:underline"
-          >
-            OpenRouter Free List
-            <ExternalLink className="h-3 w-3" />
-          </a>
-        </div>
-      )}
-
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left: Model Search + Morph Select + Prompt + Clean 402 Card + Stream output */}
         <SectionCard
@@ -716,7 +722,7 @@ export function PlaygroundPage() {
               <p className="text-[12px] text-muted">
                 {session?.channelId
                   ? session.commitmentSecret
-                    ? "Auto-signing mid-stream commitments in browser."
+                    ? "Your browser signs small payments while the answer is written."
                     : "This channel is locked. Paste its Agent Token to send prompts."
                   : "No channel attached — sending will preview the payment challenge."}
               </p>
@@ -726,9 +732,33 @@ export function PlaygroundPage() {
                 onClick={() => void handleSend()}
                 className="btn inline-flex items-center rounded-full bg-white px-5 py-2 text-[13px] font-semibold text-[#111113] transition-opacity hover:opacity-90 disabled:opacity-50"
               >
-                {streaming ? "Streaming…" : "Send Stream"}
+                {streaming ? "Streaming…" : "Send"}
               </button>
             </div>
+
+            {/* What the answer costs, next to the button, so that nobody has to look for it */}
+            {(receipt || (streaming && signed.count > 0)) && (
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-control border border-line-subtle bg-well px-4 py-3 text-[13px]" aria-live={receipt ? "polite" : "off"}>
+                {receipt ? (
+                  <>
+                    <p className="flex min-w-0 items-start gap-2 text-fg">
+                      {receipt.verified ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" /> : <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" />}
+                      <span>
+                        This answer cost <strong className="font-semibold tabular-nums">{formatWireCost(receipt.costUnits)}</strong>.{" "}
+                        <span className="text-fg-secondary">{receipt.verified ? "Its receipt is verified." : "Its receipt could not be verified."}</span>
+                      </span>
+                    </p>
+                    <button type="button" onClick={() => receiptCard.current?.scrollIntoView({ behavior: "smooth", block: "center" })} className="text-[12px] font-medium text-fg-secondary hover:text-fg">
+                      See the receipt
+                    </button>
+                  </>
+                ) : (
+                  <p className="tabular-nums text-fg-secondary">
+                    {signed.count} {signed.count === 1 ? "payment" : "payments"} signed, for up to {formatWireCost(signed.units)} on this channel
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Payment required */}
             {paymentRequired && (
@@ -775,12 +805,15 @@ export function PlaygroundPage() {
                 Streamed response
               </p>
               {output ? (
-                <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg">
-                  {output}
-                </p>
+                <AnswerText text={output} className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-fg" />
               ) : (
                 <p className="text-[13px] text-muted">
                   {thinking ? "Thinking…" : "Response tokens will stream here as chunks arrive…"}
+                </p>
+              )}
+              {receipt?.cut && (
+                <p className="mt-3 border-t border-line-subtle pt-3 text-[12px] text-muted">
+                  The answer ends here because this page asks for at most {MAX_TOKENS.toLocaleString("en-US")} tokens.
                 </p>
               )}
             </div>
@@ -793,7 +826,16 @@ export function PlaygroundPage() {
             title="Protocol Wire Inspector"
             subtitle="Live payment challenges, mid-stream checkpoints, signatures, and receipts."
           >
-            <div className="font-code max-h-[300px] space-y-2 overflow-y-auto rounded-control border border-line-subtle bg-well p-3 text-[11px]">
+            <div
+              ref={wireBox}
+              onScroll={(e) => {
+                const box = e.currentTarget;
+                if (box.scrollTop < wireTop.current) followWire.current = false;
+                else if (box.scrollHeight - box.scrollTop - box.clientHeight < 24) followWire.current = true;
+                wireTop.current = box.scrollTop;
+              }}
+              className="font-code max-h-[300px] space-y-2 overflow-y-auto rounded-control border border-line-subtle bg-well p-3 text-[11px]"
+            >
               {wireLog.length === 0 ? (
                 <p className="font-sans text-[11.5px] text-muted">Run a prompt to inspect live protocol frames.</p>
               ) : (
@@ -820,9 +862,10 @@ export function PlaygroundPage() {
             </div>
           </SectionCard>
 
+          <div ref={receiptCard}>
           <SectionCard
             title="Signed Receipt"
-            subtitle="Signed cryptographic receipt attached when the stream completes."
+            subtitle="The gateway signs the bill of each answer."
           >
             {receipt ? (
               <div className="space-y-2 text-[12px]">
@@ -841,16 +884,26 @@ export function PlaygroundPage() {
                   <div className="rounded-control border border-line-subtle bg-well p-2.5">
                     <p className="text-[11px] text-muted">Tokens</p>
                     <p className="mt-0.5 tabular-nums text-fg">
-                      {(receipt.promptTokens ?? 0) + (receipt.completionTokens ?? 0)}
+                      {((receipt.promptTokens ?? 0) + (receipt.completionTokens ?? 0)).toLocaleString("en-US")}
+                    </p>
+                    <p className="mt-0.5 text-[11px] tabular-nums text-muted">
+                      {(receipt.promptTokens ?? 0).toLocaleString("en-US")} prompt, {(receipt.completionTokens ?? 0).toLocaleString("en-US")} answer
                     </p>
                   </div>
                   <div className="rounded-control border border-line-subtle bg-well p-2.5">
-                    <p className="text-[11px] text-muted">Turn cost</p>
+                    <p className="text-[11px] text-muted">Cost</p>
                     <p className="mt-0.5 tabular-nums text-link">
                       {formatWireCost(receipt.costUnits)}
                     </p>
                   </div>
                 </div>
+                <p className="pt-1 text-[12px] leading-relaxed text-fg-secondary">
+                  {receipt.verified && receipt.gatewayPublicKey
+                    ? `Your browser checked this against the gateway's key, ${shortenAddress(receipt.gatewayPublicKey, 5, 4)}. `
+                    : ""}
+                  {receipt.thought ? "This model thinks before it answers, and its thinking counts as answer tokens. " : ""}
+                  Checkpoints use an estimate and sign a little ahead. You pay only what the receipt says.
+                </p>
                 {receipt.gatewaySignature && (
                   <p className="truncate text-[11px] text-muted">
                     Signature: {receipt.gatewaySignature.slice(0, 44)}…
@@ -859,10 +912,11 @@ export function PlaygroundPage() {
               </div>
             ) : (
               <p className="text-[12px] text-muted">
-                Complete a metered stream to inspect the signed receipt.
+                Send a prompt, and its receipt appears here.
               </p>
             )}
           </SectionCard>
+          </div>
         </div>
       </div>
     </div>

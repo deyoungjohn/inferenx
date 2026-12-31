@@ -1,6 +1,6 @@
 import { AlertTriangle, ExternalLink, X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { Outlet } from "react-router-dom";
+import { Outlet, useLocation } from "react-router-dom";
 import {
   type BrowserSession,
   type GatewayHealth,
@@ -108,6 +108,12 @@ export function AppShellLayout() {
         setPrepaidChannelStatus(null);
       });
   }, [session?.channelId, gatewayUrl, channelRevision]);
+
+  // Each page starts at its top.
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
 
   function setSession(next: BrowserSession | null) {
     setSessionState(next);

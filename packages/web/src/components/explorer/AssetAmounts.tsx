@@ -4,7 +4,7 @@ const ORDER = ["USDC", "PYUSD", "USDT0", "USDe", "EURC", "XLM"];
 const rank = (code: string) => (ORDER.includes(code) ? ORDER.indexOf(code) : ORDER.length);
 
 /** One cell per asset, always in the same order. */
-export function AssetAmounts({ title, totals, network }: { title: string; totals: Map<string, bigint>; network: NetworkMode }) {
+export function AssetAmounts({ title, totals, network, loading }: { title: string; totals: Map<string, bigint>; network: NetworkMode; loading?: boolean }) {
   const entries = [...totals].filter(([, units]) => units > 0n).sort(([a], [b]) => rank(a) - rank(b));
   return (
     <div>
@@ -21,7 +21,7 @@ export function AssetAmounts({ title, totals, network }: { title: string; totals
           ))}
         </dl>
       ) : (
-        <p className="mt-1.5 text-[14px] font-medium text-fg">Nothing yet</p>
+        <p className="mt-1.5 text-[14px] font-medium text-fg">{loading ? "Loading…" : "Nothing yet"}</p>
       )}
     </div>
   );

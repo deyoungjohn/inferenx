@@ -354,7 +354,8 @@ export function handleA2aRpc(
     };
   }
 
-  const parts = req.params?.message?.parts ?? [];
+  const sent = req.params?.message?.parts;
+  const parts = Array.isArray(sent) ? sent : [];
   const queryText = parts
     .map((p) => (typeof p?.text === "string" ? p.text : ""))
     .join(" ")

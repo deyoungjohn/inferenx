@@ -13,6 +13,7 @@ Errors are JSON with an `error` code, and usually a `message` for people.
 | `CHANNEL_NOT_FOUND` | 404 | Register the channel, and check the network |
 | `CHANNEL_CLOSING`, `CHANNEL_NOT_OPEN` | 409 | Open a new channel |
 | `COST_LIMIT_TOO_LOW` | 400 | Raise `max_cost_units`, or shorten the prompt. Nothing was billed |
+| `COST_LIMIT_NOT_SUPPORTED` | 400 | A request with a video cannot have a cost limit. Leave out one of the two |
 | `TESTNET_FREE_MODELS_ONLY` | 403 | Use a model that ends in `:free` |
 | `AUDIO_NOT_SUPPORTED` | 400 | The model has a separate price for audio. Use another one that accepts audio |
 | `INPUT_NOT_SUPPORTED` | 400 | This gateway sends no pictures, audio or video to that model. Use another one |
@@ -22,6 +23,8 @@ Errors are JSON with an `error` code, and usually a `message` for people.
 | `DEPOSIT_EXCEEDS_CAP` | 400 | Deposit 5 units or less |
 | `UNTRUSTED_CHANNEL_CONTRACT`, `RECIPIENT_MISMATCH` | 4xx | Open the channel with the values from `/health` |
 | `COMMITMENT_TOO_FAR_AHEAD` | 400 | Sign for at most `maxCumulativeUnits`. A dispute could cost you a larger prepayment |
+| `SETTLE_THRESHOLD_NOT_MET` | 400 | Sign for everything billed, or close the channel. Small amounts are not worth a network fee |
+| `SETTLE_IN_PROGRESS`, `SETTLE_COOLDOWN` | 409, 429 | The channel was just settled. Wait half a minute |
 | `RATE_LIMITED` | 429 | Slow down |
 | `FREE_ANSWER_LIMIT` | 429 | This channel or address had its share of the free answers for today. `Retry-After` says when they return |
 | `FREE_ANSWERS_USED_UP`, `FREE_ANSWERS_BUSY` | 503 | OpenRouter's free answers for the day or minute are gone. Wait for `Retry-After` |

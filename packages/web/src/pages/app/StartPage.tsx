@@ -253,6 +253,11 @@ export function StartPage() {
                 {connected && !ownChannel && !opening ? null : connected && !opening ? (
                   <div className="btn-row flex flex-wrap items-center gap-2">
                     {ownChannel && !testnet && <CopyChannelToken session={connected} assetCode={assetCode} gatewayUrl={gatewayUrl} />}
+                    {ownChannel && (
+                      <Link to="/app/playground" className="btn inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-semibold text-[#111113] transition-opacity hover:opacity-90">
+                        Try it in the Playground
+                      </Link>
+                    )}
                     <Link to="/app/channels" className="btn inline-flex h-8 items-center rounded-full bg-surface-3 px-4 text-[12px] font-medium text-fg transition-colors hover:bg-[#2d3036]">
                       Manage
                     </Link>

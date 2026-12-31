@@ -107,10 +107,31 @@ function tokensPerCharacter(code: number): number {
   return code > 0xffff ? 4 : 3;
 }
 
-export function estimateMessagesPromptTokens(messages: ChatMessage[]): number {
+/**
+ * What a large image counts, for requests with a cost limit: the gateway pays whatever comes on top of
+ * the limit, so the usual estimate of a typical image is too low there. OpenAI counts 33 times more
+ * tokens per image on GPT-4o mini, up to 48,169.
+ */
+export function mostImageTokens(model: string): number {
+  return /gpt-4o-mini/.test(model) ? 48_200 : 6_000;
+}
+
+/** Everything in a request that the provider counts as prompt. */
+export function estimateRequestPromptTokens(
+  req: Pick<UpstreamChatRequest, "messages" | "tools" | "toolChoice" | "responseFormat">,
+  imageTokens?: number,
+): number {
+  let total = estimateMessagesPromptTokens(req.messages, imageTokens);
+  for (const extra of [req.tools, req.toolChoice, req.responseFormat]) {
+    if (extra !== undefined) total += estimatePromptTextTokens(typeof extra === "string" ? extra : JSON.stringify(extra));
+  }
+  return total;
+}
+
+export function estimateMessagesPromptTokens(messages: ChatMessage[], imageTokens = 1_600): number {
   let total = 8; // Chat templates add a few tokens around the conversation.
   for (const m of messages) {
-    total += 4;
+    total += 4 + estimatePromptTextTokens(m.name ?? "") + estimatePromptTextTokens(m.tool_call_id ?? "");
     if (typeof m.content === "string") {
       total += estimatePromptTextTokens(m.content);
     } else if (Array.isArray(m.content)) {
@@ -118,7 +139,7 @@ export function estimateMessagesPromptTokens(messages: ChatMessage[]): number {
         if (part.type === "text") {
           total += estimatePromptTextTokens(part.text);
         } else if (part.type === "image_url") {
-          total += 1_600;
+          total += imageTokens;
         } else if (part.type === "input_audio") {
           total += 10_000;
         } else if (part.type === "video_url") {
@@ -343,7 +364,7 @@ export class OpenRouterUpstreamProvider implements UpstreamProvider {
       throw new Error(`OpenRouter upstream error (${res.status}): ${errBody.slice(0, 300)}`);
     }
 
-    yield* parseOpenAiSseStream(res, estimateMessagesPromptTokens(req.messages), signal);
+    yield* parseOpenAiSseStream(res, estimateRequestPromptTokens(req), signal);
   }
 }
 
@@ -389,7 +410,7 @@ export class OpenAiCompatibleUpstreamProvider implements UpstreamProvider {
       throw new Error(`${this.name} upstream error (${res.status}): ${errBody.slice(0, 300)}`);
     }
 
-    yield* parseOpenAiSseStream(res, estimateMessagesPromptTokens(req.messages), signal);
+    yield* parseOpenAiSseStream(res, estimateRequestPromptTokens(req), signal);
   }
 }
 
@@ -458,7 +479,7 @@ export class MockUpstreamProvider implements UpstreamProvider {
     req: UpstreamChatRequest,
     signal?: AbortSignal,
   ): AsyncIterable<UpstreamChunk> {
-    const promptTokens = this.fixedPromptTokens ?? estimateMessagesPromptTokens(req.messages);
+    const promptTokens = this.fixedPromptTokens ?? estimateRequestPromptTokens(req);
     const maxTokens = req.maxTokens ?? this.defaultTokens.length;
     const tokensToEmit = this.defaultTokens.slice(0, Math.max(1, maxTokens));
 

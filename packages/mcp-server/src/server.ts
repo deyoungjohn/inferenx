@@ -3,8 +3,11 @@ import { createRequire } from "node:module";
 import { createFilePayoutLog, InferenxClient } from "@inferenx/sdk-client";
 import {
   DEFAULT_CHAT_MODELS,
+  formatBaseUnitsToDecimal,
   formatCostLimitNotice,
   MAINNET_STABLECOINS,
+  MAX_REFUND_WAITING_PERIOD_LEDGERS,
+  TRUSTED_CHANNEL_FACTORIES,
   TESTNET_ASSETS,
   parseDecimalToUnits,
   type L1Network,
@@ -24,6 +27,10 @@ export interface InferenxMcpOptions {
   defaultFunderSecret?: string;
   defaultCommitmentSecret?: string;
   defaultChannelId?: string;
+  /** Most that one channel may hold, top-ups included. Default: INFERENX_MAX_DEPOSIT_UNITS, or 5 units of the asset. */
+  maxDepositUnits?: bigint;
+  /** Channels this server may have open at a time. Default: INFERENX_MAX_OPEN_CHANNELS, or 1. */
+  maxOpenChannels?: number;
 }
 
 export interface ManagedChannelSecrets {
@@ -35,16 +42,13 @@ export interface InferenxMcpToolHandlers {
   listModels: (args: { limit?: number }) => Promise<Record<string, unknown>>;
   openChannel: (args: {
     depositDecimal: string;
-    funderSecret?: string;
     assetCode?: string;
-    assetContractId?: string;
     refundWaitingPeriodLedgers?: number;
   }) => Promise<Record<string, unknown>>;
   chat: (args: {
     prompt: string;
     model: string;
     channelId?: string;
-    commitmentSecret?: string;
     systemPrompt?: string;
     maxTokens?: number;
     maxCostUnits?: string;
@@ -53,17 +57,14 @@ export interface InferenxMcpToolHandlers {
   topUp: (args: {
     amountDecimal: string;
     channelId?: string;
-    funderSecret?: string;
   }) => Promise<Record<string, unknown>>;
   closeChannel: (args: { channelId?: string }) => Promise<Record<string, unknown>>;
 }
 
-function parseCostLimitEnv(raw: string | undefined): bigint | undefined {
-  const value = raw?.trim();
+function wholeNumberEnv(name: string): bigint | undefined {
+  const value = process.env[name]?.trim();
   if (!value) return undefined;
-  if (!/^[1-9]\d{0,18}$/.test(value)) {
-    throw new Error("INFERENX_MAX_COST_UNITS must be a positive whole number of base units.");
-  }
+  if (!/^[1-9]\d{0,18}$/.test(value)) throw new Error(`${name} must be a positive whole number.`);
   return BigInt(value);
 }
 
@@ -108,7 +109,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       network,
       rpcUrl: process.env.CHAIN_RPC_URL,
       networkPassphrase: process.env.CHAIN_NETWORK_PASSPHRASE,
-      maxCostUnitsPerRequest: parseCostLimitEnv(process.env.INFERENX_MAX_COST_UNITS),
+      maxCostUnitsPerRequest: wholeNumberEnv("INFERENX_MAX_COST_UNITS"),
       payoutLog: createFilePayoutLog(recoveryDirectory()),
     });
 
@@ -125,6 +126,17 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       funderKeypair: defaultFunderSecret ? Keypair.fromSecret(defaultFunderSecret) : undefined,
     });
   }
+
+  // The model chooses the arguments, and text it reads can choose them for it. So the limits come from
+  // the settings, and money goes only into channels that this server opened or was given.
+  const maxDepositUnits = options.maxDepositUnits ?? wholeNumberEnv("INFERENX_MAX_DEPOSIT_UNITS") ?? 50_000_000n;
+  const maxOpenChannels = options.maxOpenChannels ?? Number(wholeNumberEnv("INFERENX_MAX_OPEN_CHANNELS") ?? 1n);
+  const configuredChannelId = activeChannelId;
+  const inUnits = (units: bigint) => `${formatBaseUnitsToDecimal(units)} (${units} units)`;
+  /** What each channel holds, or will hold once a running transaction is through. */
+  const deposits = new Map<string, bigint>();
+  const openedHere = new Set<string>();
+  let opening = 0;
 
   const recovery = createRecovery({ client, gatewayUrl, network, secrets: channelSecrets });
   // A channel chosen in the settings comes first.
@@ -149,19 +161,44 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
     },
 
     async openChannel(args) {
-      const funderSecret = args.funderSecret ?? defaultFunderSecret;
-      if (!funderSecret) {
+      if (!defaultFunderSecret) {
+        throw new Error("Set INFERENX_FUNDER_SECRET in the settings of this MCP server to open a channel.");
+      }
+      const depositUnits = parseDecimalToUnits(args.depositDecimal);
+      if (depositUnits <= 0n) {
+        throw new Error("depositDecimal must be greater than zero.");
+      }
+      if (depositUnits > maxDepositUnits) {
         throw new Error(
-          "funderSecret (or INFERENX_FUNDER_SECRET env var) is required to open a channel on-chain.",
+          `Refused: a channel may hold at most ${inUnits(maxDepositUnits)}. The owner of this MCP server can raise INFERENX_MAX_DEPOSIT_UNITS. Nothing was sent.`,
+        );
+      }
+      const longestWait = MAX_REFUND_WAITING_PERIOD_LEDGERS[network];
+      if ((args.refundWaitingPeriodLedgers ?? 0) > longestWait) {
+        throw new Error(
+          `Refused: refundWaitingPeriodLedgers may be at most ${longestWait}, because the deposit is locked for that long if the gateway does not answer. Nothing was sent.`,
+        );
+      }
+      if (openedHere.size + opening >= maxOpenChannels) {
+        throw new Error(
+          `Refused: this server may have ${maxOpenChannels} open channel${maxOpenChannels === 1 ? "" : "s"} at a time${openedHere.size > 0 ? ` (${[...openedHere].join(", ")})` : ""}. Close one first, or the owner can raise INFERENX_MAX_OPEN_CHANNELS. Nothing was sent.`,
         );
       }
 
       const health = (await client.getHealth()) as {
         channelFactoryContract?: string;
-        defaultAssetContract?: string;
       };
       const factoryContractId =
         health.channelFactoryContract ?? process.env.CHANNEL_FACTORY_CONTRACT ?? "";
+      if (
+        factoryContractId &&
+        !TRUSTED_CHANNEL_FACTORIES[network].has(factoryContractId) &&
+        factoryContractId !== process.env.CHANNEL_FACTORY_CONTRACT?.trim()
+      ) {
+        throw new Error(
+          `Refused: the gateway names an unknown contract for opening channels (${factoryContractId}). If it is yours, set CHANNEL_FACTORY_CONTRACT to it. Nothing was sent.`,
+        );
+      }
       const catalog = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
       const requestedCodeRaw = (args.assetCode ?? (network === "mainnet" ? "USDC" : "XLM")).trim();
       const normalizedCode =
@@ -175,22 +212,13 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
           a.code.toUpperCase() === normalizedCode.toUpperCase() ||
           (normalizedCode === "XLM" && a.code.toUpperCase() === "NATIVE"),
       );
-      if (!args.assetContractId && !matchedAsset) {
+      if (!matchedAsset) {
         throw new Error(
           `Unsupported ${network} assetCode "${requestedCodeRaw}". Supported assets: ${catalog.map((a) => (a.code === "NATIVE" ? "XLM" : a.code)).join(", ")}.`,
         );
       }
-      const assetContractId =
-        args.assetContractId ??
-        matchedAsset?.contractId ??
-        health.defaultAssetContract ??
-        process.env.DEFAULT_ASSET_CONTRACT ??
-        "";
-      const resolvedAssetCode = matchedAsset
-        ? matchedAsset.code === "NATIVE"
-          ? "XLM"
-          : matchedAsset.code
-        : normalizedCode;
+      const assetContractId = matchedAsset.contractId;
+      const resolvedAssetCode = matchedAsset.code === "NATIVE" ? "XLM" : matchedAsset.code;
 
       // Resolve gateway recipient from health or env
       const agentCardRes = await client.getHealth();
@@ -205,19 +233,18 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         );
       }
 
-      const funderKeypair = Keypair.fromSecret(funderSecret);
+      const funderKeypair = Keypair.fromSecret(defaultFunderSecret);
       const commitmentKeypair = Keypair.random();
-      const depositUnits = parseDecimalToUnits(args.depositDecimal);
-      if (depositUnits <= 0n) {
-        throw new Error("depositDecimal must be greater than zero.");
-      }
 
       let funded = "";
+      // Counted again, because another call may have come in while the gateway was asked.
+      if (openedHere.size + opening >= maxOpenChannels) throw new Error("Refused: another channel is being opened. Nothing was sent.");
+      opening += 1;
       const opened = await client.openChannel({
         factoryContractId,
         assetContractId,
         assetCode: resolvedAssetCode,
-        assetIssuer: matchedAsset?.issuer || undefined,
+        assetIssuer: matchedAsset.issuer || undefined,
         funderKeypair,
         commitmentKeypair,
         recipientPublicKey,
@@ -227,11 +254,15 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
           activeChannelId = channelId;
           channelSecrets.set(channelId, { funderKeypair, commitmentKeypair });
           funded = channelId;
+          openedHere.add(channelId);
+          deposits.set(channelId, depositUnits);
           recovery.remember(channelId, commitmentKeypair, resolvedAssetCode);
         },
       }).catch((err: unknown) => {
         const reason = err instanceof Error ? err.message : String(err);
         throw new Error(funded ? `${reason}\n${recovery.advice(funded)}` : reason);
+      }).finally(() => {
+        opening -= 1;
       });
       recovery.markRegistered(opened.channelId);
 
@@ -253,14 +284,13 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
 
       await recovery.resume(channelId);
       const storedSecrets = channelSecrets.get(channelId);
-      const commitmentKeypair = args.commitmentSecret
-        ? Keypair.fromSecret(args.commitmentSecret)
-        : storedSecrets?.commitmentKeypair ??
-          (defaultCommitmentSecret ? Keypair.fromSecret(defaultCommitmentSecret) : null);
+      const commitmentKeypair =
+        storedSecrets?.commitmentKeypair ??
+        (defaultCommitmentSecret ? Keypair.fromSecret(defaultCommitmentSecret) : null);
 
       if (!commitmentKeypair) {
         throw new Error(
-          `No commitment keypair found for channel ${channelId}. Pass commitmentSecret or open the channel via inferenx_open_channel.`,
+          `No commitment keypair found for channel ${channelId}. Set INFERENX_COMMITMENT_SECRET, or open a channel with inferenx_open_channel.`,
         );
       }
 
@@ -305,7 +335,10 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       }
       await recovery.resume(channelId);
       const status = await client.getChannelStatus(channelId);
-      if (status.status === "CLOSED") recovery.forget(channelId);
+      if (status.status === "CLOSED") {
+        recovery.forget(channelId);
+        openedHere.delete(channelId);
+      }
       return status;
     },
 
@@ -314,20 +347,38 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       if (!channelId) {
         throw new Error("No active channelId. Pass channelId or open a channel first.");
       }
+      await recovery.resume(channelId);
       const storedSecrets = channelSecrets.get(channelId);
-      const funderKeypair = args.funderSecret
-        ? Keypair.fromSecret(args.funderSecret)
-        : storedSecrets?.funderKeypair ??
-          (defaultFunderSecret ? Keypair.fromSecret(defaultFunderSecret) : null);
+      // Any contract can have a function called top_up that takes the money.
+      if (!storedSecrets && channelId !== configuredChannelId) {
+        throw new Error(
+          `Refused: ${channelId} is not a channel that this server opened or was given in INFERENX_CHANNEL_ID. Nothing was sent.`,
+        );
+      }
+      const funderKeypair =
+        storedSecrets?.funderKeypair ?? (defaultFunderSecret ? Keypair.fromSecret(defaultFunderSecret) : null);
       if (!funderKeypair) {
-        throw new Error("funderSecret (or INFERENX_FUNDER_SECRET) is required to top up.");
+        throw new Error("Set INFERENX_FUNDER_SECRET in the settings of this MCP server to top up.");
       }
 
       const amountUnits = parseDecimalToUnits(args.amountDecimal);
-      const res = await client.topUpChannel({
-        channelId,
-        funderKeypair,
-        amountUnits,
+      if (amountUnits <= 0n) throw new Error("amountDecimal must be greater than zero.");
+      const status = await client.getChannelStatus(channelId);
+      const reported = BigInt(String(status.depositedUnits ?? "0"));
+      const known = deposits.get(channelId) ?? 0n;
+      const held = reported > known ? reported : known;
+      if (held + amountUnits > maxDepositUnits) {
+        throw new Error(
+          `Refused: this channel holds ${inUnits(held)}, and may hold at most ${inUnits(maxDepositUnits)}. The owner of this MCP server can raise INFERENX_MAX_DEPOSIT_UNITS. Nothing was sent.`,
+        );
+      }
+      const catalog = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
+      const assetContractId = catalog.find((a) => a.contractId === status.token)?.contractId;
+      if (!assetContractId) throw new Error(`Refused: this channel holds an unknown asset (${status.token}). Nothing was sent.`);
+      deposits.set(channelId, held + amountUnits);
+      const res = await client.topUpChannel({ channelId, funderKeypair, amountUnits, assetContractId }).catch((err: unknown) => {
+        deposits.set(channelId, held);
+        throw err;
       });
       return {
         channelId,
@@ -349,6 +400,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         (defaultCommitmentSecret ? Keypair.fromSecret(defaultCommitmentSecret) : undefined);
       const closed = await client.closeChannel(channelId, kp);
       recovery.forget(channelId);
+      openedHere.delete(channelId);
       return closed;
     },
   };
@@ -376,16 +428,9 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       description:
         "Open a new Stellar Soroban one-way payment channel via the Inferenx Factory contract and register it with the gateway.",
       inputSchema: {
-        depositDecimal: z.string().describe("Initial deposit amount in token units, e.g. '1.0'"),
-        funderSecret: z
-          .string()
-          .optional()
-          .describe(
-            "Deprecated: configure INFERENX_FUNDER_SECRET in the MCP server env instead of passing secrets in LLM tool calls.",
-          ),
-        assetCode: z.string().optional().describe("Asset code such as USDC or NATIVE"),
-        assetContractId: z.string().optional().describe("Optional SEP-41 token contract ID (C...)"),
-        refundWaitingPeriodLedgers: z.number().int().positive().optional(),
+        depositDecimal: z.string().describe(`Initial deposit in the asset, e.g. '1.0'. At most ${formatBaseUnitsToDecimal(maxDepositUnits)}.`),
+        assetCode: z.string().optional().describe("Asset code such as USDC or XLM"),
+        refundWaitingPeriodLedgers: z.number().int().positive().max(MAX_REFUND_WAITING_PERIOD_LEDGERS[network]).optional(),
       },
     },
     async (args) => asToolResult(await handlers.openChannel(args)),
@@ -407,12 +452,6 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
               : "Model ID from inferenx_list_models.",
           ),
         channelId: z.string().optional(),
-        commitmentSecret: z
-          .string()
-          .optional()
-          .describe(
-            "Deprecated: configure INFERENX_COMMITMENT_SECRET in the MCP server env instead of passing secrets in LLM tool calls.",
-          ),
         systemPrompt: z.string().optional(),
         maxTokens: z.number().int().positive().max(8192).optional(),
         maxCostUnits: z
@@ -447,7 +486,6 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
       inputSchema: {
         amountDecimal: z.string().describe("Top-up amount in token units, e.g. '0.5'"),
         channelId: z.string().optional(),
-        funderSecret: z.string().optional(),
       },
     },
     async (args) => asToolResult(await handlers.topUp(args)),

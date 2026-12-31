@@ -205,7 +205,7 @@ fn test_x402_transfer_enforces_merchant_and_daily_budget() {
     );
     assert_eq!(err, Err(Ok(WalletError::DailyBudgetExceeded)));
 
-    // 5. Rolling window resets after window_ledgers (100 ledgers) -> SUCCEEDS again!
+    // 5. The first spend after window_ledgers (100 ledgers) resets the budget -> SUCCEEDS again!
     f.env.ledger().set_sequence_number(1100);
     assert_eq!(f.wallet.spent_in_window(), 0);
     assert_eq!(f.wallet.remaining_budget(), 10_000_000);
@@ -220,7 +220,7 @@ fn test_x402_transfer_enforces_merchant_and_daily_budget() {
         sig,
         &next_day_ctx,
     );
-    assert!(res.is_ok(), "spend after rolling window should succeed");
+    assert!(res.is_ok(), "spend after the window should succeed");
     assert_eq!(f.wallet.spent_in_window(), 6_000_000);
 }
 

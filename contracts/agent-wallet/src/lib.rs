@@ -3,7 +3,7 @@
 //! A policy-enforced Soroban Smart Account (`CustomAccountInterface`) that lets an autonomous AI
 //! agent pay over **MPP** (`one-way-channel` Factory `open` + `top_up` + unilateral `close_start`/`refund`)
 //! and **x402 / MPP charge** (direct SEP-41 `token::transfer`) strictly within on-chain
-//! **per-token rolling daily budgets**, optional **per-transaction ceilings**, **bounded channel
+//! **per-token daily budgets** (see `DEFAULT_WINDOW_LEDGERS`), optional **per-transaction ceilings**, **bounded channel
 //! refund waiting periods**, **approved merchant allowlist**, **approved token allowlist**, and
 //! **approved channel factory allowlist**.
 //!
@@ -37,7 +37,7 @@ use soroban_sdk::{
     Address, Bytes, BytesN, Env, Symbol, TryFromVal, Vec,
 };
 
-/// Default 24-hour rolling window (~5s per Stellar ledger -> 17,280 ledgers/day).
+/// Ledgers after which the next spend resets a token's budget: ~1 day at 5s each. Up to 2x around a reset.
 pub const DEFAULT_WINDOW_LEDGERS: u32 = 17_280;
 /// Default maximum refund waiting period for MPP channels (~7 days at 5s/ledger).
 pub const DEFAULT_MAX_REFUND_WAITING_PERIOD: u32 = 120_960;
@@ -1079,7 +1079,7 @@ impl CustomAccountInterface for AgentWallet {
             }
         }
 
-        // Enforce independent per-token per-tx ceilings and rolling daily budgets.
+        // Per-token ceilings and budgets. "Rolling" elsewhere in this file means: resets on the first spend after the window.
         let window_ledgers = Self::window_ledgers(&env);
         let current_ledger = env.ledger().sequence();
         let single_token = approved_tokens.len() == 1;

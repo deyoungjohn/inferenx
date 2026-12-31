@@ -199,7 +199,7 @@ We ran these ourselves and got paid answers, on Testnet or Mainnet, except where
 | :--- | :--- |
 | Answers | 340+ models that write, see images, hear audio and watch video. Tool calls, JSON output, streaming, parallel requests on one channel. [Image generation](docs/guides/images-and-files.mdx) with a fixed price per image |
 | Paying | Six assets. Opening [without XLM](docs/cli/channels.mdx), because the gateway pays the network fee. Top-up and settlement while the channel stays open. A [signed receipt](docs/concepts/receipts.mdx) for every answer, which the client checks |
-| [Spending limits](docs/guides/limit-spending.mdx) | Per answer, per step, per deposit, and per day in the [agent wallet](docs/guides/agent-wallet.mdx) contract, which also has approved recipients and a pause button for the owner |
+| [Spending limits](docs/guides/limit-spending.mdx) | Per answer, per step and per deposit. The [agent wallet](docs/guides/agent-wallet.mdx) contract adds a daily budget that [resets](docs/guides/agent-wallet.mdx#how-the-daily-budget-resets) about once a day, approved recipients and a pause button for the owner |
 | [Agent Tokens](docs/concepts/agent-tokens.mdx) | One string gives another agent, computer or CI job access to one channel, and never to the account behind it |
 | [Ready-made agent](docs/agents/autonomous-agent.mdx) | `inferenx agent run "<goal>"` reads a project, uses tools and writes a report within its budget |
 | [Buying from others](docs/guides/pay-other-services.mdx) | The same agent pays x402, MPP charge and MPP channel endpoints, with a price limit and a dry run |

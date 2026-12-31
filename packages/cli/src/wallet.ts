@@ -23,6 +23,7 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
+import { chooseFactory } from "./factory.js";
 import { colorPerStream, createPalette, paintHelp, streamSupportsColor } from "./colors.js";
 import {
   defaultWalletSessionPath,
@@ -177,7 +178,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
 
     // Resolve default Inferenx merchant, factory, and token from gateway /health when not explicitly passed
     let defaultMerchant = "";
-    let defaultFactory = "";
+    let gatewayFactory: string | undefined;
     let defaultToken = "";
     try {
       const client = new InferenxClient({ gatewayUrl, network, rpcUrl: net.rpcUrl });
@@ -187,7 +188,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
         defaultAssetContract?: string;
       };
       defaultMerchant = health.gatewayRecipientPublicKey ?? "";
-      defaultFactory = health.channelFactoryContract ?? "";
+      gatewayFactory = health.channelFactoryContract;
       defaultToken = health.defaultAssetContract ?? "";
     } catch {
       // Allow explicit flags even if gateway is offline
@@ -206,9 +207,7 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
     const factoryFlag = getStr(flags, "factory");
     const approvedFactories = factoryFlag
       ? factoryFlag.split(",").map((s) => s.trim()).filter(Boolean)
-      : defaultFactory
-        ? [defaultFactory]
-        : [];
+      : [chooseFactory(network, gatewayFactory, undefined)].filter(Boolean);
 
     const assetFlag = getStr(flags, "asset", network === "mainnet" ? "USDC" : "XLM")!;
     const knownAssets = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;

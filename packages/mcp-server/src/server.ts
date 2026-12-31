@@ -68,6 +68,12 @@ function wholeNumberEnv(name: string): bigint | undefined {
   return BigInt(value);
 }
 
+/** The model may ask for less than the owner's limit, never for more. */
+function lowerLimit(owner: bigint | undefined, asked: string | undefined): bigint | undefined {
+  if (!asked) return owner;
+  return owner !== undefined && owner < BigInt(asked) ? owner : BigInt(asked);
+}
+
 function asToolResult(data: unknown) {
   return {
     content: [
@@ -306,7 +312,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
         model: args.model,
         messages,
         maxTokens: args.maxTokens,
-        maxCostUnitsPerRequest: args.maxCostUnits ? BigInt(args.maxCostUnits) : undefined,
+        maxCostUnitsPerRequest: lowerLimit(wholeNumberEnv("INFERENX_MAX_COST_UNITS"), args.maxCostUnits),
       });
 
       const warning = result.costLimit
@@ -459,7 +465,7 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
           .regex(/^[1-9]\d{0,18}$/)
           .optional()
           .describe(
-            "Optional limit on what this request may cost, in the channel asset's base units (10000000 units = 1 USDC or 1 XLM). If the answer reaches it, the answer stops early and the result's warning says so, with options. Defaults to INFERENX_MAX_COST_UNITS, or no limit.",
+            "Optional limit on what this request may cost, in the channel asset's base units (10000000 units = 1 USDC or 1 XLM). If the answer reaches it, the answer stops early and the result's warning says so, with options. The owner's INFERENX_MAX_COST_UNITS applies too: this can lower it, not raise it.",
           ),
       },
     },

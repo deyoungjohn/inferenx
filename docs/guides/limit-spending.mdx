@@ -13,7 +13,7 @@ There is no limit unless you set one. Amounts are in base units: 10,000,000 unit
 | HTTP API, or any OpenAI SDK | `max_cost_units` in the body |
 | TypeScript | `maxCostUnitsPerRequest` |
 | Python | `max_cost_units_per_request` |
-| MCP server | `maxCostUnits` on a call, or `INFERENX_MAX_COST_UNITS` for all |
+| MCP server | `INFERENX_MAX_COST_UNITS` for all. `maxCostUnits` on a call can lower it, not raise it |
 | CLI and proxy | `--max-cost-units` |
 | GitHub Action | `max-cost-usd` |
 

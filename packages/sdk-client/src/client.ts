@@ -135,6 +135,8 @@ export interface StreamChatParams {
   onCheckpoint?: (checkpoint: MppCheckpointEvent) => void;
   onReceipt?: (receipt: SignedMppReceipt, verified: boolean) => void;
   onCostLimit?: (notice: CostLimitNotice) => void;
+  /** Gives the request up. Nothing more is signed for it, and the gateway bills what was written so far. */
+  signal?: AbortSignal;
 }
 
 export interface StreamChatResult {
@@ -216,6 +218,8 @@ interface SpendGuard {
   baselineUnits: bigint;
   maxCostUnits: bigint;
   maxDeltaUnits: bigint;
+  /** Set when the caller can give the request up. */
+  signal?: AbortSignal;
   /** True when the caller set `maxCostUnitsPerRequest`. */
   explicitCap: boolean;
   /** One request has one cost, however many receipts the gateway sends for it. */
@@ -273,6 +277,8 @@ export class InferenxClient {
   private readonly defaultMaxCostUnits: bigint | undefined;
   private readonly knownCommitmentKeys = new Map<string, Keypair>();
   private readonly lastSignedUnits = new Map<string, bigint>();
+  /** Totals whose signature has left this client, confirmed or not. */
+  private readonly sentUnits = new Map<string, bigint>();
   private readonly commitChains = new Map<string, Promise<unknown>>();
   private readonly inFlightStreams = new Map<string, number>();
   /**
@@ -374,6 +380,7 @@ export class InferenxClient {
   }
 
   private assertWithinSpendCap(guard: SpendGuard, requestedCumulative: bigint): void {
+    guard.signal?.throwIfAborted();
     if (requestedCumulative <= 0n) {
       throw new Error(`Refusing to sign non-positive commitment (${requestedCumulative.toString()})`);
     }
@@ -419,6 +426,13 @@ export class InferenxClient {
     this.accountedUnits.set(guard.channelId, (this.accountedUnits.get(guard.channelId) ?? 0n) + counted);
   }
 
+  /** The highest total signed for a channel, whether or not its gateway confirmed it. It can collect no more. */
+  async signedUnits(channelId: string, commitmentKeypair: Keypair): Promise<bigint> {
+    const confirmed = await this.hydrateVerifiedBaseline(channelId, commitmentKeypair);
+    const sent = this.sentUnits.get(channelId) ?? 0n;
+    return sent > confirmed ? sent : confirmed;
+  }
+
   /** Starts accounting for one request. Always call `release()` when it ends. */
   private async openSpendGuard(params: {
     channelId: string;
@@ -427,6 +441,7 @@ export class InferenxClient {
     body: string | undefined;
     maxCostUnitsPerRequest?: bigint;
     maxDeltaUnitsPerCheckpoint?: bigint;
+    signal?: AbortSignal;
   }): Promise<SpendGuard> {
     const { channelId } = params;
     this.knownCommitmentKeys.set(channelId, params.commitmentKeypair);
@@ -464,6 +479,7 @@ export class InferenxClient {
         maxCostUnits,
         maxDeltaUnits: params.maxDeltaUnitsPerCheckpoint ?? DEFAULT_MAX_DELTA_UNITS_PER_CHECKPOINT,
         explicitCap,
+        signal: params.signal,
         release,
       };
     } catch (err) {
@@ -955,6 +971,7 @@ export class InferenxClient {
         commitmentKeypair,
       );
 
+      if (cumulativeAmountUnits > (this.sentUnits.get(channelId) ?? 0n)) this.sentUnits.set(channelId, cumulativeAmountUnits);
       const res = await this.postCommitment(channelId, cumulativeAmountUnits, signatureHex);
 
       if (!res.ok) {
@@ -1148,6 +1165,7 @@ export class InferenxClient {
       body: payload,
       maxCostUnitsPerRequest: maxCostUnits,
       maxDeltaUnitsPerCheckpoint: params.maxDeltaUnitsPerCheckpoint,
+      signal: params.signal,
     });
 
     try {
@@ -1167,6 +1185,7 @@ export class InferenxClient {
             }),
           },
           body: payload,
+          signal: params.signal,
         }),
       );
 

@@ -87,9 +87,7 @@ runs:
         INFERENX_GATEWAY_URL: ${{ inputs.gateway-url }}
         INFERENX_NETWORK: ${{ inputs.network }}
         INFERENX_MAX_DIFF_CHARS: ${{ inputs.max-diff-chars }}
-        INFERENX_POST_PR_COMMENT: ${{ inputs.post-pr-comment }}
         INFERENX_CLI_VERSION: ${{ inputs.cli-version }}
-        GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
 
@@ -181,27 +179,23 @@ runs:
           cat "$OUT_FILE"
           echo ""
           echo "${EOF_DELIM}"
+          echo "answered=true"
         } >> "$GITHUB_OUTPUT"
 
-        if [ "$INFERENX_MODE" = "pr-review" ] && [ "$INFERENX_POST_PR_COMMENT" = "true" ] && [ -n "${GITHUB_EVENT_PATH:-}" ]; then
-          PR_NUMBER=$(node -e '
-            const fs = require("node:fs");
-            const ev = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-            console.log(ev.pull_request?.number ?? "");
-          ')
-          if [ -n "$PR_NUMBER" ]; then
-            BODY_FILE=$(mktemp)
-            {
-              echo "### Inferenx Spend-Capped PR Review"
-              echo ""
-              cat "$OUT_FILE"
-              echo ""
-              echo "---"
-              echo "_Metered over a cryptographically spend-capped Stellar Soroban MPP channel via [Inferenx](https://inferenx.incepture.dev)._"
-            } > "$BODY_FILE"
-            gh pr comment "$PR_NUMBER" --body-file "$BODY_FILE"
-            rm -f "$BODY_FILE"
-          fi
-        fi
-
         rm -f "$OUT_FILE"
+
+    # The only step with the GitHub token. The step above runs packages from npm, which must not see it.
+    - name: Post the review on the pull request
+      if: steps.run.outputs.answered == 'true' && inputs.mode == 'pr-review' && inputs.post-pr-comment == 'true' && github.event.pull_request.number
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REVIEW: ${{ steps.run.outputs.response }}
+      run: |
+        set -euo pipefail
+        printf '%s\n\n%s\n\n---\n%s\n' \
+          "### Inferenx Spend-Capped PR Review" \
+          "$REVIEW" \
+          "_Metered over a cryptographically spend-capped Stellar Soroban MPP channel via [Inferenx](https://inferenx.incepture.dev)._" |
+          gh pr comment "$PR_NUMBER" --body-file -

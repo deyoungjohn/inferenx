@@ -358,9 +358,10 @@ async function withNodes<T>(healthy: Record<string, (method: string) => unknown>
 }
 
 /** Runs the script of the PR review action on a small repository, with a stand-in for npx. */
-function runReviewAction(code: Code, env: Record<string, string> = {}): { output: string; ranIn: string; checkout: string; log: string } {
+function runReviewAction(code: Code, env: Record<string, string> = {}): { output: string; ranIn: string; githubToken: string; checkout: string; log: string } {
   const action = readFileSync(join(code.root, ".github/actions/inferenx-run/action.yml"), "utf8");
-  const script = /\n {6}run: \|\n([\s\S]*)$/.exec(action)?.[1]?.replace(/^ {8}/gm, "");
+  const step = action.split(/\n {4}- name: /).find((s) => s.includes("npx -y"));
+  const script = /\n {6}run: \|\n([\s\S]*)$/.exec(step ?? "")?.[1]?.replace(/^ {8}/gm, "");
   must(script, "the action has no script");
   const dir = mkdtempSync(join(tmpdir(), "ifx-pr-"));
   const git = (cwd: string, ...args: string[]) =>
@@ -385,7 +386,7 @@ function runReviewAction(code: Code, env: Record<string, string> = {}): { output
   // Stands in for the CLI: shows the prompt that would have been sent.
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  writeFileSync(join(bin, "npx"), `#!/usr/bin/env bash\npwd > "${dir}/ran-in"\nprintf "%s\\n" "$@"\n`);
+  writeFileSync(join(bin, "npx"), `#!/usr/bin/env bash\npwd > "${dir}/ran-in"\nprintf %s "$GH_TOKEN$GITHUB_TOKEN" > "${dir}/token"\nprintf "%s\\n" "$@"\n`);
   chmodSync(join(bin, "npx"), 0o755);
   const output = join(dir, "output");
   const run = spawnSync("bash", ["-c", script], {
@@ -402,11 +403,13 @@ function runReviewAction(code: Code, env: Record<string, string> = {}): { output
       INFERENX_CLI_VERSION: "0.0.0",
       GITHUB_BASE_REF: "main",
       GITHUB_OUTPUT: output,
+      // As the runner does it: the step gets the GitHub token only if it asks for it.
+      ...(/GH_TOKEN: \$\{\{ github\.token \}\}/.test(step!) ? { GH_TOKEN: "the-github-token" } : {}),
       ...env,
     },
   });
   const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
-  return { output: read(output), ranIn: read(join(dir, "ran-in")).trim(), checkout: join(dir, "checkout"), log: run.stdout.trim() || run.stderr.trim() };
+  return { output: read(output), ranIn: read(join(dir, "ran-in")).trim(), githubToken: read(join(dir, "token")), checkout: join(dir, "checkout"), log: run.stdout.trim() || run.stderr.trim() };
 }
 
 export const localChecks: Array<Check<Code>> = [
@@ -3019,6 +3022,47 @@ print(json.dumps(seen))
       must(!seen.includes("not-the-gateway.example"), "another server got a signed request");
       must(seen.includes("api.inferenx.incepture.dev") && seen.includes("gateway.example"), `only ${seen.join(", ") || "nobody"} got one`);
       return "only the hosted gateway, or the one named in allowed_origin, gets signed requests";
+    },
+  },
+  {
+    id: "A04",
+    area: "CI",
+    title: "The action's CLI never sees the GitHub token",
+    seenIn: "0.1.18",
+    bug: "the CLI from npm, with everything it depends on, ran with a token that can write to the repository's pull requests",
+    run: async (code) => {
+      if (process.platform === "win32") throw new Inconclusive("needs bash");
+      const { ranIn, githubToken, log } = runReviewAction(code);
+      if (!ranIn) throw new Error(log);
+      must(githubToken === "", "the CLI was started with the GitHub token in its environment");
+      return "only the step that posts the comment has it";
+    },
+  },
+  {
+    id: "A05",
+    area: "CI",
+    title: "No job that may publish or sign installs packages",
+    seenIn: "0.1.18",
+    bug: "the job that publishes to PyPI first installed the newest build tools, any of which could have published a false version",
+    run: async (code) => {
+      const dir = join(code.root, ".github/workflows");
+      const install = /\b(?:pip3? install|uv (?:pip|sync|run)|npm (?:install|ci|i|exec)|pnpm (?:install|i|add|dlx|run)|npx|yarn|cargo install)\b/;
+      let trusted = 0;
+      for (const file of readdirSync(dir)) {
+        const [top, jobs = ""] = readFileSync(join(dir, file), "utf8").split(/^jobs:$/m) as [string, string?];
+        must(!/id-token: write/.test(top), `${file} gives every job the right to publish`);
+        for (const job of jobs.split(/\n(?= {2}[\w-]+:\n)/).filter((text) => /id-token: write/.test(text))) {
+          trusted += 1;
+          const found = job.split("\n").find((line) => !line.trimStart().startsWith("#") && install.test(line));
+          must(!found, `${file} runs "${found?.trim()}" in a job that may publish or sign`);
+        }
+        if (file === "publish.yml") {
+          const loose = jobs.split("\n").find((line) => /pip3? install/.test(line) && !/--require-hashes|--no-deps/.test(line));
+          must(!loose, `${file} installs whatever is newest: ${loose?.trim()}`);
+        }
+      }
+      if (trusted === 0) throw new Error("no job with that right was found");
+      return `${trusted} such jobs, none installs anything; the build tools are pinned by hash`;
     },
   },
 ];

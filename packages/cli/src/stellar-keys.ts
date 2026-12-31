@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { L1Network } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
+import { backupPathOf } from "./session.js";
 
 export interface WalletSessionState {
   walletContractId: string;
@@ -22,8 +23,9 @@ export interface WalletSessionState {
   updatedAt: string;
 }
 
-export function defaultWalletSessionPath(): string {
-  return join(homedir(), ".inferenx", "wallet.json");
+/** `INFERENX_CONFIG_DIR` moves this file together with the channel's session. */
+export function defaultWalletSessionPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.INFERENX_CONFIG_DIR?.trim() || join(homedir(), ".inferenx"), "wallet.json");
 }
 
 export function loadWalletSession(
@@ -33,10 +35,25 @@ export function loadWalletSession(
   return JSON.parse(readFileSync(walletPath, "utf8")) as WalletSessionState;
 }
 
+/**
+ * Saves a wallet with its agent key. The key of another wallet in the same file is moved to a backup
+ * first, because there is no other copy of it. Returns where that backup is.
+ */
 export function saveWalletSession(
   state: WalletSessionState,
   walletPath: string = defaultWalletSessionPath(),
-): void {
+): string | undefined {
+  const previous = loadWalletSession(walletPath);
+  const backup =
+    previous?.walletContractId && previous.walletContractId !== state.walletContractId
+      ? backupPathOf(walletPath, previous.walletContractId)
+      : undefined;
+  if (previous && backup) writeWallet(previous, backup);
+  writeWallet(state, walletPath);
+  return backup;
+}
+
+function writeWallet(state: WalletSessionState, walletPath: string): void {
   // Never persist unrestricted ownerSecret alongside hot agentSecret on disk.
   const sanitized = { ...state } as WalletSessionState & { ownerSecret?: unknown };
   delete sanitized.ownerSecret;

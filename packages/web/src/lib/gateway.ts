@@ -265,7 +265,8 @@ export function getDefaultGatewayUrl(network: NetworkMode = getActiveNetwork()):
       const clean = sanitizeHttpUrl(envTestnet);
       if (clean) return clean;
     }
-    return isLocalHost ? "http://localhost:8788" : "https://testnet-api.inferenx.incepture.dev";
+    // Not "localhost": browsers may try IPv6 first, where the gateway does not listen and another program may.
+    return isLocalHost ? "http://127.0.0.1:8788" : "https://testnet-api.inferenx.incepture.dev";
   }
 
   const envMainnet = (import.meta.env.VITE_GATEWAY_URL as string | undefined)?.trim();
@@ -273,7 +274,7 @@ export function getDefaultGatewayUrl(network: NetworkMode = getActiveNetwork()):
     const clean = sanitizeHttpUrl(envMainnet);
     if (clean) return clean;
   }
-  return isLocalHost ? "http://localhost:8787" : "https://api.inferenx.incepture.dev";
+  return isLocalHost ? "http://127.0.0.1:8787" : "https://api.inferenx.incepture.dev";
 }
 
 export function getGatewayUrl(network: NetworkMode = getActiveNetwork()): string {
@@ -494,11 +495,14 @@ export async function fetchGatewayModels(baseUrl = getGatewayUrl()): Promise<Mod
   return json.data ?? [];
 }
 
+/** Testnet EURC. The gateway accepts it, but nobody sells it there, so it is not offered. */
+const NOT_OFFERED = "CCUUDM434BMZMYWYDITHFXHDMIVTGGD6T2I5UKNX5BSLXLW7HVR4MCGZ";
+
 export async function fetchGatewayAssets(baseUrl = getGatewayUrl()): Promise<GatewayAsset[]> {
   const res = await fetch(`${baseUrl}/v1/assets`);
   if (!res.ok) return [];
   const json = (await res.json()) as { data?: GatewayAsset[] };
-  return (json.data ?? []).filter((a) => a.enabled && a.allowlisted && a.validation?.valid !== false);
+  return (json.data ?? []).filter((a) => a.enabled && a.allowlisted && a.validation?.valid !== false && a.contractId !== NOT_OFFERED);
 }
 
 export async function fetchGatewayStats(
@@ -512,10 +516,15 @@ export async function fetchGatewayStats(
   return getJson<GatewayStatsResponse>(`${baseUrl}/v1/stats${qs ? `?${qs}` : ""}`, "The figures could not be loaded.");
 }
 
+/** Channels that are open on Stellar and that the gateway is still being told about. */
+const registering = new Map<string, Promise<void>>();
+
 export async function fetchChannelStatus(
   channelId: string,
   baseUrl = getGatewayUrl(),
 ): Promise<ChannelStatusResponse> {
+  // Asking earlier would only get "not found".
+  await registering.get(channelId)?.catch(() => undefined);
   return getJson<ChannelStatusResponse>(`${baseUrl}/v1/channels/${encodeURIComponent(channelId)}`, "The channel could not be loaded.");
 }
 
@@ -711,13 +720,20 @@ export async function openChannelInBrowser(
     network: health.network,
   };
   // The deposit is onchain now. Hand over the keys before anything else can fail.
-  params.onOpened?.(opened);
-  await registerChannelInBrowser(gatewayUrl, {
-    channelId,
-    commitmentKey: opened.commitmentPublicKey,
-    ...(params.assetCode ? { assetCode: params.assetCode } : {}),
-    openTxHash: opened.txHash,
-  });
+  let registered = () => {};
+  registering.set(channelId, new Promise((resolve) => (registered = resolve)));
+  try {
+    params.onOpened?.(opened);
+    await registerChannelInBrowser(gatewayUrl, {
+      channelId,
+      commitmentKey: opened.commitmentPublicKey,
+      ...(params.assetCode ? { assetCode: params.assetCode } : {}),
+      openTxHash: opened.txHash,
+    });
+  } finally {
+    registering.delete(channelId);
+    registered();
+  }
   return opened;
 }
 

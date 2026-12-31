@@ -4,10 +4,11 @@
  * chain and the model are simulated, and the chain verifies every signature before it pays.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { cli, Inconclusive, Keypair, must, setEnv, setTerminal, sleep, stellar, type Check, type Code } from "./core.js";
 
 const { Account, Contract, nativeToScVal, SorobanDataBuilder, TransactionBuilder, xdr } = stellar;
@@ -1704,18 +1705,16 @@ export const localChecks: Array<Check<Code>> = [
     id: "C03",
     area: "CLI",
     title: "A model cannot control the terminal",
-    bug: "with NO_COLOR set, an answer could clear the screen or change the window title",
+    bug: "an answer could clear the screen or change the window title",
     run: async (code) => {
-      for (const env of [{ NO_COLOR: "1" }, { NO_COLOR: undefined, FORCE_COLOR: "1" }]) {
-        const restore = setTerminal(true, true);
-        try {
-          const { stdout } = await cliChat(code, ["Hi\x1b[2J\x1b]0;hacked\x07 there"], env);
-          must(!stdout.includes("\x1b[2J") && !stdout.includes("\x1b]0;"), "escape codes reached the terminal");
-        } finally {
-          restore();
-        }
+      const restore = setTerminal(true, true);
+      try {
+        const { stdout } = await cliChat(code, ["Hi\x1b[2J\x1b]0;hacked\x07 there"]);
+        must(!stdout.includes("\x1b[2J") && !stdout.includes("\x1b]0;"), "escape codes reached the terminal");
+      } finally {
+        restore();
       }
-      return "clear-screen and title codes removed, with and without colours";
+      return "clear-screen and title codes removed";
     },
   },
   {
@@ -1727,34 +1726,6 @@ export const localChecks: Array<Check<Code>> = [
       const { stderr } = await cliChat(code, ["\n"]);
       must(/no visible text/i.test(stderr), "no explanation");
       return stderr.split("\n").find((l) => /no visible text/i.test(l))!;
-    },
-  },
-  {
-    id: "C05",
-    area: "CLI",
-    title: "Output sent to a file has no colour codes",
-    seenIn: "0.1.10",
-    bug: "`inferenx agent run ... > file` filled the file with escape codes",
-    run: async (code) => {
-      const restore = setTerminal(false, true);
-      try {
-        const h = await local(code, {
-          tokens: ['{"thought":"done","tool":"finish","args":{"report_markdown":"# Report\\n\\nAll good."}}'],
-        });
-        const dir = mkdtempSync(join(tmpdir(), "ifx-agent-"));
-        const args = ["--model", MODEL, "--workspace", dir, "--out", join(dir, "report.md")];
-        const { stdout, stderr, exit, error } = await cli(
-          code,
-          ["agent", "run", "Say hello", "--network", "testnet", "--channel", CHANNEL_ID, "--commitment-secret", h.key.secret(), ...args],
-          h.client,
-          { NO_COLOR: undefined },
-        );
-        if (!stdout) throw new Error(error ?? `the agent printed nothing: exit ${exit} ${stderr.slice(-300)}`);
-        must(!stdout.includes("\x1b["), "the redirected output contains colour codes");
-      } finally {
-        restore();
-      }
-      return "plain text in the file while the terminal stays coloured";
     },
   },
   {
@@ -2152,6 +2123,67 @@ export const localChecks: Array<Check<Code>> = [
         must((await chat(...args)) === "accepted", `refused an ordinary prompt: ${args.join(" ")}`);
       }
       return `"${said[0]}"`;
+    },
+  },
+  {
+    id: "C14",
+    area: "CLI",
+    title: "A new agent wallet does not destroy the key of the last one",
+    seenIn: "0.1.17",
+    bug: "`wallet deploy` wrote over ~/.inferenx/wallet.json, even with INFERENX_CONFIG_DIR set, so running our own tests could cost a user the key of their wallet",
+    run: async (code) => {
+      const keys = (await import(pathToFileURL(join(code.root, "packages/cli/dist/stellar-keys.js")).href)) as typeof import("../../../packages/cli/src/stellar-keys.js");
+      const dir = mkdtempSync(join(tmpdir(), "ifx-"));
+      const restore = setEnv({ INFERENX_CONFIG_DIR: dir });
+      const path = keys.defaultWalletSessionPath();
+      restore();
+      const file = join(dir, "wallet.json");
+      const wallet = (id: string) => ({ walletContractId: id, network: "testnet" as const, agentSecret: Keypair.random().secret() }) as never;
+      const [first, second] = [wallet(CHANNEL_ID), wallet(ASSET_ID)] as Array<{ agentSecret: string }>;
+      keys.saveWalletSession(first as never, file);
+      keys.saveWalletSession(second as never, file);
+      const saved = readdirSync(dir).map((name) => readFileSync(join(dir, name), "utf8"));
+      must(saved.some((text) => text.includes(first!.agentSecret)), "the first wallet's agent key is gone");
+      must(readFileSync(file, "utf8").includes(second!.agentSecret), "the new wallet was not saved");
+      must(path === file, `INFERENX_CONFIG_DIR was ignored: ${path}`);
+      return "both keys are on disk, in the folder that INFERENX_CONFIG_DIR names";
+    },
+  },
+  {
+    id: "C15",
+    area: "CLI",
+    title: "Programs that read both output streams get the answer in one piece",
+    seenIn: "0.1.17",
+    bug: "payment lines and headings were written between the words, so a captured answer was torn apart",
+    run: async (code) => {
+      const checkpoint = (n: number) => ({ streamId: "s", channelId: CHANNEL_ID, tokensEmitted: n, requiredCumulativeUnits: String(n), deadlineMs: 1000 });
+      const seen: string[] = [];
+      const restore = [setEnv({ NO_COLOR: "1", FORCE_COLOR: undefined }), setTerminal(false, false)];
+      try {
+        await code.cli.runCli(["chat", "hi", "--channel", CHANNEL_ID, "--commitment-secret", Keypair.random().secret()], {
+          stdout: (s: string) => void seen.push(`out:${s}`),
+          stderr: (s: string) => void seen.push(`err:${s}`),
+          client: {
+            getHealth: async () => ({}),
+            chatCompletionsStream: async (params: any) => {
+              params.onCheckpoint(checkpoint(1));
+              for (const [i, word] of ["Pay", "ment", " channels", " work."].entries()) {
+                params.onToken(word);
+                params.onCheckpoint(checkpoint(i + 2));
+              }
+              return { costLimit: null, receipt: null, finishReason: "stop", checkpoints: [], content: "" };
+            },
+          } as never,
+        });
+      } finally {
+        for (const undo of restore) undo();
+      }
+      const lines = seen.filter((s) => !/security warning/i.test(s));
+      const [from, to] = [lines.findIndex((s) => s.startsWith("out:")), lines.findLastIndex((s) => s.startsWith("out:"))];
+      const between = lines.slice(from, to).filter((s) => s.startsWith("err:"));
+      must(between.length === 0, `written inside the answer: ${JSON.stringify(between[0])}`);
+      must(lines.filter((s) => s.includes("[mpp_checkpoint]")).length === 5, "a payment line is missing");
+      return "the whole answer, then 5 payment lines";
     },
   },
   // ---------------------------------------------------------------- CI

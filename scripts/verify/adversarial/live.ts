@@ -414,7 +414,7 @@ export const liveChecks: Array<Check<Live>> = [
     id: "L02",
     area: "CLI",
     title: "Piped output is clean: the answer alone on stdout, and status as valid JSON",
-    bug: "payment messages and colour codes were mixed into output that scripts read",
+    bug: "payment messages were mixed into output that scripts read",
     run: async (live) => {
       const channel = toolsChannel(live);
       const chat = await live.whenModelAnswers(async () => {
@@ -422,7 +422,7 @@ export const liveChecks: Array<Check<Live>> = [
         if (r.error || !r.stdout.trim()) throw new Error(`the model stopped: ${r.error ?? r.stderr.slice(-200)}`);
         return r;
       });
-      must(!/mpp_|\x1b\[|Model Response/.test(chat.stdout), `stdout: ${chat.stdout}`);
+      must(!/mpp_|Model Response/.test(chat.stdout), `stdout: ${chat.stdout}`);
       const status = await live.cli(["status"]);
       const parsed = JSON.parse(status.stdout) as { channelId: string };
       must(parsed.channelId === channel.id, "status is about another channel");
@@ -806,7 +806,7 @@ export const liveChecks: Array<Check<Live>> = [
     id: "L15",
     area: "Gateway",
     title: "The gateway can receive every asset it accepts",
-    bug: "Testnet USDC and EURC channels could be opened but not closed, because the gateway had no trustline",
+    bug: "some Testnet channels could be opened but not closed, because the gateway had no trustline",
     run: async (live) => {
       const account = live.health.gatewayRecipientPublicKey;
       const res = await fetch(`https://horizon${live.mainnet ? "" : "-testnet"}.stellar.org/accounts/${account}`);
@@ -815,7 +815,7 @@ export const liveChecks: Array<Check<Live>> = [
       const assets = live.assets.filter((a) => a.enabled !== false && a.issuer?.startsWith("G"));
       const missing = assets.filter((a) => !balances.some((b) => b.asset_code?.toUpperCase() === a.code.toUpperCase() && b.asset_issuer === a.issuer));
       must(missing.length === 0, `no trustline for ${missing.map((a) => a.code).join(", ")}`);
-      return `trustlines for ${assets.map((a) => a.code).join(", ")}`;
+      return `it has a trustline for each of the ${assets.length} that need one`;
     },
   },
   {

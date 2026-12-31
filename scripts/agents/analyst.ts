@@ -31,6 +31,7 @@ const WALLET_UNITS = (DEPOSIT_UNITS * 5n) / 2n;
 interface Facts {
   ledger?: number;
   feeStroops?: number;
+  highFeeStroops?: number;
   price?: number;
 }
 
@@ -94,10 +95,21 @@ const totalCost = (feeStroops: number, price: number) => {
   return { inXlm, inUsdc: inXlm * price };
 };
 
+/** The largest amount that the text tells the company to hold. */
+export function recommendedXlm(markdown: string): number {
+  const advice = markdown
+    .replace(/[*_`]/g, "")
+    // A heading or a label belongs to the line below it.
+    .replace(/^(#+ .*|(?:\d+\. *)?[^\d\n]*:)\s*\n+/gm, "$1 ")
+    .split(/\n|(?<=[.!?])\s+/)
+    .filter((sentence) => /\b(hold|holding|keep|keeping|reserve|recommend\w*|maintain\w*)\b/i.test(sentence));
+  return Math.max(0, ...advice.flatMap((s) => [...s.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*XLM/g)].map((m) => Number(m[1]!.replace(/,/g, "")))));
+}
+
 /** Compares the numbers in the briefing with the data that was served. Returns what is wrong. */
 function review(markdown: string, facts: Facts): string[] {
-  const { ledger, feeStroops, price } = facts;
-  if (!ledger || !feeStroops || !price) return ["The data is not complete."];
+  const { ledger, feeStroops, highFeeStroops, price } = facts;
+  if (!ledger || !feeStroops || !highFeeStroops || !price) return ["The data is not complete."];
   const numbers = (markdown.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => Number(n.replace(/,/g, "")));
   const has = (value: number, tolerance: number) => numbers.some((n) => Math.abs(n - value) <= value * tolerance);
   const { inXlm, inUsdc } = totalCost(feeStroops, price);
@@ -106,6 +118,11 @@ function review(markdown: string, facts: Facts): string[] {
   if (!has(price, 0.005)) wrong.push(`It must state the XLM price in USDC (${price}).`);
   if (!has(inXlm, 0.01)) wrong.push(`It must state the total fees in XLM (${inXlm}).`);
   if (!has(inUsdc, 0.02)) wrong.push(`It must state the total fees in USDC (${inUsdc.toFixed(4)}).`);
+  const needed = totalCost(highFeeStroops, price).inXlm;
+  const advised = recommendedXlm(markdown);
+  if (advised < needed) {
+    wrong.push(`It must recommend one amount to hold that also covers the high fee: at least ${needed} XLM, not ${advised || "nothing"}. Write it as "hold ... XLM".`);
+  }
   const words = markdown.trim().split(/\s+/).length;
   if (words < 60) wrong.push(`It has ${words} words and needs at least 60. Explain what each number means and why you recommend that amount.`);
   return wrong;
@@ -210,6 +227,7 @@ export async function analyst(run: Run, out: string): Promise<void> {
       fees: async () => {
         const f = await horizon("/fee_stats");
         facts.feeStroops = Number(f.fee_charged.p50);
+        facts.highFeeStroops = Number(f.fee_charged.p95);
         return `typical fee (p50) ${f.fee_charged.p50} stroops, high fee (p95) ${f.fee_charged.p95} stroops, minimum ${f.last_ledger_base_fee} stroops`;
       },
       xlm_price: async () => {
@@ -220,9 +238,9 @@ export async function analyst(run: Run, out: string): Promise<void> {
         return `best bid ${b.bids[0].price} USDC per XLM`;
       },
       total_cost: async () => {
-        if (!facts.feeStroops || !facts.price) return "It needs fees and xlm_price first.";
+        if (!facts.feeStroops || !facts.highFeeStroops || !facts.price) return "It needs fees and xlm_price first.";
         const { inXlm, inUsdc } = totalCost(facts.feeStroops, facts.price);
-        return `${PAYMENTS} payments x ${facts.feeStroops} stroops = ${inXlm} XLM = ${inUsdc.toFixed(4)} USDC`;
+        return `${PAYMENTS} payments x ${facts.feeStroops} stroops = ${inXlm} XLM = ${inUsdc.toFixed(4)} USDC. At the high fee: ${totalCost(facts.highFeeStroops, facts.price).inXlm} XLM`;
       },
     };
     const ask = (systemPrompt: string, prompt: string, first: number) =>
@@ -270,7 +288,7 @@ export async function analyst(run: Run, out: string): Promise<void> {
       const draft = readBriefing(
         await ask(
           "You are a treasury analyst. Reply with the finished briefing in Markdown and nothing else. Use only the numbers you are given, and copy them exactly.",
-          `Write a briefing for a company that will send ${PAYMENTS.toLocaleString("en")} payments on Stellar. Use 100 to 200 words, with a title.\n\nThe data:\n${known}\n\nInclude:\n1. the ledger number that the data is from\n2. the typical fee per payment, in stroops\n3. the price of XLM in USDC\n4. the total fees in XLM, and in USDC\n5. how much XLM you recommend to hold, and why${remarks}`,
+          `Write a briefing for a company that will send ${PAYMENTS.toLocaleString("en")} payments on Stellar. Use 100 to 200 words, with a title.\n\nThe data:\n${known}\n\nInclude:\n1. the ledger number that the data is from\n2. the typical fee per payment, in stroops\n3. the price of XLM in USDC\n4. the total fees in XLM, and in USDC\n5. one amount of XLM that you recommend to hold, and why. It must also cover the total at the high fee${remarks}`,
           model,
         ),
       );
@@ -278,7 +296,7 @@ export async function analyst(run: Run, out: string): Promise<void> {
       const wrong = review(draft, facts);
       if (wrong.length === 0) {
         briefing = draft;
-        run.result("accepted: every number matches the data");
+        run.result("accepted: every number matches the data, and the amount to hold covers the high fee");
       } else {
         wasted += 1;
         run.result(`rejected by the reviewer: ${wrong.join(" ")}`, false);
@@ -288,7 +306,7 @@ export async function analyst(run: Run, out: string): Promise<void> {
     if (!briefing) throw new Error(`The Analyst did not finish its briefing in ${MAX_STEPS} steps.`);
     writeFileSync(join(out, "briefing.md"), `${briefing.trim()}\n`);
     run.says(briefing);
-    run.prove("The Analyst reached its goal", "every number in the briefing matches the live data");
+    run.prove("The Analyst reached its goal", "every number matches the live data, and the amount to hold covers a busy network");
 
     const imageModel = run.mainnet ? "recraft/recraft-v4.1-flash-v2" : "inferenx/pixel-canvas:free";
     run.act(`generate_image ${imageModel}`);

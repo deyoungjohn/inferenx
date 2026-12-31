@@ -206,7 +206,7 @@ function buildToolList(isTestnet: boolean) {
           },
           assetCode: {
             type: "string",
-            description: "Asset symbol (Mainnet: USDC, PYUSD, USDT0, USDe, EURC, XLM; Testnet: XLM, USDC, EURC).",
+            description: "Asset symbol (Mainnet: USDC, PYUSD, USDT0, USDe, EURC, XLM; Testnet: XLM, USDC).",
           },
           refundWaitingPeriodLedgers: {
             type: "integer",

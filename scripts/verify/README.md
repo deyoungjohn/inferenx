@@ -5,7 +5,7 @@ One command runs every test of this project, times it and says what passed.
 ```bash
 pnpm install
 pnpm run verify               # 5 suites that need no network account and no money
-pnpm run verify --testnet     # all 16 suites; funds itself
+pnpm run verify --testnet     # all 15 suites; funds itself
 
 export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)   # the account that pays, or S...
 pnpm run verify --mainnet
@@ -30,11 +30,10 @@ The product at work comes first, then its code, then the attempts to break it.
 | ID | What it covers | Runs offline |
 | :--- | :--- | :--- |
 | `agents` | [Two agents do real work](../agents/README.md) and pay for it | |
-| `features` | Every CLI command as its own process, every accepted asset, the official Vercel AI SDK, OpenAI SDK and A2A client, the agent plugin, image and audio input | |
+| `features` | Every CLI command as its own process, a refund without the gateway, XLM and stablecoins, the official Vercel AI SDK, OpenAI SDK and A2A client, the agent plugin, image generation, image and audio input | |
 | `e2e` | One small agent, in under a minute | |
 | `channel` | Parallel calls, cost limits, top-up and exact close | |
 | `wallet` | Agent wallet limits, inference, refund without the gateway, withdrawal by the owner | |
-| `images` | Image generation, vision, and taking a deposit back without the gateway | |
 | `payments` | Real payments to x402 and MPP servers | |
 | `python` | Python client on a real channel | |
 | `action` | The GitHub Action's own script: a question, a pull request review and a cost limit | |
@@ -46,7 +45,7 @@ The product at work comes first, then its code, then the attempts to break it.
 | `threats-code` | Attacks on the gateway code | Yes |
 | `threats` | Attacks on the deployed gateway and on our own client | |
 
-`--only threats,wallet` runs some, `--skip agents` leaves some out, `--quiet` shows only results, and `--list` lists them. A suite that needs a program you do not have (Rust or Python 3.10) is shown as `SKIP` and never counts as a pass.
+`--only threats,wallet` runs some, `--only product`, `code` or `security` runs a group, `--skip agents` leaves some out, `--quiet` shows only results, and `--list` lists them. A suite that needs a program you do not have (Rust or Python 3.10) is shown as `SKIP` and never counts as a pass. A single check without a result is named in the last line of the summary.
 
 ## Threats
 
@@ -64,7 +63,7 @@ The product at work comes first, then its code, then the attempts to break it.
 | Reading without paying | Billing covers what was written, even if the caller leaves | L13, G07 |
 | A gateway that lies about the bill | The SDK signs only what it can account for, and receipts cannot raise a limit | S02 to S04, S14, S15 |
 | A gateway that sends you to its own contract | The client deposits only into known contracts | T11 |
-| A gateway that disappears or refuses to close | The owner takes the deposit back alone | `images`, `wallet` |
+| A gateway that disappears or refuses to close | The owner takes the deposit back alone | `features` F03, `wallet` |
 | A hijacked agent | The wallet contract enforces its limits | `wallet`, `agents`, `contracts` |
 | A model that controls the terminal | Control codes are removed | C03, C10 |
 
@@ -90,6 +89,7 @@ With `--local-gateway`, a run needs 8 XLM and 1 USDC more. The gateway gets an a
 ## Known limits
 
 - **Free models.** On Testnet, everyone on the hosted gateway shares 1,000 free answers a day and 20 a minute. One full pass uses about 75. A check that gets no answer after three attempts is inconclusive and does not count as a pass. Mainnet uses paid models and has no such quota.
+- **Free models and pictures.** Nvidia's free models are listed with image input, but answered every picture we sent with HTTP 503. The checks, and `inferenx chat --image-url`, use Google's Gemma on Testnet.
 - **Prepaying.** Whoever signs a large total in advance can lose it in a dispute, because the contract pays only totals that were signed. For bills up to 0.0001 USDC the gateway claims nothing instead (G20). The SDK, CLI and proxy sign a little at a time, so this needs `submitCommitment` or a large commitment through the hosted MCP server.
 - **Killed clients.** The gateway stops 10 ms after a connection is cut (G19). A proxy in between can keep the connection open. We measured 11 seconds with curl from inside a cloud sandbox, for 124 to 215 units.
 - **`npm audit`** reports `axios` 1.20.0, which `@stellar/stellar-sdk` 17.5.0 asks for by exact version. This repository overrides it.

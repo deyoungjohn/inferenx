@@ -1,6 +1,5 @@
 /**
- * Shared ANSI terminal styling matching `scripts/live-e2e.ts` and
- * `scripts/verify/dispute-and-images.ts`.
+ * Shared ANSI terminal styling, the same as in `scripts/live-e2e.ts`.
  *
  * Automatically disables ANSI codes when `NO_COLOR` is set or neither
  * stdout nor stderr is a TTY (unless `FORCE_COLOR=1` is set).

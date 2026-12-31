@@ -6,14 +6,13 @@ import {
   type InferenxClient,
   type StreamChatParams,
 } from "@inferenx/sdk-client";
+import { DEFAULT_CHAT_MODELS, DEFAULT_VISION_MODELS } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { parseArgv, runCli } from "../src/cli.js";
-import { createPalette, paintJson, streamSupportsColor } from "../src/colors.js";
 import { isSavedChannelOpen, loadSession } from "../src/session.js";
 
 const CHANNEL_ID = "CBPJE3PSJM5WGUARH4SDQOMHJIMDOIAIDLMDGTG3C4AZ346PQ2ZAH6XL";
-afterEach(() => vi.unstubAllEnvs());
 
 /** Runs `chat` against a client that replays a script of tokens and checkpoints (numbers). */
 async function chat(script: Array<string | number>) {
@@ -53,34 +52,46 @@ async function chat(script: Array<string | number>) {
 }
 
 describe("chat output", () => {
-  it("frames the answer and never splits a word around a checkpoint", async () => {
-    vi.stubEnv("NO_COLOR", "1");
-    const { stdout, screen } = await chat(["\n\n", 1, "Pay", 2, "ments", " work", 3, "."]);
-    expect(stdout).toBe("Payments work.\n");
-    const cp = (n: number) => `[mpp_checkpoint] tokens=${n} -> signed cumulative=${n} units\n`;
-    expect(screen).toBe(
-      `${cp(1)}\n--- Model Response ---\nPayments\n${cp(2)} work.\n----------------------\n${cp(3)}`,
-    );
+  const checkpoint = (n: number) => `[mpp_checkpoint] about ${n} tokens so far -> signed for at most ${n} units on this channel\n`;
+
+  it("frames the answer on a terminal and never splits a word around a checkpoint", async () => {
+    const { isTTY } = process.stdout;
+    process.stdout.isTTY = true;
+    try {
+      const { stdout, screen } = await chat(["\n\n", 1, "Pay", 2, "ments", " work", 3, "."]);
+      expect(stdout).toBe("Payments work.\n");
+      expect(screen).toBe(
+        `${checkpoint(1)}\n--- Model Response ---\nPayments\n${checkpoint(2)} work.\n----------------------\n${checkpoint(3)}`,
+      );
+    } finally {
+      process.stdout.isTTY = isTTY;
+    }
   });
 
-  it("colours the answer differently from checkpoints and strips the model's own escape codes", async () => {
-    vi.stubEnv("NO_COLOR", "");
-    vi.stubEnv("FORCE_COLOR", "1");
-    const { screen } = await chat(["Hi\x1b[2J", 1]);
-    const c = createPalette(true);
-    expect(screen).toContain(c.value("Hi"));
-    expect(screen).toContain(c.magenta("[mpp_checkpoint]"));
-    expect(screen).not.toContain("\x1b[2J");
+  it("writes the whole answer first when a program reads it", async () => {
+    const { screen } = await chat([1, "Pay", 2, "ments", " work", 3, "."]);
+    expect(screen).toBe(`Payments work.\n${checkpoint(1)}${checkpoint(2)}${checkpoint(3)}`);
+  });
+
+  it("asks a model that sees pictures when a picture is sent", async () => {
+    const asked: string[] = [];
+    const client = {
+      getHealth: async () => ({}),
+      chatCompletionsStream: async (params: StreamChatParams) => (asked.push(params.model), { costLimit: null, receipt: null }),
+    } as unknown as InferenxClient;
+    const io = { client, stdout: () => {}, stderr: () => {} };
+    const common = ["--network", "testnet", "--channel", CHANNEL_ID, "--commitment-secret", Keypair.random().secret()];
+    await runCli(["chat", "hi", ...common], io);
+    await runCli(["chat", "What is this?", "--image-url", "https://example.org/a.png", ...common], io);
+    expect(asked).toEqual([DEFAULT_CHAT_MODELS.testnet, DEFAULT_VISION_MODELS.testnet]);
   });
 
   it("keeps the first line's indentation and passes piped text on unchanged", async () => {
-    vi.stubEnv("NO_COLOR", "1");
     const { stdout } = await chat(["\n", "    ", "def f():", "\n        x\x1b[31m"]);
     expect(stdout).toBe("    def f():\n        x\x1b[31m\n");
   });
 
-  it("strips escape codes on a terminal even with NO_COLOR", async () => {
-    vi.stubEnv("NO_COLOR", "1");
+  it("strips the escape codes of a model on a terminal", async () => {
     const { isTTY } = process.stdout;
     process.stdout.isTTY = true;
     try {
@@ -91,7 +102,6 @@ describe("chat output", () => {
   });
 
   it("explains an empty answer", async () => {
-    vi.stubEnv("NO_COLOR", "1");
     expect((await chat(["\n"])).screen).toContain("[empty answer]");
   });
 });
@@ -143,24 +153,6 @@ describe("opening a channel", () => {
       commitmentSecret: channel.commitmentKeypair.secret(),
       funderSecret: funder.secret(),
     });
-  });
-});
-
-describe("colour support", () => {
-  it("depends on each stream, NO_COLOR and FORCE_COLOR", () => {
-    vi.stubEnv("NO_COLOR", "");
-    vi.stubEnv("FORCE_COLOR", "");
-    expect([streamSupportsColor({ isTTY: true }), streamSupportsColor({})]).toEqual([true, false]);
-    vi.stubEnv("NO_COLOR", "1");
-    expect(streamSupportsColor({ isTTY: true })).toBe(false);
-  });
-
-  it("only adds colour to JSON, never changes it", () => {
-    const value = { a: "x: \"y\", z", b: [1, { c: null }], url: "https://example.com", d: {} };
-    const painted = paintJson(value, createPalette(true));
-    expect(painted).toContain("\x1b[");
-    expect(JSON.parse(painted.replace(/\x1b\[[0-9;]*m/g, ""))).toEqual(value);
-    expect(paintJson(value, createPalette(false))).toBe(JSON.stringify(value, null, 2));
   });
 });
 

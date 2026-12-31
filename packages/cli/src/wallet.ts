@@ -317,8 +317,8 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       fundTxUrl = funded.explorerUrl;
     }
 
-    // Never write unrestricted ownerSecret into ~/.inferenx/wallet.json.
-    saveWalletSession(
+    // Never write unrestricted ownerSecret into wallet.json.
+    const backup = saveWalletSession(
       {
         walletContractId,
         network,
@@ -358,6 +358,9 @@ export async function runWalletCommand(ctx: WalletCmdContext): Promise<number> {
       io.stdout(`   ${c.label("Funded Tx:   ")} ${c.url(fundTxUrl)}\n`);
     }
     io.stdout(`   ${c.label("Saved to:    ")} ${c.id(walletSessionPath)}\n`);
+    if (backup) {
+      io.stdout(`   ${c.label("Earlier one: ")} ${c.label(`its agent key is in ${backup}. Use it with --wallet-session <that file>`)}\n`);
+    }
     return 0;
   }
 

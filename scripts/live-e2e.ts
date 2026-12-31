@@ -176,7 +176,7 @@ function printUsage(): void {
       "",
       c.step("Usage:"),
       "  pnpm run e2e:live -- --mainnet [--asset USDC|PYUSD|USDT0|EURC|USDe] [--deposit 0.50] [--model openai/gpt-4o-mini] [--sponsored] [--keep-open] [--gateway <url>] [--prompt <one question instead of the agent>]",
-      "  pnpm run e2e:live -- --testnet [--asset XLM|USDC|EURC] [--deposit 1.00] [--model nvidia/nemotron-3.5-super-vl:free] [--sponsored]",
+      "  pnpm run e2e:live -- --testnet [--asset XLM|USDC] [--deposit 1.00] [--model nvidia/nemotron-3.5-super-vl:free] [--sponsored]",
       "",
       c.step("Environment:"),
       "  INFERENX_FUNDER_SECRET   Funded Stellar secret key (S...). Required on --mainnet.",
@@ -478,35 +478,18 @@ async function main(): Promise<void> {
     )}`,
   );
 
-  // 5. Try incremental settle (non-fatal if micro-turn is below min settle threshold)
-  console.log(`\n${c.step("4. Testing incremental on-chain settle()...")}`);
-  try {
-    const settleRes = (await client.settleChannel(
-      opened.channelId,
-      opened.commitmentKeypair,
-    )) as Record<string, unknown>;
-    console.log(
-      `   ${c.label("Settle Tx:  ")} ${c.url(String(settleRes.explorerUrl ?? settleRes.txHash ?? "ok"))}`,
-    );
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("SETTLE_THRESHOLD_NOT_MET")) {
-      const deltaMatch = msg.match(/"unsettledDeltaUnits":"(\d+)"/);
-      const minMatch = msg.match(/"minSettleUnits":"(\d+)"/);
-      const deltaUsd = deltaMatch
-        ? (Number(deltaMatch[1]) / 10_000_000 < 0.01
-            ? "<$0.01"
-            : `$${(Number(deltaMatch[1]) / 10_000_000).toFixed(2)}`)
-        : "<$0.01";
-      const minUsd = minMatch
-        ? `$${(Number(minMatch[1]) / 10_000_000).toFixed(2)}`
-        : "$2.00";
-      console.log(
-        `   ${c.ok("Dust guard verified:")} ${c.label(`unsettled ${deltaUsd} is below the ${minUsd} incremental settle floor — settling via cooperative close() in Step 5.`)}`,
-      );
-    } else {
-      console.log(`   ${c.warn(`Settle note: skipped (${msg})`)}`);
-    }
+  // 5. Such a small bill must not be paid out on its own: the network fee would be larger
+  console.log(`\n${c.step("4. Checking that a payout below the minimum is refused...")}`);
+  const early = await client.settleChannel(opened.channelId, opened.commitmentKeypair).then(
+    (res) => `paid out: ${JSON.stringify(res)}`,
+    (err: unknown) => (err instanceof Error ? err.message : String(err)),
+  );
+  if (early.includes("SETTLE_THRESHOLD_NOT_MET")) {
+    const minimum = early.match(/"minSettleUnits":"(\d+)"/)?.[1];
+    console.log(`   ${c.ok("Refused.")} ${c.label(`${minimum ? `The minimum is ${formatBaseUnitsToDecimal(BigInt(minimum))}. ` : ""}Closing pays any amount.`)}`);
+  } else {
+    // Close first, so that the deposit is not left behind.
+    failure ??= new Error(`A payout below the minimum was not refused: ${early}`);
   }
 
   // 6. Cooperative close to settle final balance & refund remaining deposit

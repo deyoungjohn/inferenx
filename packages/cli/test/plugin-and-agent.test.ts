@@ -491,6 +491,7 @@ describe("stellar-checkout CLI plugin & autonomous agent", () => {
       // .env and wallet.json blocked
       expect(() => jailPath(workspace, ".env")).toThrow(/sensitive/i);
       expect(() => jailPath(workspace, "wallet.json")).toThrow(/sensitive/i);
+      expect(() => jailPath(workspace, "wallet.json.CABC12345678.bak.json")).toThrow(/sensitive/i);
       // list_files hides symlinks and sensitive dotfiles
       const listed = toolListFiles(workspace, ".");
       expect(listed).toContain("notes.md");

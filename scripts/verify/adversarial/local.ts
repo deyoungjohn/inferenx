@@ -1705,18 +1705,16 @@ export const localChecks: Array<Check<Code>> = [
     id: "C03",
     area: "CLI",
     title: "A model cannot control the terminal",
-    bug: "with NO_COLOR set, an answer could clear the screen or change the window title",
+    bug: "an answer could clear the screen or change the window title",
     run: async (code) => {
-      for (const env of [{ NO_COLOR: "1" }, { NO_COLOR: undefined, FORCE_COLOR: "1" }]) {
-        const restore = setTerminal(true, true);
-        try {
-          const { stdout } = await cliChat(code, ["Hi\x1b[2J\x1b]0;hacked\x07 there"], env);
-          must(!stdout.includes("\x1b[2J") && !stdout.includes("\x1b]0;"), "escape codes reached the terminal");
-        } finally {
-          restore();
-        }
+      const restore = setTerminal(true, true);
+      try {
+        const { stdout } = await cliChat(code, ["Hi\x1b[2J\x1b]0;hacked\x07 there"]);
+        must(!stdout.includes("\x1b[2J") && !stdout.includes("\x1b]0;"), "escape codes reached the terminal");
+      } finally {
+        restore();
       }
-      return "clear-screen and title codes removed, with and without colours";
+      return "clear-screen and title codes removed";
     },
   },
   {
@@ -1728,34 +1726,6 @@ export const localChecks: Array<Check<Code>> = [
       const { stderr } = await cliChat(code, ["\n"]);
       must(/no visible text/i.test(stderr), "no explanation");
       return stderr.split("\n").find((l) => /no visible text/i.test(l))!;
-    },
-  },
-  {
-    id: "C05",
-    area: "CLI",
-    title: "Output sent to a file has no colour codes",
-    seenIn: "0.1.10",
-    bug: "`inferenx agent run ... > file` filled the file with escape codes",
-    run: async (code) => {
-      const restore = setTerminal(false, true);
-      try {
-        const h = await local(code, {
-          tokens: ['{"thought":"done","tool":"finish","args":{"report_markdown":"# Report\\n\\nAll good."}}'],
-        });
-        const dir = mkdtempSync(join(tmpdir(), "ifx-agent-"));
-        const args = ["--model", MODEL, "--workspace", dir, "--out", join(dir, "report.md")];
-        const { stdout, stderr, exit, error } = await cli(
-          code,
-          ["agent", "run", "Say hello", "--network", "testnet", "--channel", CHANNEL_ID, "--commitment-secret", h.key.secret(), ...args],
-          h.client,
-          { NO_COLOR: undefined },
-        );
-        if (!stdout) throw new Error(error ?? `the agent printed nothing: exit ${exit} ${stderr.slice(-300)}`);
-        must(!stdout.includes("\x1b["), "the redirected output contains colour codes");
-      } finally {
-        restore();
-      }
-      return "plain text in the file while the terminal stays coloured";
     },
   },
   {

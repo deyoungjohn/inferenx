@@ -32,8 +32,7 @@ function setup(states: Record<string, unknown> = {}) {
   const run = async (...args: string[]) => {
     let out = "";
     await runCli(["sessions", ...args, "--session", path], { client, stdout: (s) => (out += s), stderr: (s) => (out += s) });
-    // On a terminal the CLI prints in colour; these tests are about the words.
-    return out.replace(/\u001b\[[0-9;]*m/g, "");
+    return out;
   };
   return { path, a, b, run, warned, backup: `${path}.${B.slice(0, 12)}.bak.json` };
 }

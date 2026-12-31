@@ -35,7 +35,7 @@ npx -y @inferenx/cli close                               # pays the bill, return
 
 It needs Node.js 22.12 or later and git, and no account, key or money. On Testnet it funds itself.
 
-**In a hurry?** Paste this and see results in about 2 minutes: one agent that works and pays on Testnet, then every bug we ever fixed, repeated.
+Paste this and see results in about 2 minutes: one agent that works and pays on Testnet, then every bug we ever fixed, repeated.
 
 ```bash
 git clone https://github.com/deyoungjohn/inferenx.git

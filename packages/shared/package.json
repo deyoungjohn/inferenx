@@ -32,6 +32,11 @@
       "import": "./dist/agent-token.js",
       "default": "./dist/agent-token.js"
     },
+    "./gateway-url": {
+      "types": "./dist/gateway-url.d.ts",
+      "import": "./dist/gateway-url.js",
+      "default": "./dist/gateway-url.js"
+    },
     "./payout": {
       "types": "./dist/payout.d.ts",
       "import": "./dist/payout.js",

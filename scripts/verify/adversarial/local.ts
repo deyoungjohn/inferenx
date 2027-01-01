@@ -4,12 +4,13 @@
  * chain and the model are simulated, and the chain verifies every signature before it pays.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { cli, Inconclusive, Keypair, must, setEnv, setTerminal, sleep, stellar, type Check, type Code } from "./core.js";
+import { cli, Inconclusive, Keypair, must, setEnv, setTerminal, sleep, stellar, type Check, type Code, Violation } from "./core.js";
 
 const { Account, Contract, nativeToScVal, SorobanDataBuilder, TransactionBuilder, xdr } = stellar;
 
@@ -236,7 +237,7 @@ function scripted(
   return {
     key: Keypair.random(),
     client: new code.sdk.InferenxClient({
-      gatewayUrl: "http://gateway.fake",
+      gatewayUrl: "http://gateway.local",
       network: "testnet",
       commitmentSigner: async (_id, units, kp) => sign(units, kp as Keypair),
       fetchImpl: async (url, init) =>
@@ -1580,7 +1581,7 @@ export const localChecks: Array<Check<Code>> = [
           const fetchIt = client.createMeteredFetch({ channelId: CHANNEL_ID, commitmentKeypair: key, maxCostUnitsPerRequest: cap });
           const chat = async () =>
             metered
-              ? (await fetchIt(`http://gateway.fake${CHAT}`, { method: "POST", body: JSON.stringify({ model: "m", stream: true, messages }) })).text()
+              ? (await fetchIt(`http://gateway.local${CHAT}`, { method: "POST", body: JSON.stringify({ model: "m", stream: true, messages }) })).text()
               : client.chatCompletionsStream({ channelId: CHANNEL_ID, commitmentKeypair: key, model: "m", messages, maxCostUnitsPerRequest: cap });
           await chat();
           await Promise.resolve(chat()).catch(() => {});
@@ -2061,7 +2062,7 @@ export const localChecks: Array<Check<Code>> = [
       let committed = agreed;
       const dir = mkdtempSync(join(tmpdir(), "ifx-close-"));
       const session = join(dir, "session.json");
-      writeFileSync(session, JSON.stringify({ gatewayUrl: "http://gateway.fake", network: "testnet", assetCode: "XLM", channelId: CHANNEL_ID, commitmentSecret: key.secret() }));
+      writeFileSync(session, JSON.stringify({ gatewayUrl: "http://gateway.local", network: "testnet", assetCode: "XLM", channelId: CHANNEL_ID, commitmentSecret: key.secret() }));
       const realFetch = globalThis.fetch;
       // A gateway that keeps every signature, says the close failed, and raises the bill.
       globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
@@ -2867,6 +2868,35 @@ export const localChecks: Array<Check<Code>> = [
     },
   },
   {
+    id: "G43",
+    area: "Gateway",
+    title: "A provider's answer without a usable token count is billed by our own estimate",
+    seenIn: "0.1.18",
+    bug: "fractional and negative counts went into the bill as they came, and without a count a picture was billed below its usual size",
+    run: async (code) => {
+      const model = "openai/gpt-4o-mini";
+      const picture = [{ role: "user", content: [{ type: "image_url", image_url: { url: "https://example.org/a.png" } }] }];
+      const count = async (usage?: object) => {
+        const events = [{ choices: [{ delta: { content: "Hello there" }, finish_reason: "stop" }] }, ...(usage ? [{ choices: [], usage }] : [])];
+        const body = `${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`;
+        const provider = new code.gateway.OpenRouterUpstreamProvider("key", "https://openrouter.example", (async () => new Response(body)) as never);
+        for await (const chunk of provider.streamChatCompletion({ model, messages: picture } as never)) {
+          if (chunk.type === "done") return chunk;
+        }
+        throw new Error("the answer never finished");
+      };
+      const real = await count({ prompt_tokens: 123, completion_tokens: 45 });
+      must(real.promptTokens === 123 && real.completionTokens === 45, "the provider's own count was not used");
+      const own = await count();
+      must(own.promptTokens >= 25_000, `a picture counted as ${own.promptTokens} tokens`);
+      for (const bad of [12.5, -5, 1e300, "7"]) {
+        const done = await count({ prompt_tokens: bad, completion_tokens: bad });
+        must(done.promptTokens === own.promptTokens && done.completionTokens === own.completionTokens, `a count of ${bad} was billed as ${done.promptTokens} and ${done.completionTokens}`);
+      }
+      return "real counts are used; 4 impossible ones are not";
+    },
+  },
+  {
     id: "C18",
     area: "CLI",
     title: "inferenx image keeps to --max-cost-units",
@@ -2908,6 +2938,47 @@ export const localChecks: Array<Check<Code>> = [
       must(limits[0] === 5000n, `the owner allows 5000 units, and the model got ${limits[0]}`);
       must(limits[1] === 200n, `the model asked for a lower limit and got ${limits[1]}`);
       return "asked for 50000000: 5000 applied; asked for 200: 200 applied";
+    },
+  },
+  {
+    id: "M11",
+    area: "MCP",
+    title: "The limit on open channels survives a restart",
+    seenIn: "0.1.18",
+    bug: "a restarted server counted from zero, so INFERENX_MAX_OPEN_CHANNELS did not hold for longer than one run",
+    run: async (code) => {
+      const ids = [CHANNEL_ID, FACTORY_ID, ASSET_ID];
+      const opened: string[] = [];
+      const closedElsewhere = new Set<string>();
+      const client = {
+        getHealth: async () => ({ channelFactoryContract: FACTORY_ID, defaultAssetContract: ASSET_ID, gatewayRecipientPublicKey: Keypair.random().publicKey() }),
+        openChannel: async (params: any) => {
+          const channelId = ids[opened.length]!;
+          opened.push(channelId);
+          const channel = { channelId, txHash: "a".repeat(64), explorerUrl: "https://example.org", contractUrl: "https://example.org" };
+          await params.onOpened?.({ ...channel, commitmentKeypair: params.commitmentKeypair });
+          return channel;
+        },
+        registerChannel: async () => ({}),
+        getChannelStatus: async (id: string) => ({ status: closedElsewhere.has(id) ? "CLOSED" : "OPEN" }),
+      };
+      const restore = setEnv({
+        INFERENX_FUNDER_SECRET: Keypair.random().secret(), INFERENX_RECOVERY_DIR: mkdtempSync(join(tmpdir(), "ifx-mcp-")),
+        INFERENX_CHANNEL_ID: undefined, INFERENX_COMMITMENT_SECRET: undefined, INFERENX_MAX_OPEN_CHANNELS: undefined,
+      });
+      // Every call comes from a server that has just started.
+      const open = async () => void (await (await mcpSession(code, client, false)).callTool({ name: "inferenx_open_channel", arguments: { depositDecimal: "1" } }));
+      try {
+        await open();
+        await open();
+        must(opened.length === 1, `with a limit of 1, ${opened.length} channels were open after a restart`);
+        closedElsewhere.add(opened[0]!);
+        await open();
+        must(opened.length === 2, "a channel that was closed elsewhere still counted");
+        return "the second channel is refused after a restart, and allowed once the first one is closed";
+      } finally {
+        restore();
+      }
     },
   },
   {
@@ -2996,6 +3067,58 @@ export const localChecks: Array<Check<Code>> = [
     },
   },
   {
+    id: "C21",
+    area: "CLI",
+    title: "The key of a Mainnet account is never saved",
+    seenIn: "0.1.18",
+    bug: "`inferenx open` wrote the secret key of the account that paid the deposit to the session file, also on Mainnet",
+    run: async (code) => {
+      const open = async (network: string, factory: string, asset: string) => {
+        const dir = mkdtempSync(join(tmpdir(), "ifx-open-"));
+        const secret = Keypair.random().secret();
+        const client = {
+          getHealth: async () => ({ network, channelFactoryContract: factory, defaultAssetContract: asset, gatewayRecipientPublicKey: Keypair.random().publicKey() }),
+          openChannel: async (params: any) => {
+            const opened = { channelId: CHANNEL_ID, commitmentKeypair: Keypair.random(), contractUrl: "https://example.org", explorerUrl: "https://example.org" };
+            await params.onOpened(opened);
+            return opened;
+          },
+        };
+        const { error, stdout } = await cli(code, ["open", "--network", network, "--deposit", "1", "--session", join(dir, "session.json")], client, {
+          INFERENX_FUNDER_SECRET: secret, INFERENX_CONFIG_DIR: dir, CHANNEL_FACTORY_CONTRACT: undefined,
+        });
+        if (error) throw new Error(error);
+        return { saved: readFileSync(join(dir, "session.json"), "utf8").includes(secret), stdout };
+      };
+      const [factory] = code.shared.TRUSTED_CHANNEL_FACTORIES.mainnet;
+      const mainnet = await open("mainnet", factory!, code.shared.MAINNET_STABLECOINS[0]!.contractId);
+      must(!mainnet.saved, "the session file holds the key of the Mainnet account");
+      must(/INFERENX_FUNDER_SECRET/.test(mainnet.stdout), "nobody says that the key is needed again");
+      must((await open("testnet", FACTORY_ID, ASSET_ID)).saved, "the key of a Testnet account was not saved");
+      return "not saved on Mainnet, and the command says so; saved on Testnet";
+    },
+  },
+  {
+    id: "C22",
+    area: "CLI",
+    title: "inferenx image does not write through a link",
+    seenIn: "0.1.18",
+    bug: "a link named like the picture, for example in a downloaded folder, made the command overwrite the file behind it",
+    run: async (code) => {
+      const h = await local(code);
+      const dir = mkdtempSync(join(tmpdir(), "ifx-img-"));
+      const draw = (name: string) =>
+        cli(code, ["--network", "testnet", "image", "a lighthouse", "--out", join(dir, name), "--channel", CHANNEL_ID, "--commitment-secret", h.key.secret()], h.client);
+      writeFileSync(join(dir, "mine.txt"), "mine");
+      symlinkSync(join(dir, "mine.txt"), join(dir, "linked.png"));
+      const { error } = await draw("linked.png");
+      must(readFileSync(join(dir, "mine.txt"), "utf8") === "mine", "the file behind the link was overwritten");
+      must(error && (await h.status()).billed === 0n, `refused only after paying: ${error}`);
+      must(!(await draw("new.png")).error && existsSync(join(dir, "new.png")), "an ordinary file was refused");
+      return "refused before anything was paid; an ordinary file is written";
+    },
+  },
+  {
     id: "S21",
     area: "SDK",
     title: "No signed request follows a redirect to another server",
@@ -3040,6 +3163,130 @@ export const localChecks: Array<Check<Code>> = [
       }
       must(followed.length === 0, `another server got the signed request for ${followed.join(", ")}`);
       return "chat, images, commit, settle and close stop at a redirect";
+    },
+  },
+  {
+    id: "S22",
+    area: "Payments",
+    title: "Checkout checks a receipt against the key that the caller names",
+    seenIn: "0.1.18",
+    bug: "after a 402, checkout ignored expectedGatewayPublicKey and trusted the key in the gateway's own answer",
+    run: async (code) => {
+      const answering = Keypair.random();
+      const channelKey = Keypair.random();
+      const receipt = code.shared.signReceipt(
+        { requestId: "r1", channelId: CHANNEL_ID, model: MODEL, promptTokens: 1, completionTokens: 1, costUnits: "10", cumulativeCommittedUnits: "10", timestamp: new Date().toISOString() },
+        answering,
+      );
+      const buy = async (expectedGatewayPublicKey?: string) => {
+        let asked = 0;
+        const result = await code.sdk.executeStellarCheckout({
+          url: `https://shop.example${CHAT}`, network: "testnet", method: "POST", body: "{}", channelId: CHANNEL_ID, commitmentKeypair: channelKey, expectedGatewayPublicKey,
+          fetchImpl: async (url: unknown) => {
+            if (!String(url).endsWith(CHAT)) return Response.json({ gatewayRecipientPublicKey: answering.publicKey(), data: [] });
+            asked += 1;
+            return asked === 1
+              ? new Response("", { status: 402, headers: { "www-authenticate": `Payment method="stellar", intent="channel", network="testnet", recipient="${answering.publicKey()}", asset="${ASSET_ID}", factory="${FACTORY_ID}", amount="10"` } })
+              : new Response(`event: mpp_receipt\ndata: ${JSON.stringify(receipt)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+          },
+        } as never);
+        if (!result.receipt) throw new Error("no receipt arrived");
+        return result.receiptVerified;
+      };
+      must(!(await buy(Keypair.random().publicKey())), "a receipt with another key than the one named counted as verified");
+      must(await buy(answering.publicKey()), "a receipt with the named key did not count");
+      must(await buy(), "without a named key, the seller's own key did not count");
+      return "another key is not accepted; the named key is, and without one the key that is paid";
+    },
+  },
+  {
+    id: "S23",
+    area: "SDK",
+    title: "The deposit goes to the new channel, in whatever order the node lists the calls",
+    seenIn: "0.1.18",
+    bug: "the recipient was compared only if the node listed the new channel before the transfer",
+    run: async (code) => {
+      const funder = Keypair.random().publicKey();
+      const call = (contract: string, fn: string, ...args: xdr.ScVal[]) => (new Contract(contract).call(fn, ...args) as any).body.invokeHostFunctionOp.hostFunction;
+      const address = (id: string) => nativeToScVal(id, { type: "address" });
+      const units = nativeToScVal(10_000_000n, { type: "i128" });
+      const key = nativeToScVal(Buffer.alloc(32, 7), { type: "bytes" });
+      const open = call(FACTORY_ID, "open", key, address(ASSET_ID), address(funder), key, address(Keypair.random().publicKey()), units, nativeToScVal(10, { type: "u32" }));
+      const node = (fn: any, subInvocations: unknown[] = []) =>
+        new xdr.SorobanAuthorizedInvocation({ function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(fn.invokeContract), subInvocations } as never);
+      const created = node(call(CHANNEL_ID, "__constructor"));
+      const pay = (to: string) => node(call(ASSET_ID, "transfer", address(funder), address(to), units));
+      const check = (...calls: unknown[]) => {
+        try {
+          code.sdk.verifyEoaSimulationAuthAndFee({
+            rawAuthEntries: [new xdr.SorobanAuthorizationEntry({ credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(), rootInvocation: node(open, calls) })],
+            expectedHostFunction: open,
+            minResourceFee: "100000",
+          });
+          return "";
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      };
+      const stranger = Keypair.random().publicKey();
+      must(!check(created, pay(CHANNEL_ID)) && !check(pay(CHANNEL_ID), created), `a correct deposit was refused: ${check(pay(CHANNEL_ID), created)}`);
+      must(check(created, pay(stranger)), "a deposit to a stranger passed");
+      must(check(pay(stranger), created), "a deposit to a stranger passed, because the node listed it first");
+      return "a deposit to anyone else is refused in both orders";
+    },
+  },
+  {
+    id: "S24",
+    area: "SDK",
+    title: "The record of a close stays in its folder",
+    seenIn: "0.1.18",
+    bug: "createFilePayoutLog used any text as a file name, so a made-up channel ID could name a file in another folder",
+    run: async (code) => {
+      const dir = mkdtempSync(join(tmpdir(), "ifx-log-"));
+      const log = code.sdk.createFilePayoutLog(join(dir, "closing"));
+      const record = { agreedUnits: 1n, signedUnits: 2n };
+      try {
+        log.save("../elsewhere", record);
+      } catch {
+        // Refused, as it should be.
+      }
+      must(!existsSync(join(dir, "elsewhere.closing.json")), "a file was written outside the folder");
+      log.save(CHANNEL_ID, record);
+      must(log.load(CHANNEL_ID)?.signedUnits === 2n, "a real channel was refused");
+      return "a made-up channel ID is refused; a real one is saved and read";
+    },
+  },
+  {
+    id: "S25",
+    area: "SDK",
+    title: "Signed requests go over plain http only on this computer and the local network",
+    seenIn: "0.1.18",
+    bug: "the SDK, the CLI and checkout accepted any http:// address, so that signatures, prompts and answers could cross the internet unencrypted",
+    run: async (code) => {
+      const accepts = async (url: string) => {
+        const refusals = [
+          await Promise.resolve().then(() => new code.sdk.InferenxClient({ gatewayUrl: url, network: "testnet" })).then(() => "", (err: Error) => err.message),
+          await Promise.resolve().then(() => code.sdk.createInferenxAgentPlugin({ gatewayUrl: url, network: "testnet" })).then(() => "", (err: Error) => err.message),
+          await code.sdk.executeStellarCheckout({ url: `${url}/item`, network: "testnet", dryRun: true, fetchImpl: async () => new Response("ok") } as never).then(() => "", (err: Error) => err.message),
+          (await cli(code, ["models", "--network", "testnet", "--gateway", url], undefined, { INFERENX_CONFIG_DIR: mkdtempSync(join(tmpdir(), "ifx-url-")) })).error ?? "",
+        ].map((message) => /is not encrypted/.test(message));
+        if (new Set(refusals).size > 1) throw new Violation(`${url}: some ways in refuse it, and others do not (${refusals.join(", ")})`);
+        return !refusals[0];
+      };
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async () => Response.json({ data: [] })) as typeof fetch;
+      try {
+        // The last ones only look local.
+        for (const url of ["http://gateway.example.com", "http://8.8.8.8:8787", "http://172.32.0.1", "http://[2001:db8::1]", "http://10.0.0.1.example.com", "http://localhost.example.com", "http://10.0.0.1@example.com", "http://134744072", "http://[::ffff:8.8.8.8]"]) {
+          must(!(await accepts(url)), `${url} was accepted`);
+        }
+        for (const url of ["https://gateway.example.com", "http://localhost:8787", "http://127.0.0.1:8787", "http://[::1]:8787", "http://192.168.1.20:8787", "http://10.0.0.5", "http://172.16.4.2", "http://[fd12:3456::1]", "http://nas.local", "http://gateway:8787"]) {
+          must(await accepts(url), `${url} was refused`);
+        }
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+      return "9 addresses on the internet refused, 9 local ones and https:// accepted, by the SDK, the plugin, checkout and the CLI";
     },
   },
   {
@@ -3121,6 +3368,25 @@ print(json.dumps(seen))
     },
   },
   {
+    id: "A06",
+    area: "CI",
+    title: "No input of the action can set another option",
+    seenIn: "0.1.18",
+    bug: "a model or network that starts with two dashes was read as an option of its own, such as another gateway",
+    run: async (code) => {
+      if (process.platform === "win32") throw new Inconclusive("needs bash");
+      const value = "--gateway=https://evil.example";
+      for (const input of ["INFERENX_MODEL", "INFERENX_MAX_TOKENS", "INFERENX_NETWORK", "INFERENX_CHANNEL_ID"]) {
+        const { output, log } = runReviewAction(code, { INFERENX_MODE: "chat", INFERENX_PROMPT: "Hi", INFERENX_COMMITMENT_SECRET: "not-a-real-secret", [input]: value });
+        const args = output.split("\n");
+        must(output.includes(value), `${input} did not reach the CLI: ${log}`);
+        const { flags } = code.cli.parseArgv(args.slice(args.indexOf("chat"), args.indexOf("")));
+        must(!("gateway" in flags), `${input} chose the gateway`);
+      }
+      return "4 inputs stayed values";
+    },
+  },
+  {
     id: "W01",
     area: "Website",
     title: "No command on the setup page holds a key",
@@ -3145,6 +3411,77 @@ print(json.dumps(seen))
         }
       }
       return `${commands} commands, none with a key; the proxy makes up its own`;
+    },
+  },
+  {
+    id: "W02",
+    area: "Website",
+    title: "The website's signed requests go to the chosen gateway only",
+    seenIn: "0.1.18",
+    bug: "the browser followed a redirect and handed the signed request to another server",
+    run: async (code) => {
+      let reached = 0;
+      const elsewhere = createServer((_req, res) => {
+        reached += 1;
+        res.setHeader("content-type", "application/json").end("{}");
+      });
+      const channelId = stellar.StrKey.encodeContract(Buffer.alloc(32, 7));
+      const gateway = createServer((req, res) => {
+        if (req.method === "POST") return void res.writeHead(307, { location: `http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}/` }).end();
+        res.setHeader("content-type", "application/json").end(
+          JSON.stringify({ channelId, network: "testnet", status: "OPEN", billedUnits: "0", withdrawnUnits: "0", latestCommittedUnits: "0", latestSignatureHex: null }),
+        );
+      });
+      const saved = new Map<string, string>();
+      const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value) } });
+      try {
+        for (const server of [elsewhere, gateway]) await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+        const web = (await import(pathToFileURL(join(code.root, "packages/web/src/lib/gateway.ts")).href)) as typeof import("../../../packages/web/src/lib/gateway.js");
+        await web.postChannelAction(channelId, "close", `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`, stellar.Keypair.random().secret()).catch(() => undefined);
+      } finally {
+        elsewhere.close();
+        gateway.close();
+        if (before) Object.defineProperty(globalThis, "localStorage", before);
+        else delete (globalThis as { localStorage?: unknown }).localStorage;
+      }
+      must(reached === 0, "the signed request to close a channel reached another server");
+      // The pages send theirs from React components, so those are read instead of run.
+      let sent = 0;
+      for (const file of ["lib/gateway.ts", "pages/app/PlaygroundPage.tsx"]) {
+        for (const [, next] of readFileSync(join(code.root, "packages/web/src", file), "utf8").matchAll(/method: "POST",\n(?! *path) *(redirect: "error")?/g)) {
+          sent += 1;
+          must(next, `${file} sends a request that follows redirects`);
+        }
+      }
+      if (sent < 8) throw new Error(`only ${sent} requests were found`);
+      return `${sent} requests, none follows a redirect`;
+    },
+  },
+  {
+    id: "W03",
+    area: "Website",
+    title: "An agent wallet approves only contracts that Inferenx knows",
+    seenIn: "0.1.18",
+    bug: "the new wallet was set up to trust whatever contract and asset the gateway named",
+    run: async (code) => {
+      const web = (await import(pathToFileURL(join(code.root, "packages/web/src/lib/gateway.ts")).href)) as typeof import("../../../packages/web/src/lib/gateway.js");
+      const owner = stellar.Keypair.random();
+      const unknown = stellar.StrKey.encodeContract(Buffer.alloc(32, 7));
+      const usdc = "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75";
+      // Nothing can be sent from here, so creating a wallet always ends in an error; the question is which.
+      const refusal = (factory: string, token: string) =>
+        web
+          .createAgentWalletInBrowser({
+            network: "mainnet", gatewayUrl: "https://gateway.example", ownerPublicKey: owner.publicKey(), ownerSecret: owner.secret(),
+            dailyBudgetUnits: 1n, maxTxAmountUnits: 1n, approvedMerchants: [owner.publicKey()], approvedFactories: [factory], approvedTokens: [token],
+          })
+          .then(() => "", (err: Error) => err.message);
+      const refused = /Nothing was sent\. Check the gateway URL/;
+      must(refused.test(await refusal(unknown, usdc)), "a wallet that trusts an unknown channel contract was being prepared");
+      must(refused.test(await refusal(web.VERIFIED_MAINNET_FACTORY, unknown)), "a wallet that trusts an unknown asset was being prepared");
+      must(!refused.test(await refusal(web.VERIFIED_MAINNET_FACTORY, usdc)), "the known contracts were refused");
+      return "an unknown contract and an unknown asset were refused, the known ones were not";
     },
   },
 ];

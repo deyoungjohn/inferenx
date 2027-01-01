@@ -17,7 +17,7 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Keypair } from "@stellar/stellar-sdk";
-import { runAgentCommand } from "./agent.js";
+import { assertNotSymlinkPath, runAgentCommand } from "./agent.js";
 import { runCheckoutCommand } from "./checkout-cmd.js";
 import {
   colorPerStream,
@@ -513,7 +513,8 @@ export async function runCli(
 
     const skipRegister = Boolean(flags["no-register"]);
     const sponsored = Boolean(flags.sponsored);
-    const channelSession = { gatewayUrl, network, assetCode, funderSecret };
+    // The key of a Mainnet account is never written to the session file.
+    const channelSession = { gatewayUrl, network, assetCode, ...(network === "testnet" ? { funderSecret } : {}) };
     const opened = await client
       .openChannel({
         factoryContractId,
@@ -553,6 +554,9 @@ export async function runCli(
       field("Gas Mode:", `Fee-Bumped by Gateway (0 XLM spent by agent; fee=${opened.feeChargedUnits ?? "auto"} stroops)`);
     }
     field("Session:", out.id(sessionPath));
+    if (network === "mainnet") {
+      io.stdout("The key of your account is not saved. To top up, or to take the deposit back without the gateway, set INFERENX_FUNDER_SECRET again.\n");
+    }
     return 0;
   }
 
@@ -761,6 +765,7 @@ export async function runCli(
     const aspectRatio = getStringFlag(flags, "aspect-ratio");
     const resolution = getStringFlag(flags, "resolution");
     const outPath = getStringFlag(flags, "out", "inferenx-output.png")!;
+    assertNotSymlinkPath(outPath);
 
     progress(`Generating image with ${model} over MPP channel ${channelId}...`);
     const result = await client.generateImage({
@@ -843,7 +848,7 @@ export async function runCli(
   if (command === "dispute") {
     const funderSecret = readSecretFlagOrFile(flags, "funder-secret", "funder-secret-file", "INFERENX_FUNDER_SECRET", saved?.funderSecret ?? "", io.stderr);
     if (!funderSecret) {
-      throw new Error("Missing funder secret for unilateral dispute resolution.");
+      throw new Error("Missing the key of the account that paid the deposit. Set INFERENX_FUNDER_SECRET or pass --funder-secret-file.");
     }
     const funderKeypair = Keypair.fromSecret(funderSecret);
 
@@ -879,7 +884,7 @@ export async function runCli(
   if (command === "refund") {
     const funderSecret = readSecretFlagOrFile(flags, "funder-secret", "funder-secret-file", "INFERENX_FUNDER_SECRET", saved?.funderSecret ?? "", io.stderr);
     if (!funderSecret) {
-      throw new Error("Missing funder secret for unilateral refund.");
+      throw new Error("Missing the key of the account that paid the deposit. Set INFERENX_FUNDER_SECRET or pass --funder-secret-file.");
     }
     const funderKeypair = Keypair.fromSecret(funderSecret);
     const refundRes = await client.refundChannel({ channelId, funderKeypair });

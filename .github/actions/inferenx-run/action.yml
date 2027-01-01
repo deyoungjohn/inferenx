@@ -155,15 +155,16 @@ runs:
         if [[ "$PROMPT_TEXT" == [-‐‑‒–—―−]* ]]; then PROMPT_TEXT=" $PROMPT_TEXT"; fi
 
         # Never pass commitment secrets on argv; CLI reads INFERENX_AGENT_TOKEN / INFERENX_COMMITMENT_SECRET from env
-        ARGS=(chat "$PROMPT_TEXT" --model "$INFERENX_MODEL" --max-tokens "$INFERENX_MAX_TOKENS" --max-cost-units "$MAX_COST_UNITS")
+        # With "=", a value that starts with a dash stays a value and cannot become an option of its own.
+        ARGS=(chat "$PROMPT_TEXT" "--model=$INFERENX_MODEL" "--max-tokens=$INFERENX_MAX_TOKENS" "--max-cost-units=$MAX_COST_UNITS")
         if [ -n "${INFERENX_GATEWAY_URL:-}" ]; then
-          ARGS+=(--gateway "$INFERENX_GATEWAY_URL")
+          ARGS+=("--gateway=$INFERENX_GATEWAY_URL")
         fi
         if [ -n "${INFERENX_NETWORK:-}" ]; then
-          ARGS+=(--network "$INFERENX_NETWORK")
+          ARGS+=("--network=$INFERENX_NETWORK")
         fi
         if [ -n "${INFERENX_CHANNEL_ID:-}" ]; then
-          ARGS+=(--channel "$INFERENX_CHANNEL_ID")
+          ARGS+=("--channel=$INFERENX_CHANNEL_ID")
         fi
 
         # Never execute code from the checked-out pull request. npx obeys an .npmrc and a node_modules

@@ -21,7 +21,12 @@ export function SettingsPage() {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    setGatewayUrl(urlInput, activeNetwork);
+    try {
+      setGatewayUrl(urlInput, activeNetwork);
+    } catch (err) {
+      toasts.fail("The gateway URL was not saved.", err instanceof Error ? err.message : undefined);
+      return;
+    }
     await refreshHealth();
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);

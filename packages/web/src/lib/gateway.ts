@@ -15,6 +15,7 @@ import {
 
 import { MAINNET_STABLECOINS, TESTNET_ASSETS } from "@inferenx/shared/assets";
 import { MAX_REFUND_WAITING_PERIOD_LEDGERS, TRUSTED_CHANNEL_FACTORIES, buildCommitmentPayload } from "@inferenx/shared/commitment";
+import { isSecureOrLocalUrl } from "@inferenx/shared/gateway-url";
 import { decodePayoutRecord, encodePayoutRecord, planPayout, type PayoutLog } from "@inferenx/shared/payout";
 import { verifyEoaSimulationAuthAndFee } from "@inferenx/shared/simulation-auth";
 
@@ -230,7 +231,7 @@ export const VERIFIED_TESTNET_TXS: RecentTx[] = [
 function sanitizeHttpUrl(raw: string): string | null {
   try {
     const parsed = new URL(raw.trim());
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (!isSecureOrLocalUrl(parsed.toString())) return null;
     return parsed.toString().replace(/\/+$/, "");
   } catch {
     return null;
@@ -302,7 +303,7 @@ export function getGatewayUrl(network: NetworkMode = getActiveNetwork()): string
 export function setGatewayUrl(url: string, network: NetworkMode = getActiveNetwork()): void {
   const clean = sanitizeHttpUrl(url);
   if (!clean) {
-    throw new Error("Gateway URL must start with http:// or https://");
+    throw new Error("A gateway on the internet needs an address that starts with https://. Plain http:// works only on this computer and on your local network.");
   }
   localStorage.setItem(gatewayUrlKeyFor(network), clean);
 }
@@ -587,6 +588,7 @@ export async function postChannelAction(
     });
     const res = await fetch(`${baseUrl}${path}`, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         ...(await buildBrowserAuthHeaders({ method: "POST", path, channelId, commitmentSecret, body })),
@@ -624,12 +626,8 @@ export async function retryNewAccount<T>(network: string, run: () => Promise<T>,
 
 const isLocal = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(url);
 
-/** What a gateway says about itself decides where the deposit goes, so it is compared with what this site knows. */
-function assertSafeToOpen(p: { network: NetworkMode; gatewayUrl: string; factory: string; asset: string; assetCode?: string; waitLedgers: number }): void {
-  const longest = MAX_REFUND_WAITING_PERIOD_LEDGERS[p.network];
-  if (!(p.waitLedgers >= 1 && p.waitLedgers <= longest)) {
-    throw new Error("This gateway wants to lock the deposit for too long if it stops answering. Nothing was sent. Check the gateway URL in Settings.");
-  }
+/** What a gateway says about itself decides where the money goes, so it is compared with what this site knows. */
+function assertKnownContracts(p: { network: NetworkMode; gatewayUrl: string; factory: string; asset: string; assetCode?: string }): void {
   // Someone testing their own contracts runs the gateway on this computer.
   if (p.network === "testnet" && isLocal(p.gatewayUrl)) return;
   if (!TRUSTED_CHANNEL_FACTORIES[p.network].has(p.factory)) {
@@ -640,6 +638,14 @@ function assertSafeToOpen(p: { network: NetworkMode; gatewayUrl: string; factory
   if (!asset || (p.assetCode && same(p.assetCode) !== same(asset.code))) {
     throw new Error("This gateway gave a wrong address for the asset. Nothing was sent. Check the gateway URL in Settings.");
   }
+}
+
+function assertSafeToOpen(p: { network: NetworkMode; gatewayUrl: string; factory: string; asset: string; assetCode?: string; waitLedgers: number }): void {
+  const longest = MAX_REFUND_WAITING_PERIOD_LEDGERS[p.network];
+  if (!(p.waitLedgers >= 1 && p.waitLedgers <= longest)) {
+    throw new Error("This gateway wants to lock the deposit for too long if it stops answering. Nothing was sent. Check the gateway URL in Settings.");
+  }
+  assertKnownContracts(p);
 }
 
 /**
@@ -792,6 +798,7 @@ async function registerChannelInBrowser(
     try {
       const res = await fetch(`${gatewayUrl}/v1/channels/register`, {
         method: "POST",
+        redirect: "error",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
@@ -1175,6 +1182,9 @@ export async function createAgentWalletInBrowser(
   params: CreateAgentWalletBrowserParams,
 ): Promise<CreateAgentWalletBrowserResult> {
   const gatewayUrl = (params.gatewayUrl ?? getGatewayUrl(params.network)).replace(/\/+$/, "");
+  for (const factory of params.approvedFactories) {
+    for (const asset of params.approvedTokens) assertKnownContracts({ network: params.network, gatewayUrl, factory, asset });
+  }
   const rpcUrl = getChainRpcUrl(params.network);
   const fallbackRpcUrl = `${gatewayUrl}/v1/rpc`;
   const networkPassphrase = params.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;

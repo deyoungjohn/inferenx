@@ -141,12 +141,21 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
   const inUnits = (units: bigint) => `${formatBaseUnitsToDecimal(units)} (${units} units)`;
   /** What each channel holds, or will hold once a running transaction is through. */
   const deposits = new Map<string, bigint>();
-  const openedHere = new Set<string>();
   let opening = 0;
 
   const recovery = createRecovery({ client, gatewayUrl, network, secrets: channelSecrets });
+  /** Opened by this server and not closed yet, also before a restart. */
+  const openedHere = new Set(recovery.open());
   // A channel chosen in the settings comes first.
-  activeChannelId ||= recovery.latest() ?? "";
+  activeChannelId ||= recovery.open()[0] ?? "";
+  const dropClosedChannels = async () => {
+    for (const channelId of openedHere) {
+      const { status } = await client.getChannelStatus(channelId).catch(() => ({ status: "" }));
+      if (status !== "CLOSED") continue;
+      recovery.forget(channelId);
+      openedHere.delete(channelId);
+    }
+  };
 
   const handlers: InferenxMcpToolHandlers = {
     async listModels({ limit }) {
@@ -185,6 +194,8 @@ export function createInferenxMcpServer(options: InferenxMcpOptions = {}): {
           `Refused: refundWaitingPeriodLedgers may be at most ${longestWait}, because the deposit is locked for that long if the gateway does not answer. Nothing was sent.`,
         );
       }
+      // One that was opened earlier may have been closed elsewhere since.
+      if (openedHere.size + opening >= maxOpenChannels) await dropClosedChannels();
       if (openedHere.size + opening >= maxOpenChannels) {
         throw new Error(
           `Refused: this server may have ${maxOpenChannels} open channel${maxOpenChannels === 1 ? "" : "s"} at a time${openedHere.size > 0 ? ` (${[...openedHere].join(", ")})` : ""}. Close one first, or the owner can raise INFERENX_MAX_OPEN_CHANNELS. Nothing was sent.`,

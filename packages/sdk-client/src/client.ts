@@ -3,6 +3,7 @@ import {
   formatCostLimitNotice,
   MppCheckpointEventSchema,
   SignedMppReceiptSchema,
+  assertSecureOrLocalUrl,
   calculateTokenCostUnits,
   planPayout,
   signChannelAuthHeaders,
@@ -344,6 +345,7 @@ export class InferenxClient {
   }
 
   constructor(options: InferenxClientOptions) {
+    assertSecureOrLocalUrl(options.gatewayUrl);
     this.gatewayUrl = options.gatewayUrl.replace(/\/+$/, "");
     const network: L1Network = options.network ?? "testnet";
     this.net = {

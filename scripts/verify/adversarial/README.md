@@ -6,8 +6,8 @@ We tested Inferenx hard from 26 to 28 December and fixed what broke. This suite 
 git clone https://github.com/deyoungjohn/inferenx && cd inferenx
 corepack enable && pnpm install
 
-pnpm adversarial                # 99 local checks: 1 minute, no network, no money
-pnpm adversarial --before       # the same checks on the old code, where 94 bugs show up
+pnpm adversarial                # 110 local checks: 1 minute, no network, no money
+pnpm adversarial --before       # the same checks on the old code, where 105 bugs show up
 pnpm adversarial --testnet      # plus 17 live checks; funds itself, about 5 minutes
 ```
 

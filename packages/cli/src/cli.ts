@@ -71,6 +71,8 @@ function commandFirst(argv: string[]): string[] {
   return [...args.slice(end), ...args.slice(0, end)];
 }
 
+const assetName = (code: unknown): string => (/^(native|xlm)$/i.test(String(code)) ? "XLM" : sanitizeTerminalText(String(code ?? "")));
+
 export function parseArgv(argv: string[]): ParsedFlags {
   const normalized = commandFirst(argv);
   const [command = "help", ...rest] = normalized;
@@ -341,14 +343,17 @@ export async function runCli(
   }
   const network: L1Network = networkRaw;
 
-  const defaultHostedGateway =
-    network === "mainnet"
-      ? "https://api.inferenx.incepture.dev"
-      : "https://testnet-api.inferenx.incepture.dev";
-  const gatewayUrl =
-    getStringFlag(flags, "gateway") ??
-    saved?.gatewayUrl ??
-    (process.env.INFERENX_GATEWAY_URL?.trim() || defaultHostedGateway);
+  const hosted = { mainnet: "https://api.inferenx.incepture.dev", testnet: "https://testnet-api.inferenx.incepture.dev" };
+  let namedGateway = saved?.gatewayUrl ?? process.env.INFERENX_GATEWAY_URL?.trim();
+  // A setting left over from the other network must not win over the network that was asked for.
+  const otherNetwork: L1Network = network === "mainnet" ? "testnet" : "mainnet";
+  if ((explicitNet || saved?.network) && namedGateway?.replace(/\/+$/, "") === hosted[otherNetwork]) {
+    if (!getStringFlag(flags, "gateway")) {
+      io.stderr(`The gateway in your settings is for ${otherNetwork === "mainnet" ? "Mainnet" : "Testnet"}, so this uses ${hosted[network]}\n`);
+    }
+    namedGateway = undefined;
+  }
+  const gatewayUrl = getStringFlag(flags, "gateway") ?? (namedGateway || hosted[network]);
 
   const envNetworkRaw = process.env.CHAIN_NETWORK?.trim().toLowerCase();
   const envPassphrase = process.env.CHAIN_NETWORK_PASSPHRASE ?? "";
@@ -732,7 +737,7 @@ export async function runCli(
       const dec = formatBaseUnitsToDecimal(BigInt(costUnits));
       const verified = `verified=${result.receiptVerified}`;
       io.stderr(
-        `${err.magenta("[mpp_receipt]")} ${err.label(`model=${used} tokens=${promptTokens}+${completionTokens}`)} ${err.value(`cost=${costUnits} units (${dec})`)} ${result.receiptVerified ? err.okBold(verified) : err.err(verified)}\n`,
+        `${err.magenta("[mpp_receipt]")} ${err.label(`model=${used} tokens=${promptTokens}+${completionTokens}`)} ${err.value(`cost=${dec}${saved?.assetCode ? ` ${assetName(saved.assetCode)}` : ""} (${costUnits} units)`)} ${result.receiptVerified ? err.okBold(verified) : err.err(verified)}\n`,
       );
       if (checkpoints > 0) {
         io.stderr(`${err.label("You pay the cost on the receipt. Checkpoints sign a little ahead of it, for everything on the channel.")}\n`);
@@ -836,12 +841,17 @@ export async function runCli(
     const commitmentSecret = readSecretFlagOrFile(flags, "commitment-secret", "commitment-secret-file", "INFERENX_COMMITMENT_SECRET", saved?.commitmentSecret ?? "", io.stderr);
     const kp = commitmentSecret ? Keypair.fromSecret(commitmentSecret) : undefined;
     const res = (await client.closeChannel(channelId, kp, { maxShortfallUnits: unitsOption(flags, "max-shortfall-units") })) as Record<string, unknown>;
-    if (res.alreadyClosed) {
-      done(`Channel ${channelId} is already closed.`);
-      return 0;
+    done(res.alreadyClosed ? `Channel ${channelId} is already closed.` : "Channel closed:");
+    // The channel is closed either way, so a failed read only leaves out the amounts.
+    const end = await client.getChannelStatus(channelId).catch(() => null);
+    if (end?.status === "CLOSED") {
+      const paid = BigInt(String(end.withdrawnUnits ?? "0"));
+      const deposited = BigInt(String(end.depositedUnits ?? "0"));
+      const asset = assetName(end.assetCode ?? saved?.assetCode);
+      field("Paid:", `${formatBaseUnitsToDecimal(paid)} ${asset}`);
+      if (deposited >= paid) field("Returned:", `${formatBaseUnitsToDecimal(deposited - paid)} ${asset}`);
     }
-    done("Cooperative close confirmed:");
-    field("Tx:", out.url(String(res.explorerUrl ?? res.txHash ?? "ok")));
+    if (!res.alreadyClosed) field("Tx:", out.url(String(res.explorerUrl ?? res.txHash ?? "ok")));
     return 0;
   }
 

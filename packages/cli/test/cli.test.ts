@@ -10,7 +10,7 @@ import {
 } from "@inferenx/gateway";
 import { InferenxClient } from "@inferenx/sdk-client";
 import { Keypair } from "@stellar/stellar-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseArgv, runCli } from "../src/cli.js";
 import { saveSession } from "../src/session.js";
 
@@ -151,6 +151,31 @@ describe("@inferenx/cli", () => {
       expect(out).toContain("https://stellar.expert/explorer/testnet/tx/b");
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the network that was asked for, not a gateway left over from the other one", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: unknown) => {
+      asked.push(new URL(String(url)).host);
+      return Response.json({ data: [] });
+    });
+    vi.stubEnv("INFERENX_GATEWAY_URL", "https://api.inferenx.incepture.dev/");
+    const dir = mkdtempSync(join(tmpdir(), "ifx-net-"));
+    const session = join(dir, "session.json");
+    const io = { stdout: () => {}, stderr: () => {} };
+    try {
+      await runCli(["models", "--network", "testnet", "--session", session], io);
+      expect(new Set(asked)).toEqual(new Set(["testnet-api.inferenx.incepture.dev"]));
+      asked.length = 0;
+      await runCli(["models", "--network", "mainnet", "--session", session], io);
+      vi.stubEnv("INFERENX_GATEWAY_URL", "http://127.0.0.1:8787");
+      await runCli(["models", "--network", "testnet", "--session", session], io);
+      expect(new Set(asked)).toEqual(new Set(["api.inferenx.incepture.dev", "127.0.0.1:8787"]));
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

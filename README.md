@@ -25,7 +25,7 @@
 
 Steps 2 to 4 run on Testnet with a free model. The picture above shows the same page on Mainnet.
 
-From a terminal, without a clone:
+From a terminal, without a clone. It needs Node.js 22.12 or later (`node --version` shows yours):
 
 ```bash
 npx -y @inferenx/cli open --faucet --network testnet     # creates and funds an account, deposits 1 XLM
@@ -37,7 +37,7 @@ npx -y @inferenx/cli close                               # pays the bill, return
 
 It needs Node.js 22.12 or later and git, and no account, key or money. On Testnet it funds itself.
 
-Paste this and see results in about 2 minutes: one agent that works and pays on Testnet, then every bug we ever fixed, repeated.
+Paste this and see results in 2 to 3 minutes, downloads included: one agent that works and pays on Testnet, then every bug we ever fixed, repeated.
 
 ```bash
 git clone https://github.com/deyoungjohn/inferenx.git

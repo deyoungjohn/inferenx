@@ -219,7 +219,7 @@ export function StartPage() {
                 Paste this into Claude Code, Codex, Cursor or another agent that can run commands.{" "}
                 {testnet
                   ? "It opens a free channel by itself. The prompt holds no keys."
-                  : "The prompt holds no keys. First give the CLI your Mainnet channel, with the command under “Do it myself”, Terminal."}
+                  : "The prompt holds no keys. First give the CLI your Mainnet channel, with the steps under “Do it myself”, Terminal."}
               </p>
               <CodeBlock title={`Prompt: ${selected.label}`} code={buildPrompt(method, activeNetwork)} wrap />
             </div>

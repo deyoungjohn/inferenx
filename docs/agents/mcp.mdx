@@ -7,14 +7,18 @@ icon: plug
 
 ## With a channel you already have
 
-Open one on the [setup page](https://inferenx.incepture.dev/app/start), which fills in these values. Or run `npx -y @inferenx/cli open --faucet --network testnet` and take them from the session file it names.
+Open one on the [setup page](https://inferenx.incepture.dev/app/start), which fills in these values. Or run `npx -y @inferenx/cli open --faucet --network testnet` and take them from the session file it names. For the two commands below, first paste the channel's key (`S...`) into a hidden prompt, so that it stays out of your shell's history:
+
+```bash Terminal
+read -rs INFERENX_COMMITMENT_SECRET && export INFERENX_COMMITMENT_SECRET
+```
 
 <CodeGroup>
 ```bash Claude Code
 claude mcp add \
   --env CHAIN_NETWORK=testnet \
   --env INFERENX_CHANNEL_ID=C... \
-  --env INFERENX_COMMITMENT_SECRET=S... \
+  --env INFERENX_COMMITMENT_SECRET="$INFERENX_COMMITMENT_SECRET" \
   --transport stdio inferenx -- npx -y @inferenx/mcp-server
 ```
 
@@ -22,7 +26,7 @@ claude mcp add \
 codex mcp add inferenx \
   --env CHAIN_NETWORK=testnet \
   --env INFERENX_CHANNEL_ID=C... \
-  --env INFERENX_COMMITMENT_SECRET=S... \
+  --env INFERENX_COMMITMENT_SECRET="$INFERENX_COMMITMENT_SECRET" \
   -- npx -y @inferenx/mcp-server
 ```
 

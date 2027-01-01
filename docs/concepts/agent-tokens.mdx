@@ -8,7 +8,13 @@ An agent token is one line of text that starts with `ifx_tok_v1.`. It holds the 
 
 ```bash Terminal
 npx -y @inferenx/cli export-token
-npx -y @inferenx/cli import-token ifx_tok_v1...
+```
+
+On the other computer, paste it into a hidden prompt, so that it stays out of the shell's history:
+
+```bash Terminal
+read -rs INFERENX_AGENT_TOKEN && export INFERENX_AGENT_TOKEN
+npx -y @inferenx/cli import-token
 ```
 
 The CLI, the Python package, the GitHub Action and the ready-made agent also read it from `INFERENX_AGENT_TOKEN`. In the web app, copy it under **Channels**.

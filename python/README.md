@@ -68,16 +68,18 @@ Pass the same `httpx.Client(transport=InferenxTransport(...))` into `ChatOpenAI(
 CrewAI does not accept a custom HTTP client, so run the local proxy and point it there:
 
 ```bash
-npx -y @inferenx/cli proxy --port 4020 --api-key my-local-key
+npx -y @inferenx/cli proxy --port 4020   # prints OPENAI_BASE_URL and OPENAI_API_KEY to set
 ```
 
 ```python
+import os
+
 from crewai import LLM
 
 llm = LLM(
     model="nvidia/nemotron-3.5-super-vl:free",
     provider="openai",
     base_url="http://127.0.0.1:4020/v1",
-    api_key="my-local-key",
+    api_key=os.environ["OPENAI_API_KEY"],
 )
 ```

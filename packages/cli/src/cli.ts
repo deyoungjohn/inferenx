@@ -1,3 +1,4 @@
+import { chooseFactory } from "./factory.js";
 import { assertKnownOptions, assertNotAnOption, unitsOption } from "./options.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -480,11 +481,7 @@ export async function runCli(
       defaultAssetContract?: string;
       gatewayRecipientPublicKey?: string;
     };
-    const factoryContractId =
-      getStringFlag(flags, "factory") ??
-      health.channelFactoryContract ??
-      process.env.CHANNEL_FACTORY_CONTRACT ??
-      "";
+    const factoryContractId = chooseFactory(network, health.channelFactoryContract, getStringFlag(flags, "factory"));
     const rawAssetCode = getStringFlag(flags, "asset", network === "mainnet" ? "USDC" : "XLM")!;
     const assetCode =
       rawAssetCode.toUpperCase() === "NATIVE" || rawAssetCode.toUpperCase() === "XLM"
@@ -774,6 +771,7 @@ export async function runCli(
       n,
       aspectRatio,
       resolution,
+      maxCostUnitsPerRequest: unitsOption(flags, "max-cost-units"),
     });
 
     const first = result.data[0];

@@ -24,7 +24,7 @@ Tools: `inferenx_list_models`, `inferenx_open_channel`, `inferenx_chat`, `infere
 | `CHAIN_NETWORK` | `testnet` (default) or `mainnet`. Testnet accepts only free models. |
 | `INFERENX_FUNDER_SECRET` | Account that opens and tops up channels. |
 | `INFERENX_CHANNEL_ID`, `INFERENX_COMMITMENT_SECRET` | Use a channel that is already open. |
-| `INFERENX_MAX_COST_UNITS` | Most each request may cost (10000000 units = 1 USDC or 1 XLM). |
+| `INFERENX_MAX_COST_UNITS` | Most each request may cost (10000000 units = 1 USDC or 1 XLM). A model can ask for less, not for more. |
 | `INFERENX_MAX_DEPOSIT_UNITS` | Most a channel may hold, top-ups included (default 50000000). |
 | `INFERENX_MAX_OPEN_CHANNELS` | Channels it may have open at a time (default 1). |
 

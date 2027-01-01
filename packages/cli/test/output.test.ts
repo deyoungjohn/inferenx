@@ -135,7 +135,7 @@ describe("opening a channel", () => {
     const funder = Keypair.random();
     const client = {
       getHealth: async () => ({
-        channelFactoryContract: CHANNEL_ID,
+        channelFactoryContract: "CAOGIJSEJPQIUXUH5S5L4UHWEHXC6KAJ3DUWWPZ5KHDESK2FYXIFMUMN",
         gatewayRecipientPublicKey: funder.publicKey(),
       }),
       openChannel: async () => {

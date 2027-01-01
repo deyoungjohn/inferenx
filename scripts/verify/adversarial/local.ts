@@ -1712,7 +1712,7 @@ export const localChecks: Array<Check<Code>> = [
         ["open", "--network", "testnet", "--session", session, "--funder-secret", funder.secret()],
         {
           getHealth: async () => ({
-            channelFactoryContract: CHANNEL_ID,
+            channelFactoryContract: FACTORY_ID,
             gatewayRecipientPublicKey: funder.publicKey(),
           }),
           listAssets: async () => ({ data: [{ code: "XLM", contractId: ASSET_ID, enabled: true }] }),
@@ -2806,6 +2806,135 @@ export const localChecks: Array<Check<Code>> = [
       } finally {
         server.close();
       }
+    },
+  },
+  {
+    id: "C18",
+    area: "CLI",
+    title: "inferenx image keeps to --max-cost-units",
+    seenIn: "0.1.18",
+    bug: "the limit was accepted and ignored, and the image was billed at its full price",
+    run: async (code) => {
+      const h = await local(code);
+      const file = join(mkdtempSync(join(tmpdir(), "ifx-img-")), "x.png");
+      const draw = (limit: string) =>
+        cli(code, ["image", "a lighthouse", "--max-cost-units", limit, "--out", file, "--channel", CHANNEL_ID, "--commitment-secret", h.key.secret()], h.client);
+      const refused = await draw("1");
+      must((await h.status()).billed === 0n && refused.error, `with a limit of 1 unit, ${(await h.status()).billed} units were billed`);
+      const drawn = await draw("1000000");
+      must(!drawn.error, `with a high enough limit: ${drawn.error}`);
+      return "refused under a limit of 1 unit, drawn under a high enough one";
+    },
+  },
+  {
+    id: "M10",
+    area: "MCP",
+    title: "The model cannot raise the owner's cost limit",
+    seenIn: "0.1.18",
+    bug: "text that the model read could make it ask for a higher limit than INFERENX_MAX_COST_UNITS, and the higher one applied",
+    run: async (code) => {
+      const limits: unknown[] = [];
+      const client = {
+        chatCompletionsStream: async (params: any) => {
+          limits.push(params.maxCostUnitsPerRequest);
+          return { costLimit: null, receipt: null, receiptVerified: true, finishReason: "stop", checkpoints: [], content: "x" };
+        },
+      };
+      const restore = setEnv({ INFERENX_MAX_COST_UNITS: "5000", INFERENX_RECOVERY_DIR: mkdtempSync(join(tmpdir(), "ifx-mcp-")) });
+      try {
+        const mcp = await mcpSession(code, client);
+        for (const maxCostUnits of ["50000000", "200"]) await mcp.callTool({ name: "inferenx_chat", arguments: { prompt: "hi", maxCostUnits } });
+      } finally {
+        restore();
+      }
+      must(limits[0] === 5000n, `the owner allows 5000 units, and the model got ${limits[0]}`);
+      must(limits[1] === 200n, `the model asked for a lower limit and got ${limits[1]}`);
+      return "asked for 50000000: 5000 applied; asked for 200: 200 applied";
+    },
+  },
+  {
+    id: "C19",
+    area: "CLI",
+    title: "The agent stays within --max-spend when answers never finish",
+    seenIn: "0.1.18",
+    bug: "a step that took over a minute was given up without counting its cost, went on paying, and the next one got the whole budget again",
+    run: async (code) => {
+      const piece = `data: ${JSON.stringify({ choices: [{ delta: { content: "word ".repeat(13) }, finish_reason: null }] })}\n\n`;
+      // Writes 500 tokens, then neither ends nor fails.
+      const stuck: typeof fetch = async (_url, init) =>
+        new Response(
+          new ReadableStream({
+            start: (controller) => {
+              for (let i = 0; i < 30; i += 1) controller.enqueue(new TextEncoder().encode(piece));
+              init?.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+            },
+          }),
+        );
+      const h = await local(code, { openRouterFetch: stuck });
+      // Like a real connection, this one ends when the client gives up.
+      const client = h.newClient({
+        fetchImpl: async (url: unknown, init?: RequestInit) => {
+          const res = await h.app.request(String(url).replace(GATEWAY, ""), init);
+          return init?.signal && res.body ? new Response(res.body.pipeThrough(new TransformStream(), { signal: init.signal }), res) : res;
+        },
+      });
+      const dir = mkdtempSync(join(tmpdir(), "ifx-agent-"));
+      const realTimeout = globalThis.setTimeout;
+      // A minute passes in 0.4 s, and the pause between two tries in no time.
+      globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) =>
+        realTimeout(fn, ms === 60_000 ? 400 : ms === 3_000 ? 1 : ms, ...rest)) as typeof setTimeout;
+      const most = 100_000n;
+      try {
+        await cli(
+          code,
+          ["agent", "run", "Look around", "--workspace", dir, "--out", join(dir, "report.md"), "--session", join(dir, "session.json"), "--model", EXPENSIVE,
+            "--max-spend", "0.01", "--channel", CHANNEL_ID, "--commitment-secret", h.key.secret()],
+          client,
+        );
+      } finally {
+        globalThis.setTimeout = realTimeout;
+      }
+      await sleep(50);
+      const { signed } = await h.status();
+      if (signed === 0n) throw new Error("no step ran");
+      must(signed <= most, `--max-spend was ${most} units, signed ${signed}`);
+      return `--max-spend was ${most} units, signed ${signed}`;
+    },
+  },
+  {
+    id: "C20",
+    area: "CLI",
+    title: "Channels open only through a known factory contract, or one that the user names",
+    seenIn: "0.1.18",
+    bug: "the CLI and its agent deposited into whatever contract the gateway named",
+    run: async (code) => {
+      const unknown = CHANNEL_ID;
+      const openedWith: string[] = [];
+      const client = (factory: string) => ({
+        getHealth: async () => ({ channelFactoryContract: factory, defaultAssetContract: ASSET_ID, gatewayRecipientPublicKey: Keypair.random().publicKey() }),
+        openChannel: async (params: { factoryContractId: string }) => {
+          openedWith.push(params.factoryContractId);
+          throw new Error("the check ends here");
+        },
+      });
+      const commands: Array<[string, string[]]> = [
+        ["open", ["open", "--deposit", "1"]],
+        ["agent run", ["agent", "run", "Look around"]],
+      ];
+      for (const [name, args] of commands) {
+        const dir = mkdtempSync(join(tmpdir(), "ifx-factory-"));
+        const run = (factory: string, extra: string[] = [], env: Record<string, string> = {}) =>
+          cli(code, [...args, "--session", join(dir, "session.json"), ...extra], client(factory), { INFERENX_FUNDER_SECRET: Keypair.random().secret(), INFERENX_CONFIG_DIR: dir, CHANNEL_FACTORY_CONTRACT: undefined, ...env });
+        const refused = await run(unknown);
+        must(openedWith.length === 0, `${name} deposited into an unknown contract`);
+        must(/--factory/.test(refused.error ?? ""), `${name} does not say what to do: ${refused.error}`);
+        await run(FACTORY_ID);
+        await run(unknown, ["--factory", unknown]);
+        await run(unknown, [], { CHANNEL_FACTORY_CONTRACT: unknown });
+        must(openedWith.join() === [FACTORY_ID, unknown, unknown].join(), `${name} opened through ${openedWith.join(", ") || "nothing"}`);
+        openedWith.length = 0;
+      }
+      return "an unknown factory is refused; ours, --factory and CHANNEL_FACTORY_CONTRACT work";
     },
   },
 ];

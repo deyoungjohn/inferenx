@@ -31,6 +31,7 @@ import {
   type L1Network,
 } from "@inferenx/shared";
 import { Contract, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
+import { chooseFactory } from "./factory.js";
 import { colorPerStream, createPalette, paintHelp, sanitizeTerminalText, streamSupportsColor } from "./colors.js";
 import { defaultSessionPath, isSavedChannelOpen, loadSession, saveUnregisteredChannel } from "./session.js";
 import {
@@ -491,6 +492,7 @@ function printAgentHelp(io: AgentCliIo): void {
       "  --sponsored               Use zero-XLM fee-bumped Factory::open (EOA mode)",
       "  --faucet                  Auto-fund fresh Testnet account via Friendbot",
       "  --deposit <decimal>       Channel deposit (default: 0.20 on mainnet, 1.0 on testnet)",
+      "  --factory <C...>          Channel factory of your own gateway (default: ours, and no other)",
       "  --max-spend <decimal>     Hard client spend ceiling across all turns (default: 0.20 on mainnet, 2.0 on testnet)",
       "  --model <id>              Primary/synthesis model (default: openai/gpt-4o-mini on mainnet, nvidia/nemotron-3.5-super-vl:free on testnet)",
       "  --planner-model <id>      Optional fast model for intermediate tool turns (multi-model routing on 1 channel)",
@@ -589,7 +591,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
     gatewayRecipientPublicKey?: string;
   };
   const recipientPublicKey = health.gatewayRecipientPublicKey ?? "";
-  const factoryContractId = health.channelFactoryContract ?? "";
+  const openThrough = () => chooseFactory(network, health.channelFactoryContract, getStr(flags, "factory"));
   const assetCode = getStr(flags, "asset", network === "mainnet" ? "USDC" : "XLM")!;
   const knownAssets = network === "mainnet" ? MAINNET_STABLECOINS : TESTNET_ASSETS;
   const matchedAsset = knownAssets.find((a) => a.code.toUpperCase() === assetCode.toUpperCase());
@@ -728,7 +730,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
         walletContractId,
         agentKeypair: agentKp,
         submitterKeypair: submitterKp,
-        factoryContractId,
+        factoryContractId: openThrough(),
         assetContractId,
         commitmentKeypair: commitKp,
         recipientPublicKey,
@@ -787,7 +789,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       );
       const funderKeypair = funderKp;
       const opened = await client.openChannel({
-        factoryContractId,
+        factoryContractId: openThrough(),
         assetContractId,
         assetCode,
         assetIssuer: matchedAsset?.issuer,
@@ -853,28 +855,49 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
   const loopStepNum = walletContractId ? 3 : 2;
   io.stderr(`\n${c.step(`${loopStepNum}. Running autonomous multi-step tool loop...`)}\n`);
 
-  const runTurnWithTimeout = async <T>(label: string, fn: () => Promise<T>, timeoutMs = 60_000): Promise<T> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+  const runTurnWithTimeout = async <T>(label: string, fn: (signal: AbortSignal) => Promise<T>, timeoutMs = 60_000): Promise<T> => {
+    const giveUp = new AbortController();
+    const timer = setTimeout(
+      () => giveUp.abort(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`)),
+      timeoutMs,
+    );
+    // Whatever ignores the signal is left behind after a few more seconds.
+    let lastResort: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
-        fn(),
+        fn(giveUp.signal),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`)),
-            timeoutMs,
-          );
+          giveUp.signal.addEventListener("abort", () => {
+            lastResort = setTimeout(() => reject(giveUp.signal.reason as Error), 5_000);
+          });
         }),
       ]);
     } finally {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
+      clearTimeout(lastResort);
     }
+  };
+
+  /** What the channel had been billed before this run. A gateway cannot raise it above what was signed. */
+  const billedBefore = await (async () => {
+    const signed = await client.signedUnits(channelId, commitmentKeypair);
+    const status = (await client.getChannelStatus(channelId).catch(() => ({}))) as { billedUnits?: string };
+    const billed = BigInt(status.billedUnits ?? 0);
+    return billed < signed ? billed : signed;
+  })();
+  /**
+   * Counts a call that ended without a receipt. Nobody knows its cost, but nothing can be charged that
+   * was not signed, so everything signed in this run counts.
+   */
+  const countUnknownCost = async (): Promise<void> => {
+    const most = (await client.signedUnits(channelId, commitmentKeypair)) - billedBefore;
+    if (most > totalSpentUnits) totalSpentUnits = most;
   };
 
   const callModelWithRetry = async (
     label: string,
     preferredModel: string,
     maxTokens: number,
-    remainingCap: bigint,
   ) => {
     const modelsToTry =
       network === "testnet"
@@ -883,8 +906,10 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
     let lastErr: unknown;
     for (let attempt = 0; attempt < modelsToTry.length; attempt += 1) {
       const m = modelsToTry[attempt]!;
+      const remainingCap = maxSpendUnits - totalSpentUnits;
+      if (remainingCap <= 0n) break;
       try {
-        const result = await runTurnWithTimeout(`${label} (${m})`, () =>
+        const result = await runTurnWithTimeout(`${label} (${m})`, (signal) =>
           client.chatCompletionsStream({
             channelId,
             commitmentKeypair,
@@ -895,6 +920,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
             maxCostUnitsPerRequest: remainingCap,
             maxDeltaUnitsPerCheckpoint: remainingCap,
             expectedGatewayPublicKey: recipientPublicKey || undefined,
+            signal,
           }),
         );
         if (result.content.trim().length === 0 && !result.costLimit) {
@@ -904,6 +930,7 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
       } catch (err) {
         // The remaining budget cannot cover this step, so trying again would not help.
         if (err instanceof CostLimitError) throw err;
+        await countUnknownCost();
         lastErr = err;
         if (attempt + 1 < modelsToTry.length) {
           const safeMsg = sanitizeTerminalText(err instanceof Error ? err.message : String(err));
@@ -944,7 +971,6 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
         `step ${step}`,
         stepModel,
         isFinalBudgetStep ? 3072 : 2048,
-        remainingCap,
       );
       res = turn.result;
       modelUsed = turn.modelUsed;
@@ -1100,6 +1126,9 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
             maxCostUnitsPerRequest: rem,
             maxDeltaUnitsPerCheckpoint: rem,
             expectedGatewayPublicKey: recipientPublicKey || undefined,
+          }).catch(async (err: unknown) => {
+            await countUnknownCost();
+            throw err;
           });
           const imgCost = BigInt(imgRes.usage.cost_units);
           totalSpentUnits += imgCost;
@@ -1158,7 +1187,6 @@ export async function runAgentCommand(ctx: AgentRunContext): Promise<number> {
           "synthesis",
           synthesisModel,
           3072,
-          remainingCap,
         );
         const synthRes = synthTurn.result;
         const synthCost = synthRes.receipt ? BigInt(synthRes.receipt.costUnits) : 0n;

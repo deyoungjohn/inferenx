@@ -4,6 +4,7 @@ import {
   MppCheckpointEventSchema,
   TESTNET_ASSETS,
   TRUSTED_CHANNEL_FACTORIES,
+  assertSecureOrLocalUrl,
   signChannelAuthHeaders,
   verifyReceipt,
   type L1Network,
@@ -770,6 +771,7 @@ async function paySignedMppCharge(params: {
  *  - Both classic Stellar EOAs (`G...`) and policy-enforced `AgentWallet` Smart Accounts (`C...`)
  */
 export async function executeStellarCheckout(options: CheckoutOptions): Promise<CheckoutResult> {
+  assertSecureOrLocalUrl(options.url);
   const fetchImpl = options.fetchImpl ?? fetch;
   const method = (options.method ?? (options.body ? "POST" : "GET")).toUpperCase();
   const baseHeaders: Record<string, string> = { ...(options.headers ?? {}) };

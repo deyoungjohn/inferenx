@@ -15,6 +15,7 @@ import {
 
 import { MAINNET_STABLECOINS, TESTNET_ASSETS } from "@inferenx/shared/assets";
 import { MAX_REFUND_WAITING_PERIOD_LEDGERS, TRUSTED_CHANNEL_FACTORIES, buildCommitmentPayload } from "@inferenx/shared/commitment";
+import { isSecureOrLocalUrl } from "@inferenx/shared/gateway-url";
 import { decodePayoutRecord, encodePayoutRecord, planPayout, type PayoutLog } from "@inferenx/shared/payout";
 import { verifyEoaSimulationAuthAndFee } from "@inferenx/shared/simulation-auth";
 
@@ -230,7 +231,7 @@ export const VERIFIED_TESTNET_TXS: RecentTx[] = [
 function sanitizeHttpUrl(raw: string): string | null {
   try {
     const parsed = new URL(raw.trim());
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (!isSecureOrLocalUrl(parsed.toString())) return null;
     return parsed.toString().replace(/\/+$/, "");
   } catch {
     return null;
@@ -302,7 +303,7 @@ export function getGatewayUrl(network: NetworkMode = getActiveNetwork()): string
 export function setGatewayUrl(url: string, network: NetworkMode = getActiveNetwork()): void {
   const clean = sanitizeHttpUrl(url);
   if (!clean) {
-    throw new Error("Gateway URL must start with http:// or https://");
+    throw new Error("A gateway on the internet needs an address that starts with https://. Plain http:// works only on this computer and on your local network.");
   }
   localStorage.setItem(gatewayUrlKeyFor(network), clean);
 }

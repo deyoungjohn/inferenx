@@ -19,6 +19,8 @@ Point any client at it:
 npx -y @inferenx/cli open --faucet --network testnet --gateway http://127.0.0.1:8787
 ```
 
+Plain `http://` works on your computer and on your local network: for private IP addresses, and for names of one word or ending in `.local`, `.lan`, `.internal` or `.home.arpa`. Over the internet, a gateway needs `https://`. Agent tokens, the AI SDK provider and the Python client are stricter: they accept `http://` only on your computer.
+
 ## Your own models
 
 A gateway can sell models from any service with an OpenAI-compatible API: Ollama on your computer, Cloudflare Workers AI, OpenAI, Groq and others. List them in a file:

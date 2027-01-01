@@ -9,7 +9,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { cli, Inconclusive, Keypair, must, setEnv, setTerminal, sleep, stellar, type Check, type Code } from "./core.js";
+import { cli, Inconclusive, Keypair, must, setEnv, setTerminal, sleep, stellar, type Check, type Code, Violation } from "./core.js";
 
 const { Account, Contract, nativeToScVal, SorobanDataBuilder, TransactionBuilder, xdr } = stellar;
 
@@ -236,7 +236,7 @@ function scripted(
   return {
     key: Keypair.random(),
     client: new code.sdk.InferenxClient({
-      gatewayUrl: "http://gateway.fake",
+      gatewayUrl: "http://gateway.local",
       network: "testnet",
       commitmentSigner: async (_id, units, kp) => sign(units, kp as Keypair),
       fetchImpl: async (url, init) =>
@@ -1580,7 +1580,7 @@ export const localChecks: Array<Check<Code>> = [
           const fetchIt = client.createMeteredFetch({ channelId: CHANNEL_ID, commitmentKeypair: key, maxCostUnitsPerRequest: cap });
           const chat = async () =>
             metered
-              ? (await fetchIt(`http://gateway.fake${CHAT}`, { method: "POST", body: JSON.stringify({ model: "m", stream: true, messages }) })).text()
+              ? (await fetchIt(`http://gateway.local${CHAT}`, { method: "POST", body: JSON.stringify({ model: "m", stream: true, messages }) })).text()
               : client.chatCompletionsStream({ channelId: CHANNEL_ID, commitmentKeypair: key, model: "m", messages, maxCostUnitsPerRequest: cap });
           await chat();
           await Promise.resolve(chat()).catch(() => {});
@@ -2061,7 +2061,7 @@ export const localChecks: Array<Check<Code>> = [
       let committed = agreed;
       const dir = mkdtempSync(join(tmpdir(), "ifx-close-"));
       const session = join(dir, "session.json");
-      writeFileSync(session, JSON.stringify({ gatewayUrl: "http://gateway.fake", network: "testnet", assetCode: "XLM", channelId: CHANNEL_ID, commitmentSecret: key.secret() }));
+      writeFileSync(session, JSON.stringify({ gatewayUrl: "http://gateway.local", network: "testnet", assetCode: "XLM", channelId: CHANNEL_ID, commitmentSecret: key.secret() }));
       const realFetch = globalThis.fetch;
       // A gateway that keeps every signature, says the close failed, and raises the bill.
       globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
@@ -3224,6 +3224,39 @@ export const localChecks: Array<Check<Code>> = [
       log.save(CHANNEL_ID, record);
       must(log.load(CHANNEL_ID)?.signedUnits === 2n, "a real channel was refused");
       return "a made-up channel ID is refused; a real one is saved and read";
+    },
+  },
+  {
+    id: "S25",
+    area: "SDK",
+    title: "Signed requests go over plain http only on this computer and the local network",
+    seenIn: "0.1.18",
+    bug: "the SDK, the CLI and checkout accepted any http:// address, so that signatures, prompts and answers could cross the internet unencrypted",
+    run: async (code) => {
+      const accepts = async (url: string) => {
+        const refusals = [
+          await Promise.resolve().then(() => new code.sdk.InferenxClient({ gatewayUrl: url, network: "testnet" })).then(() => "", (err: Error) => err.message),
+          await Promise.resolve().then(() => code.sdk.createInferenxAgentPlugin({ gatewayUrl: url, network: "testnet" })).then(() => "", (err: Error) => err.message),
+          await code.sdk.executeStellarCheckout({ url: `${url}/item`, network: "testnet", dryRun: true, fetchImpl: async () => new Response("ok") } as never).then(() => "", (err: Error) => err.message),
+          (await cli(code, ["models", "--network", "testnet", "--gateway", url], undefined, { INFERENX_CONFIG_DIR: mkdtempSync(join(tmpdir(), "ifx-url-")) })).error ?? "",
+        ].map((message) => /is not encrypted/.test(message));
+        if (new Set(refusals).size > 1) throw new Violation(`${url}: some ways in refuse it, and others do not (${refusals.join(", ")})`);
+        return !refusals[0];
+      };
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async () => Response.json({ data: [] })) as typeof fetch;
+      try {
+        // The last ones only look local.
+        for (const url of ["http://gateway.example.com", "http://8.8.8.8:8787", "http://172.32.0.1", "http://[2001:db8::1]", "http://10.0.0.1.example.com", "http://localhost.example.com", "http://10.0.0.1@example.com", "http://134744072", "http://[::ffff:8.8.8.8]"]) {
+          must(!(await accepts(url)), `${url} was accepted`);
+        }
+        for (const url of ["https://gateway.example.com", "http://localhost:8787", "http://127.0.0.1:8787", "http://[::1]:8787", "http://192.168.1.20:8787", "http://10.0.0.5", "http://172.16.4.2", "http://[fd12:3456::1]", "http://nas.local", "http://gateway:8787"]) {
+          must(await accepts(url), `${url} was refused`);
+        }
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+      return "9 addresses on the internet refused, 9 local ones and https:// accepted, by the SDK, the plugin, checkout and the CLI";
     },
   },
   {

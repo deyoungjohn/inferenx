@@ -1,6 +1,6 @@
 {
   "name": "inferenx",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "description": "Pay-per-token AI inference (340+ text & image models) over non-custodial Stellar Soroban MPP payment channels with zero credit cards or KYC API keys.",
   "mcpServers": {
     "inferenx": {

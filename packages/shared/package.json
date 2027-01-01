@@ -1,6 +1,6 @@
 {
   "name": "@inferenx/shared",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Shared schemas, Stellar Mainnet/Testnet asset definitions, and Ed25519 channel auth primitives for Inferenx.",
   "license": "MIT",
   "homepage": "https://inferenx.incepture.dev",

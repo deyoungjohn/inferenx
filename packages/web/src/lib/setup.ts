@@ -127,7 +127,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: deyoungjohn/inferenx/.github/actions/inferenx-run@v0.1.18
+      - uses: deyoungjohn/inferenx/.github/actions/inferenx-run@v0.1.19
         with:
           agent-token: \${{ secrets.INFERENX_AGENT_TOKEN }}
           mode: pr-review

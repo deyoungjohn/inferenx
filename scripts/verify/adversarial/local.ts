@@ -2821,7 +2821,7 @@ export const localChecks: Array<Check<Code>> = [
       const h = await local(code);
       const file = join(mkdtempSync(join(tmpdir(), "ifx-img-")), "x.png");
       const draw = (limit: string) =>
-        cli(code, ["image", "a lighthouse", "--max-cost-units", limit, "--out", file, "--channel", CHANNEL_ID, "--commitment-secret", h.key.secret()], h.client);
+        cli(code, ["--network", "testnet", "image", "a lighthouse", "--max-cost-units", limit, "--out", file, "--channel", CHANNEL_ID, "--commitment-secret", h.key.secret()], h.client);
       const refused = await draw("1");
       must((await h.status()).billed === 0n && refused.error, `with a limit of 1 unit, ${(await h.status()).billed} units were billed`);
       const drawn = await draw("1000000");

@@ -2812,6 +2812,61 @@ export const localChecks: Array<Check<Code>> = [
     },
   },
   {
+    id: "G42",
+    area: "Gateway",
+    title: "Sponsored opens that Stellar refuses do not use up the day",
+    seenIn: "0.1.18",
+    bug: "opens that Stellar refused without taking a fee counted towards the day's quota of free opens",
+    run: async (code) => {
+      const gateway = Keypair.random();
+      const funder = Keypair.random();
+      const config = code.gateway.loadGatewayConfig({
+        NODE_ENV: "development", CHAIN_NETWORK: "testnet", UPSTREAM_PROVIDER: "mock", CHAIN_RPC_URL: "https://node.example",
+        SPONSOR_OPEN_ENABLED: "true", SPONSOR_OPEN_DAILY_CAP: "2", SPONSOR_OPEN_RPM: "1000",
+        GATEWAY_SIGNER_SECRET_KEY: gateway.secret(), GATEWAY_RECIPIENT_PUBLIC_KEY: gateway.publicKey(),
+      } as never);
+      const chain = new code.gateway.RpcChainChannelService(config);
+      const app = code.gateway.createGatewayApp({ config, chain, store: new code.gateway.InMemoryChannelStore(), receiptSigner: gateway } as never);
+      const tx = new TransactionBuilder(new Account(funder.publicKey(), "1"), { fee: "40000", networkPassphrase: config.networkPassphrase })
+        .addOperation(
+          new Contract(config.channelFactoryContract).call(
+            "open",
+            nativeToScVal(Buffer.alloc(32, 7), { type: "bytes" }),
+            nativeToScVal(ASSET_ID, { type: "address" }),
+            nativeToScVal(funder.publicKey(), { type: "address" }),
+            nativeToScVal(Keypair.random().rawPublicKey(), { type: "bytes" }),
+            nativeToScVal(gateway.publicKey(), { type: "address" }),
+            nativeToScVal(10_000_000n, { type: "i128" }),
+            nativeToScVal(config.minRefundWaitingPeriodLedgers, { type: "u32" }),
+          ),
+        )
+        .setTimeout(60)
+        .build();
+      tx.sign(funder);
+      let taken = false;
+      // A transaction can pass the simulation and still be refused when it is sent.
+      const node = (method: string) =>
+        method === "simulateTransaction"
+          ? { minResourceFee: "40000", events: [], latestLedger: 2, transactionData: new SorobanDataBuilder().build().toXDR("base64"), results: [{ auth: [], xdr: xdr.ScVal.scvVoid().toXDR("base64") }] }
+          : method === "sendTransaction"
+            ? { status: taken ? "PENDING" : "ERROR", hash: "a".repeat(64), latestLedger: 2 }
+            : {}; // Nobody can tell what became of it.
+      const open = async () => (await app.request("/v1/channels/sponsor-open", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ txXdr: tx.toXDR() }) })).status;
+      const answers: number[] = [];
+      await withNodes({ "node.example": node }, async () => {
+        for (let i = 0; i < 4; i += 1) answers.push(await open());
+        taken = true;
+        for (let i = 0; i < 3; i += 1) answers.push(await open());
+      });
+      const refused = answers.slice(0, 4);
+      const sent = answers.slice(4);
+      must(refused.every((status) => status === 502), `with a cap of 2, four refused opens got ${refused.join(", ")}`);
+      // Stellar took these, so they may have cost the fee, whatever became of them.
+      must(sent.join() === "503,503,429", `opens that Stellar took got ${sent.join(", ")}`);
+      return "4 refused opens cost nobody anything; the cap still holds for those that Stellar took";
+    },
+  },
+  {
     id: "C18",
     area: "CLI",
     title: "inferenx image keeps to --max-cost-units",

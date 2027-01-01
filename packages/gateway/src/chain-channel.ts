@@ -66,6 +66,9 @@ export class SponsoredOpenValidationError extends Error {
   }
 }
 
+/** Stellar refused the sponsored open before including it, so nobody paid a fee. */
+export class SponsoredOpenRefusedError extends Error {}
+
 export interface ValidatedSponsoredOpenTx {
   innerTx: Transaction;
   from: string;
@@ -937,7 +940,7 @@ export class RpcChainChannelService implements ChainChannelService {
 
     const sendRes = await this.send(feeBumpTx);
     if (sendRes.status === "ERROR") {
-      throw new Error(
+      throw new SponsoredOpenRefusedError(
         `Fee-bumped Factory::open rejected (${sendRes.status}): ${JSON.stringify(sendRes.errorResult ?? sendRes)}`,
       );
     }

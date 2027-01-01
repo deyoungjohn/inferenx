@@ -9,12 +9,12 @@
     "subfolder": "packages/mcp-server"
   },
   "websiteUrl": "https://inferenx.incepture.dev",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@inferenx/mcp-server",
-      "version": "0.1.21",
+      "version": "0.1.22",
       "transport": {
         "type": "stdio"
       },

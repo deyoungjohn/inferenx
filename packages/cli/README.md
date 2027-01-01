@@ -8,6 +8,8 @@ npx -y @inferenx/cli chat "Explain payment channels"
 npx -y @inferenx/cli close                               # pays the exact bill, refunds the rest
 ```
 
+It needs Node.js 22.12 or later.
+
 - `inferenx proxy --port 4020` gives Cline, Aider, OpenCode, n8n, Open WebUI and CrewAI an OpenAI-compatible endpoint.
 - `inferenx checkout <url>` pays any Stellar x402 or MPP endpoint.
 - `inferenx agent run "<goal>"` runs a tool-using agent within a spending limit.

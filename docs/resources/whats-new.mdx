@@ -1,0 +1,47 @@
+---
+title: What's new
+description: Changes since 29 December 2026, by version.
+icon: sparkles
+---
+
+Outside testers followed our instructions, and outside reviewers went through the gateway, the clients and the website. We repeated each finding before we fixed it. The fixes have checks that you can run yourself: `pnpm adversarial`, and `pnpm adversarial --before` to see the bugs in the old code.
+
+The contracts on Stellar did not change.
+
+## 0.1.22
+
+- `close` shows what was paid and what came back. `chat` names the asset of the cost.
+- `--network` wins over a hosted gateway of the other network that is left in your settings.
+
+## 0.1.20
+
+- The CLI no longer saves the key of a Mainnet account. `topup`, `dispute` and `refund` read it from `INFERENX_FUNDER_SECRET`.
+- Plain `http://` works on your computer and your local network only. See [Run your own gateway](/guides/run-a-gateway).
+- The MCP server's limit on open channels also counts channels from before a restart.
+- `image` checks where it will save the file before it pays.
+- A sponsored opening that Stellar refuses does not use up the gateway's daily allowance.
+- On the website, a new agent wallet approves only contracts and assets that Inferenx knows.
+
+## 0.1.19
+
+- **Thinking, images and videos:** you sign for what they can cost before the model runs, and pay what they did cost. See [Two ways to pay](/concepts/payment-channels#two-ways-to-pay).
+- **Hanging up:** you pay for the prompt and for what was written until then.
+- **Closing:** if nobody knows whether a close landed, the channel stays `CLOSING`, and you can safely close again.
+- **Your own factory:** the clients accept only our channel factory, unless you name yours with `--factory` or `CHANNEL_FACTORY_CONTRACT`.
+- **Python:** without a token, the transport signs only for our hosted gateway. For your own, pass `allowed_origin`.
+- **TypeScript:** requests that pay refuse redirects, and take a `signal` to stop them.
+- **Limits:** `--max-cost-units` works for images. `agent run` counts a call without a receipt in full.
+- **GitHub Action:** only the step that posts the review gets the GitHub token. Set `persist-credentials: false`, as in [the example](/guides/github-action).
+- **Setup page:** its commands hold no keys.
+
+## 0.1.18
+
+- **Website:** the cost of an answer appears next to the button, and a closed channel shows what was paid and returned. XLM amounts have up to 4 decimals.
+- **Your own models:** `PROVIDERS_FILE` adds [any service with an OpenAI-compatible API](/guides/run-a-gateway#your-own-models).
+- **MCP server:** at most 5 units per channel and one open channel, unless you [change it](/agents/mcp#settings). Keys and contract addresses are no longer arguments that a model can set.
+- **Payments in the browser** are built there. Before, a Stellar node supplied the bytes to sign.
+- **Cost limits** cover answer formats and large images. They are refused for videos.
+- **Payouts:** a settlement must be worth its network fee, and two cannot run at once.
+- **Agent tokens** in files are hidden before the ready-made agent sends them to a model.
+- **Running a gateway:** `PUBLIC_BASE_URL` is required in production, and daily limits survive a restart.
+- **Answers in the terminal** are written whole before the receipt when the output goes to a file or another program.

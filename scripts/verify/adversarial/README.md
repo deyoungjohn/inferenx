@@ -1,17 +1,17 @@
 # Adversarial verification suite
 
-We tested Inferenx hard from 26 to 28 December and fixed what broke. This suite repeats the exact steps that went wrong, for the gateway, SDK, CLI and MCP servers, and checks what happens now. Nothing needs to be written or configured to run it.
+We tested Inferenx hard from 26 December to 1 January, let others review it, and fixed what broke. This suite repeats the exact steps that went wrong, for the gateway, SDK, CLI and MCP servers, and checks what happens now. Nothing needs to be written or configured to run it.
 
 ```bash
 git clone https://github.com/deyoungjohn/inferenx && cd inferenx
-corepack enable && pnpm install
+npm install -g pnpm@10 && pnpm install
 
 pnpm adversarial                # 110 local checks: 1 minute, no network, no money
 pnpm adversarial --before       # the same checks on the old code, where 105 bugs show up
 pnpm adversarial --testnet      # plus 17 live checks; funds itself, about 5 minutes
 ```
 
-A [recorded Testnet run](../results/adversarial-testnet.md) lists every bug. Needs Node 22 or newer and git. One check needs Python 3.10 and is skipped without it. On Mainnet, the live checks open two channels of 0.10 USDC each with sponsored gas, spend less than a cent, and refund the rest:
+A [recorded Testnet run](../results/adversarial-testnet.md) lists the bugs known on that day. Needs Node 22.12 or later and git. One check needs Python 3.10 and is skipped without it. On Mainnet, the live checks open two channels of 0.10 USDC each with sponsored gas, spend less than a cent, and refund the rest:
 
 ```bash
 export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)   # the account that pays, or S...

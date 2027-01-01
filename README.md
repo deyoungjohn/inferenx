@@ -225,7 +225,7 @@ On Testnet, which you can repeat for free:
 - 397 of 397 checks in 23 minutes, with a new gateway key and freshly deployed contracts, on a gateway built from the clone. [Full output](scripts/verify/results/testnet-own-stack.md)
 - 395 of 396 on our hosted gateway. [Full output](scripts/verify/results/testnet.md). One check had no result: every free model that can see images was busy at that moment. The same check passed when we repeated it, and in the run above.
 
-All of it was recorded on 28 and 29 December 2026: Mainnet with versions 0.1.12 (hosted gateway) and 0.1.17 (all 16 suites), Testnet with 0.1.16.
+All of it was recorded on 28 and 29 December 2026: Mainnet with versions 0.1.12 (hosted gateway) and 0.1.17 (all 16 suites), Testnet with 0.1.16. The fixes since then have their own checks, in the next section.
 
 <details>
 <summary>Full 16-suite breakdown (Mainnet &amp; Testnet)</summary>
@@ -256,6 +256,19 @@ The first run of `contracts` takes about 3 minutes longer, to compile.
 A public Stellar node is sometimes busy. Then the check runs again, and if it happens twice, the result says `RPC`: not a failure of Inferenx, and not a pass either. Every suite, the list of attacks and what they do not cover are in [`scripts/verify`](scripts/verify/README.md).
 
 `reproduce` asks for your OpenRouter key without showing it. OpenRouter allows 50 free requests a day, or 1,000 once an account has bought 10 credits, and a full run needs 75 to 100. With fewer, run a part: `--only agents,e2e`.
+
+## New since 29 December
+
+Outside testers followed this README, and outside reviewers went through the code. We repeated each finding before we fixed it, and released the result as 0.1.18 to 0.1.22.
+
+- **You see the exact proof.** The Playground shows the bill next to the button, and closing shows what was paid and what came back, in the browser and in the terminal.
+- **Your own models.** A gateway can sell models from Ollama, Cloudflare, OpenAI, Groq and others, [beside OpenRouter or without it](docs/guides/run-a-gateway.mdx#your-own-models).
+- **An agent cannot talk its way past a limit.** The MCP server puts at most 5 units in a channel, opens one at a time and tops up only its own. Only the owner can change that.
+- **Clients sign only what they built, for the gateway you chose.** They refuse redirects, unknown contracts and, over the internet, plain `http://`.
+- **The gateway is paid for everything it buys.** Answer formats, hidden thinking, large images and videos are counted before the model runs.
+- **Keys stay out of sight.** The key of a Mainnet account is never saved, and the setup page's commands hold no keys.
+
+`pnpm adversarial` repeats every bug we fixed: 110 checks, of which 105 fail on the old code. The full list is under [What's new](https://inferenx.incepture.dev/docs/resources/whats-new).
 
 ## What is real, and what is limited
 
@@ -306,7 +319,7 @@ Asset contracts are in the [docs](https://inferenx.incepture.dev/docs/resources/
 | A working product | Live on Mainnet with real money: [326 of 326 checks](scripts/verify/results/mainnet.md) on our hosted gateway and [44 documented transactions](MAINNET_PROOFS.md). [397 of 397 on Testnet](scripts/verify/results/testnet-own-stack.md), which you can repeat for free |
 | Something new | Metering inside a running answer, paid by signature. Limits that also hold in the contract |
 | People who need it | It fits what agents already use: ElizaOS, Stellar Agent Kit, Daydreams, Rig, MCP, any OpenAI client, LangChain, n8n and [more](#what-it-works-with) |
-| Code quality | 15 test suites, [51 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 105 of our own old bugs, then their fixes |
+| Code quality | 15 test suites, [53 attacks](scripts/verify/README.md) and an [adversarial suite](scripts/verify/adversarial/README.md) that shows 105 of our own old bugs, then their fixes |
 
 ## All commands
 

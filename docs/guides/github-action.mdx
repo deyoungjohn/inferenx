@@ -26,6 +26,7 @@ icon: git-pull-request
           - uses: actions/checkout@v4
             with:
               fetch-depth: 0
+              persist-credentials: false
           - uses: deyoungjohn/inferenx/.github/actions/inferenx-run@v0.1.18
             with:
               agent-token: ${{ secrets.INFERENX_AGENT_TOKEN }}
@@ -36,6 +37,8 @@ icon: git-pull-request
     ```
 
     On a Testnet channel, use a model that ends in `:free`.
+
+    Keep `persist-credentials: false`. Without it, `actions/checkout` leaves the job's GitHub token on disk, where the programs that run after it can read it. The action itself gives that token only to the step that posts the comment.
   </Step>
   <Step title="Open a pull request">
     The review appears as a comment.

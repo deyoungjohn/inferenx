@@ -66,27 +66,44 @@ jobs:
             exit 1
           fi
 
-  pypi:
-    name: PyPI
+  # Runs other people's packages, so it has no right to publish. The job after it has that right, and
+  # only uploads what this one made.
+  python-build:
+    name: Build the Python package
     needs: check
     if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'pypi'
     runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/p/inferenx
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Test and build
         run: |
           python3 -m venv .venv
-          .venv/bin/pip install --quiet build twine ./python
+          .venv/bin/pip install --quiet --require-hashes -r .github/publish-requirements.txt
+          .venv/bin/pip install --quiet --no-deps --no-build-isolation ./python
           .venv/bin/python -m unittest discover -s python/tests
           rm -rf python/build
-          .venv/bin/python -m build python -o dist
+          .venv/bin/python -m build --no-isolation python -o dist
           .venv/bin/twine check dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-dist
+          path: dist
+          if-no-files-found: error
+
+  pypi:
+    name: PyPI
+    needs: python-build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/inferenx
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           skip-existing: true

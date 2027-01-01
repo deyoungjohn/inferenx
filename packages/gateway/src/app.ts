@@ -22,6 +22,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { z } from "zod";
 import {
   ChainUnavailableError,
+  SponsoredOpenRefusedError,
   SponsoredOpenValidationError,
   validateSponsoredOpenTransaction,
   type ChainChannelService,
@@ -827,9 +828,11 @@ export function createGatewayApp(deps: GatewayDependencies): Hono {
       const result = await chain.sponsorOpenChannel(parsed.data.txXdr);
       return c.json(result, 200);
     } catch (err) {
-      if (err instanceof SponsoredOpenValidationError) {
-        // Nothing was sent, so it does not use up the day for others.
+      // No fee was paid, so it does not use up the day for others.
+      if (err instanceof SponsoredOpenValidationError || err instanceof SponsoredOpenRefusedError) {
         await store.countToday("sponsor-open", -1);
+      }
+      if (err instanceof SponsoredOpenValidationError) {
         return c.json({ error: err.code, message: err.message }, err.statusCode);
       }
       if (err instanceof ChainUnavailableError) return chainUnavailable(c, err);

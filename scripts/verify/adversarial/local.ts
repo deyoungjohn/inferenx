@@ -2867,6 +2867,35 @@ export const localChecks: Array<Check<Code>> = [
     },
   },
   {
+    id: "G43",
+    area: "Gateway",
+    title: "A provider's answer without a usable token count is billed by our own estimate",
+    seenIn: "0.1.18",
+    bug: "fractional and negative counts went into the bill as they came, and without a count a picture was billed below its usual size",
+    run: async (code) => {
+      const model = "openai/gpt-4o-mini";
+      const picture = [{ role: "user", content: [{ type: "image_url", image_url: { url: "https://example.org/a.png" } }] }];
+      const count = async (usage?: object) => {
+        const events = [{ choices: [{ delta: { content: "Hello there" }, finish_reason: "stop" }] }, ...(usage ? [{ choices: [], usage }] : [])];
+        const body = `${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`;
+        const provider = new code.gateway.OpenRouterUpstreamProvider("key", "https://openrouter.example", (async () => new Response(body)) as never);
+        for await (const chunk of provider.streamChatCompletion({ model, messages: picture } as never)) {
+          if (chunk.type === "done") return chunk;
+        }
+        throw new Error("the answer never finished");
+      };
+      const real = await count({ prompt_tokens: 123, completion_tokens: 45 });
+      must(real.promptTokens === 123 && real.completionTokens === 45, "the provider's own count was not used");
+      const own = await count();
+      must(own.promptTokens >= 25_000, `a picture counted as ${own.promptTokens} tokens`);
+      for (const bad of [12.5, -5, 1e300, "7"]) {
+        const done = await count({ prompt_tokens: bad, completion_tokens: bad });
+        must(done.promptTokens === own.promptTokens && done.completionTokens === own.completionTokens, `a count of ${bad} was billed as ${done.promptTokens} and ${done.completionTokens}`);
+      }
+      return "real counts are used; 4 impossible ones are not";
+    },
+  },
+  {
     id: "C18",
     area: "CLI",
     title: "inferenx image keeps to --max-cost-units",
@@ -3335,6 +3364,25 @@ print(json.dumps(seen))
       }
       if (trusted === 0) throw new Error("no job with that right was found");
       return `${trusted} such jobs, none installs anything; the build tools are pinned by hash`;
+    },
+  },
+  {
+    id: "A06",
+    area: "CI",
+    title: "No input of the action can set another option",
+    seenIn: "0.1.18",
+    bug: "a model or network that starts with two dashes was read as an option of its own, such as another gateway",
+    run: async (code) => {
+      if (process.platform === "win32") throw new Inconclusive("needs bash");
+      const value = "--gateway=https://evil.example";
+      for (const input of ["INFERENX_MODEL", "INFERENX_MAX_TOKENS", "INFERENX_NETWORK", "INFERENX_CHANNEL_ID"]) {
+        const { output, log } = runReviewAction(code, { INFERENX_MODE: "chat", INFERENX_PROMPT: "Hi", INFERENX_COMMITMENT_SECRET: "not-a-real-secret", [input]: value });
+        const args = output.split("\n");
+        must(output.includes(value), `${input} did not reach the CLI: ${log}`);
+        const { flags } = code.cli.parseArgv(args.slice(args.indexOf("chat"), args.indexOf("")));
+        must(!("gateway" in flags), `${input} chose the gateway`);
+      }
+      return "4 inputs stayed values";
     },
   },
   {

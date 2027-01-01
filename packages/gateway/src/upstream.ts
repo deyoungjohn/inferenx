@@ -162,6 +162,9 @@ export function estimateMessagesPromptTokens(messages: ChatMessage[], imageToken
 /**
  * Shared OpenAI-compatible SSE stream parser used by every provider.
  */
+/** Anything else from a provider cannot be billed, so our own estimate counts instead. */
+const isTokenCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
 async function* parseOpenAiSseStream(
   response: Response,
   fallbackPromptTokens: number,
@@ -226,15 +229,11 @@ async function* parseOpenAiSseStream(
         }
 
         const usage = parsed.usage as
-          | { prompt_tokens?: number; completion_tokens?: number }
+          | { prompt_tokens?: unknown; completion_tokens?: unknown }
           | undefined;
         if (usage) {
-          if (typeof usage.prompt_tokens === "number") {
-            finalPromptTokens = usage.prompt_tokens;
-          }
-          if (typeof usage.completion_tokens === "number") {
-            finalCompletionTokens = usage.completion_tokens;
-          }
+          if (isTokenCount(usage.prompt_tokens)) finalPromptTokens = usage.prompt_tokens;
+          if (isTokenCount(usage.completion_tokens)) finalCompletionTokens = usage.completion_tokens;
         }
 
         const choices = parsed.choices as
@@ -369,7 +368,7 @@ export class OpenRouterUpstreamProvider implements UpstreamProvider {
       throw new Error(`OpenRouter upstream error (${res.status}): ${errBody.slice(0, 300)}`);
     }
 
-    yield* parseOpenAiSseStream(res, estimateRequestPromptTokens(req), signal);
+    yield* parseOpenAiSseStream(res, estimateRequestPromptTokens(req, usualImageTokens(req.model)), signal);
   }
 }
 
@@ -415,7 +414,7 @@ export class OpenAiCompatibleUpstreamProvider implements UpstreamProvider {
       throw new Error(`${this.name} upstream error (${res.status}): ${errBody.slice(0, 300)}`);
     }
 
-    yield* parseOpenAiSseStream(res, estimateRequestPromptTokens(req), signal);
+    yield* parseOpenAiSseStream(res, estimateRequestPromptTokens(req, usualImageTokens(req.model)), signal);
   }
 }
 

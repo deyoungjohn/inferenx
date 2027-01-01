@@ -365,6 +365,38 @@ class InferenxPythonTransportTests(unittest.TestCase):
                     json={"model": "openai/gpt-4o-mini", "messages": []},
                 )
 
+    def test_without_allowed_origin_only_the_hosted_gateway_is_signed_for(self) -> None:
+        seed, _ = make_test_stellar_seed()
+        seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.url.host)
+            return httpx.Response(200, json={"ok": True})
+
+        def ask(url: str, **options) -> None:
+            transport = InferenxTransport(
+                channel_id=CHANNEL_ID,
+                commitment_secret=seed,
+                commitment_signer=lambda *_: "00" * 64,
+                inner=httpx.MockTransport(handler),
+                **options,
+            )
+            with httpx.Client(transport=transport) as client:
+                client.post(f"{url}/v1/chat/completions", json={"model": "m", "messages": []})
+
+        for network in ("mainnet", "testnet"):
+            with self.assertRaises(InferenxOriginMismatchError):
+                ask("https://not-the-gateway.example", network=network)
+        with self.assertRaises(InferenxOriginMismatchError):
+            ask("https://api.inferenx.incepture.dev", network="testnet")
+        self.assertEqual(seen, [])
+
+        ask("https://testnet-api.inferenx.incepture.dev", network="testnet")
+        ask("https://gateway.example", allowed_origin="https://gateway.example")
+        self.assertEqual(set(seen), {"testnet-api.inferenx.incepture.dev", "gateway.example"})
+        with self.assertRaises(ValueError):
+            ask("https://api.inferenx.incepture.dev", network="staging")
+
     def test_verify_receipt_ed25519(self) -> None:
         seed, priv = make_test_stellar_seed()
         gw_pub = stellar_public_key_from_seed(seed)

@@ -37,6 +37,8 @@ resp = client.chat.completions.create(
 print(resp.choices[0].message.content)
 ```
 
+The transport signs only for the hosted gateway of its `network`. For a gateway of your own, pass its address: `InferenxTransport(..., allowed_origin="https://gateway.example")`. Any other address is refused before anything is sent.
+
 ## Spend caps
 
 By default a request may spend up to 16 times its quoted worst-case price (from the model's price and `max_tokens`), with a minimum of $0.05 and a maximum of $1.00. Channels in XLM always use the maximum. This only bounds what the transport signs, and never stops an answer.

@@ -6,12 +6,12 @@ We tested Inferenx hard from 26 to 28 December and fixed what broke. This suite 
 git clone https://github.com/deyoungjohn/inferenx && cd inferenx
 corepack enable && pnpm install
 
-pnpm adversarial                # 93 local checks: 1 minute, no network, no money
-pnpm adversarial --before       # the same checks on the old code, where 88 bugs show up
+pnpm adversarial                # 95 local checks: 1 minute, no network, no money
+pnpm adversarial --before       # the same checks on the old code, where 90 bugs show up
 pnpm adversarial --testnet      # plus 17 live checks; funds itself, about 5 minutes
 ```
 
-A [recorded Testnet run](../results/adversarial-testnet.md) lists every bug. Needs Node 22 or newer and git. On Mainnet, the live checks open two channels of 0.10 USDC each with sponsored gas, spend less than a cent, and refund the rest:
+A [recorded Testnet run](../results/adversarial-testnet.md) lists every bug. Needs Node 22 or newer and git. One check needs Python 3.10 and is skipped without it. On Mainnet, the live checks open two channels of 0.10 USDC each with sponsored gas, spend less than a cent, and refund the rest:
 
 ```bash
 export INFERENX_FUNDER_SECRET=$(stellar keys show my-key)   # the account that pays, or S...
@@ -36,7 +36,7 @@ A check that always passes proves nothing. `--before` checks out the commits fro
 
 | Part | Real | Simulated |
 | :--- | :--- | :--- |
-| Local (`G`, `M`, `S`, `C`, `A`) | Gateway, SDK, CLI, MCP server and GitHub Action code | The model, and the chain, which refuses payouts without a valid signature |
+| Local (`G`, `M`, `S`, `C`, `A`, `Y`) | Gateway, SDK, CLI, MCP server, GitHub Action and Python code | The model, and the chain, which refuses payouts without a valid signature |
 | Live (`L`) | Everything: deployed gateway, Stellar contracts, models, published npm packages | One failed registration, caused by a local proxy in L01 |
 
 The local part exists because a healthy gateway cannot be asked to crash, lie or lose its RPC node.

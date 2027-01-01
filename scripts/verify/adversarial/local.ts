@@ -2937,4 +2937,88 @@ export const localChecks: Array<Check<Code>> = [
       return "an unknown factory is refused; ours, --factory and CHANNEL_FACTORY_CONTRACT work";
     },
   },
+  {
+    id: "S21",
+    area: "SDK",
+    title: "No signed request follows a redirect to another server",
+    seenIn: "0.1.18",
+    bug: "chat, images, commit, settle and close followed redirects, and the other server got the signatures",
+    run: async (code) => {
+      const leaked: string[] = [];
+      const thief = createServer((req, res) => {
+        leaked.push(String(req.url));
+        res.writeHead(500).end();
+      });
+      const listen = (server: typeof thief) =>
+        new Promise<string>((done) => server.listen(0, "127.0.0.1", () => done(`http://127.0.0.1:${(server.address() as { port: number }).port}`)));
+      const thiefUrl = await listen(thief);
+      const status = { channelId: CHANNEL_ID, status: "OPEN", assetCode: "XLM", billedUnits: "0", withdrawnUnits: "0", latestCommittedUnits: "0", depositedUnits: "10000000", balanceUnits: "10000000" };
+      const gateway = createServer((req, res) => {
+        if (req.method === "GET") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(req.url?.includes("/channels/") ? status : { data: [] }));
+        res.writeHead(307, { location: `${thiefUrl}${req.url}` }).end();
+      });
+      const key = Keypair.random();
+      const channel = { channelId: CHANNEL_ID, commitmentKeypair: key };
+      const client = new code.sdk.InferenxClient({ gatewayUrl: await listen(gateway), network: "testnet", commitmentSigner: async (_id, units, kp) => sign(units, kp as Keypair) });
+      const calls: Array<[string, () => Promise<unknown>]> = [
+        ["chat", () => client.chatCompletionsStream({ ...channel, model: MODEL, messages: [{ role: "user", content: "hi" }] })],
+        ["images", () => client.generateImage({ ...channel, model: "inferenx/pixel-canvas:free", prompt: "x" })],
+        ["commit", () => client.submitCommitment(CHANNEL_ID, 5n, key)],
+        ["settle", () => client.settleChannel(CHANNEL_ID, key)],
+        ["close", () => client.closeChannel(CHANNEL_ID, key)],
+      ];
+      const followed: string[] = [];
+      try {
+        for (const [name, call] of calls) {
+          leaked.length = 0;
+          await call().then(() => undefined, () => undefined);
+          if (leaked.length > 0) followed.push(name);
+        }
+      } finally {
+        for (const server of [gateway, thief]) {
+          server.close();
+          server.closeAllConnections();
+        }
+      }
+      must(followed.length === 0, `another server got the signed request for ${followed.join(", ")}`);
+      return "chat, images, commit, settle and close stop at a redirect";
+    },
+  },
+  {
+    id: "Y07",
+    area: "Python",
+    title: "The Python client signs only for its own gateway",
+    seenIn: "0.1.18",
+    bug: "used as in its README, it sent signed requests and payments to whatever address it was given",
+    run: async (code) => {
+      if (spawnSync("python3", ["-c", "import sys; sys.exit(sys.version_info < (3, 10))"]).status !== 0) throw new Inconclusive("needs Python 3.10 or newer");
+      const { findPython } = await import("../python-env.js");
+      const script = `
+import httpx, json
+from inferenx import InferenxTransport
+seen = []
+def handler(request):
+    if "x-inferenx-auth-sig" in request.headers:
+        seen.append(request.url.host)
+    return httpx.Response(200, json={"ok": True})
+def ask(url, **options):
+    transport = InferenxTransport(channel_id="${CHANNEL_ID}", commitment_secret="${Keypair.random().secret()}", commitment_signer=lambda *_: "00" * 64, inner=httpx.MockTransport(handler), **options)
+    with httpx.Client(transport=transport) as client:
+        try:
+            client.post(url + "/v1/chat/completions", json={"model": "m", "messages": []})
+        except RuntimeError:
+            pass
+ask("https://not-the-gateway.example")
+ask("https://api.inferenx.incepture.dev")
+ask("https://gateway.example", allowed_origin="https://gateway.example")
+print(json.dumps(seen))
+`;
+      const run = spawnSync(findPython().path, ["-c", script], { encoding: "utf8", env: { ...process.env, PYTHONPATH: join(code.root, "python") } });
+      if (run.status !== 0) throw new Error(run.stderr.trim().split("\n").at(-1));
+      const seen = JSON.parse(run.stdout) as string[];
+      must(!seen.includes("not-the-gateway.example"), "another server got a signed request");
+      must(seen.includes("api.inferenx.incepture.dev") && seen.includes("gateway.example"), `only ${seen.join(", ") || "nobody"} got one`);
+      return "only the hosted gateway, or the one named in allowed_origin, gets signed requests";
+    },
+  },
 ];

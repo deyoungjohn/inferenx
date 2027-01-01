@@ -740,6 +740,7 @@ export class InferenxClient {
 
       const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/sponsor-open`, {
         method: "POST",
+        redirect: "error",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ txXdr }),
       });
@@ -818,6 +819,7 @@ export class InferenxClient {
       try {
         const regRes = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/register`, {
           method: "POST",
+          redirect: "error",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             channelId: params.channelId,
@@ -928,6 +930,7 @@ export class InferenxClient {
       try {
         const res = await this.fetchImpl(`${this.gatewayUrl}/v1/channels/${channelId}/commit`, {
           method: "POST",
+          redirect: "error",
           headers: { "content-type": "application/json" },
           body,
         });
@@ -1074,6 +1077,7 @@ export class InferenxClient {
       }
       const res = await this.fetchImpl(`${this.gatewayUrl}${path}`, {
         method: "POST",
+        redirect: "error",
         headers: {
           ...(body ? { "content-type": "application/json" } : {}),
           ...(kp
@@ -1172,6 +1176,7 @@ export class InferenxClient {
       const res = await this.sendPaying402(guard, () =>
         this.fetchImpl(`${this.gatewayUrl}/v1/chat/completions`, {
           method: "POST",
+          redirect: "error",
           headers: {
             "content-type": "application/json",
             "x-inferenx-channel-id": params.channelId,
@@ -1327,6 +1332,7 @@ export class InferenxClient {
       res = await this.sendPaying402(guard, () =>
         this.fetchImpl(`${this.gatewayUrl}/v1/images/generations`, {
           method: "POST",
+          redirect: "error",
           headers: {
             "content-type": "application/json",
             "x-inferenx-channel-id": params.channelId,

@@ -1483,7 +1483,7 @@ export async function executeStellarCheckout(options: CheckoutOptions): Promise<
   let receiptVerified = false;
   let bodyOut = "";
   const expectedGatewayPublicKey =
-    challenge.recipient || gatewayHealth.gatewayRecipientPublicKey || undefined;
+    options.expectedGatewayPublicKey || challenge.recipient || gatewayHealth.gatewayRecipientPublicKey || undefined;
 
   if (retryRes.ok && contentType.includes("text/event-stream") && retryRes.body) {
     const streamed = await consumeMppSseStream(

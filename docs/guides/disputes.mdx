@@ -13,7 +13,7 @@ npx -y @inferenx/cli dispute --wait
 
 <Steps>
   <Step title="Announce">
-    The command calls `close_start` on the contract, from the account that opened the channel.
+    The command calls `close_start` on the contract, from the account that opened the channel. On Mainnet the key of that account is never saved, so set `INFERENX_FUNDER_SECRET` to it first.
   </Step>
   <Step title="Wait">
     The gateway gets time to claim what you signed. That is about one minute on Testnet, and one day (17,280 ledgers) on Mainnet.

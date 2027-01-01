@@ -60,18 +60,19 @@ export function createRecovery(options: {
 
   return {
     advice,
-    /** The channel opened last that is not closed yet, so that a restart changes nothing. */
-    latest(): string | undefined {
+    /** The channels that are not closed yet, the last one first, so that a restart changes nothing. */
+    open(): string[] {
       let names: string[];
       try {
         names = readdirSync(dir);
       } catch {
-        return undefined;
+        return [];
       }
       return names
         .map((name) => find(name.replace(/\.json$/, "")))
         .filter((entry) => entry !== undefined)
-        .sort((a, b) => (b.openedAt ?? "").localeCompare(a.openedAt ?? ""))[0]?.channelId;
+        .sort((a, b) => (b.openedAt ?? "").localeCompare(a.openedAt ?? ""))
+        .map((entry) => entry.channelId);
     },
     /** Keeps the channel's key until the channel is closed. The key that paid is not saved. */
     remember(channelId: string, key: Keypair, assetCode: string): void {

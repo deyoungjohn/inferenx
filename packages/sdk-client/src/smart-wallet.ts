@@ -200,6 +200,7 @@ export function verifySmartWalletSimulationAuth(
   let transferCount = 0;
   let ctorCount = 0;
   let deployedChannelAddr: string | undefined;
+  let transferTo: string | undefined;
 
   const inspectSubInvocation = (sub: unknown, depth: number): void => {
     if (depth > 2) {
@@ -286,11 +287,7 @@ export function verifySmartWalletSimulationAuth(
           `Security violation: Smart Account top_up transfer recipient (${childTo}) does not match channel (${rootContractAddr}).`,
         );
       }
-      if (expectedFnName === "open" && deployedChannelAddr && childTo !== deployedChannelAddr) {
-        throw new Error(
-          `Security violation: Smart Account open transfer recipient (${childTo}) does not match deployed channel (${deployedChannelAddr}).`,
-        );
-      }
+      transferTo = childTo;
       if (expectedChannelAmount === undefined || transferAmt !== expectedChannelAmount) {
         throw new Error(
           `Security violation: sub-invocation transfer amount (${transferAmt}) does not match "${expectedFnName}" amount (${expectedChannelAmount}).`,
@@ -366,6 +363,12 @@ export function verifySmartWalletSimulationAuth(
         inspectSubInvocation(sub, 1);
       }
     }
+  }
+  // Compared at the end, because the node may list the two in any order.
+  if (expectedFnName === "open" && deployedChannelAddr && transferTo && transferTo !== deployedChannelAddr) {
+    throw new Error(
+      `Security violation: Smart Account open transfer recipient (${transferTo}) does not match deployed channel (${deployedChannelAddr}).`,
+    );
   }
 
   // A single contract call requires at most 1 root Smart Account authorization entry.

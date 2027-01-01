@@ -103,6 +103,7 @@ function verifyAllowedChannelSubInvocations(
   let transferCount = 0;
   let ctorCount = 0;
   let deployedChannelAddr: string | undefined;
+  let transferTo: string | undefined;
 
   const inspectSub = (sub: unknown, depth: number): void => {
     if (depth > 2) {
@@ -159,11 +160,7 @@ function verifyAllowedChannelSubInvocations(
           `Security violation: top_up transfer recipient (${childTo}) does not match channel contract (${rootContractAddr}).`,
         );
       }
-      if (rootFnName === "open" && deployedChannelAddr && childTo !== deployedChannelAddr) {
-        throw new Error(
-          `Security violation: open transfer recipient (${childTo}) does not match deployed channel (${deployedChannelAddr}).`,
-        );
-      }
+      transferTo = childTo;
       if (expectedAmount === undefined || transferAmt !== expectedAmount) {
         throw new Error(
           `Security violation: sub-invocation transfer amount (${transferAmt}) does not match "${rootFnName}" amount (${expectedAmount}).`,
@@ -178,6 +175,12 @@ function verifyAllowedChannelSubInvocations(
 
   for (const sub of subInvocations) {
     inspectSub(sub, 1);
+  }
+  // Compared at the end, because the node may list the two in any order.
+  if (rootFnName === "open" && deployedChannelAddr && transferTo && transferTo !== deployedChannelAddr) {
+    throw new Error(
+      `Security violation: open transfer recipient (${transferTo}) does not match deployed channel (${deployedChannelAddr}).`,
+    );
   }
 }
 

@@ -4,7 +4,10 @@ import { decodePayoutRecord, encodePayoutRecord, type PayoutLog } from "@inferen
 
 /** Keeps a small file per channel in `directory`. It holds amounts only, no keys. */
 export function createFilePayoutLog(directory: string): PayoutLog {
-  const fileOf = (channelId: string) => join(directory, `${channelId}.closing.json`);
+  const fileOf = (channelId: string) => {
+    if (!/^C[A-Z2-7]{55}$/.test(channelId)) throw new Error(`Not a channel ID: ${channelId}`);
+    return join(directory, `${channelId}.closing.json`);
+  };
   return {
     load(channelId) {
       let raw: string;

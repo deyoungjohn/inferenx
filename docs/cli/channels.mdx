@@ -42,13 +42,24 @@ Prints JSON with the deposit, the balance, what was billed and the state of the 
 npx -y @inferenx/cli topup --amount 0.50
 ```
 
+On Mainnet, set `INFERENX_FUNDER_SECRET` first. The key of the account that pays is not saved there.
+
 ## Close
 
 ```bash Terminal
 npx -y @inferenx/cli close
 ```
 
-Pays the exact bill and returns the rest. If the gateway does not answer, use [`dispute`](/guides/disputes).
+Pays the exact bill and returns the rest, in one transaction:
+
+```text Output
+Channel closed:
+  Paid:       0.0000065 XLM
+  Returned:   0.9999935 XLM
+  Tx:         https://stellar.expert/explorer/testnet/tx/...
+```
+
+If the gateway does not answer, use [`dispute`](/guides/disputes).
 
 ## Settle
 

@@ -292,7 +292,7 @@ export function buildPrompt(method: MethodId, network: NetworkMode): string {
     network === "testnet"
       ? "Testnet accepts only models whose IDs end in :free. If one is busy, wait a minute or pick another from: npx -y @inferenx/cli models"
       : "This spends real money. Do not make more requests than the steps need.";
-  return `Set up my first agent on Inferenx, which sells AI inference per token over Stellar payment channels. There is no account and no API key. You need Node.js 22 or later.
+  return `Set up my first agent on Inferenx, which sells AI inference per token over Stellar payment channels. There is no account and no API key. You need Node.js 22.12 or later.
 
 1. ${channel}
 2. ${GOALS[method](CHAT_MODELS[network])}

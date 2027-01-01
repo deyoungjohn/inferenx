@@ -124,6 +124,7 @@
           {
             "group": "Resources",
             "pages": [
+              "resources/whats-new",
               "resources/verification",
               "resources/contracts",
               "resources/faq",

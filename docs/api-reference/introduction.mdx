@@ -35,7 +35,7 @@ A signed request works once. Send the exact bytes that you hashed.
 
 When more payment is needed, the gateway names the total that the channel must have signed. Outside a stream it answers with status 402. In a stream it sends an `mpp_checkpoint` event, waits, and goes on when the payment arrives.
 
-Get the bytes to sign from the contract (`prepare_commitment` with the new total, simulated on any Stellar RPC node), sign them with the channel's key, and send:
+Build the bytes to sign yourself, as our packages do: [`buildCommitmentPayload`](https://github.com/deyoungjohn/inferenx/blob/main/packages/shared/src/commitment.ts) shows how. The contract's `prepare_commitment`, simulated on a Stellar RPC node, returns the same bytes, so you can test your code against it. Never sign bytes only because a server sent them. Then send:
 
 ```bash Terminal
 curl -X POST https://testnet-api.inferenx.incepture.dev/v1/channels/C.../commit \

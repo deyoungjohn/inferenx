@@ -4,7 +4,7 @@ description: Open a free Testnet channel, get an answer, and take back what you 
 icon: rocket
 ---
 
-You need Node.js 22 or later. Nothing else: the first command creates a test account and fills it with free Testnet XLM.
+You need Node.js 22.12 or later. Nothing else: the first command creates a test account and fills it with free Testnet XLM.
 
 ## Run it yourself
 
@@ -28,7 +28,7 @@ You need Node.js 22 or later. Nothing else: the first command creates a test acc
     npx -y @inferenx/cli close
     ```
 
-    The contract pays the gateway for what you used and returns the rest to your account in the same transaction.
+    The contract pays the gateway for what you used and returns the rest to your account in the same transaction. The output shows both amounts.
   </Step>
 </Steps>
 
@@ -42,7 +42,7 @@ Paste this into Claude Code, Codex, Cursor or another agent that can run command
 
 ```text Prompt
 Set up Inferenx, which sells AI inference per token over Stellar payment channels.
-There is no account and no API key. You need Node.js 22 or later.
+There is no account and no API key. You need Node.js 22.12 or later.
 
 1. Open a free Testnet channel: npx -y @inferenx/cli open --faucet --network testnet
 2. Ask a question: npx -y @inferenx/cli chat "Explain payment channels in one sentence."
@@ -65,7 +65,7 @@ npx -y @inferenx/cli open --network mainnet --asset USDC --deposit 0.50 --sponso
 With `--sponsored` the gateway pays the network fee, so an account that holds only USDC can open a channel. The least you can deposit this way is 0.05 USDC.
 
 <Warning>
-  Use a separate account with a small balance. `open` keeps the funding key in the session file on your computer, so that `topup`, `close` and `dispute` can use it later.
+  Use a separate account with a small balance. On Mainnet its key is never saved, so `topup` and `dispute` need `INFERENX_FUNDER_SECRET` again. The session file holds only the key of the channel.
 </Warning>
 
 ## Next steps

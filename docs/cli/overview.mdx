@@ -9,7 +9,7 @@ icon: square-terminal
 npx -y @inferenx/cli help
 ```
 
-To type `inferenx` instead, install it with `npm install -g @inferenx/cli`. You need Node.js 22 or later.
+To type `inferenx` instead, install it with `npm install -g @inferenx/cli`. You need Node.js 22.12 or later.
 
 ## Commands
 
@@ -30,9 +30,11 @@ To type `inferenx` instead, install it with `npm install -g @inferenx/cli`. You 
 | Option | Meaning | Default |
 | :--- | :--- | :--- |
 | `--network <net>` | `testnet` or `mainnet` | The network of the saved channel, else `testnet` |
-| `--gateway <url>` | Another gateway | The hosted one |
+| `--gateway <url>` | Another gateway | The one of the saved channel, else `INFERENX_GATEWAY_URL`, else the hosted one |
 | `--session <path>` | Another session file | Your system's config folder |
 | `--token <token>` | Use this channel, without a file | `INFERENX_AGENT_TOKEN` |
+
+If a saved setting names our hosted gateway of the other network, the CLI says so and uses the right one.
 
 A misspelled option is an error, with a suggestion, and nothing is done.
 

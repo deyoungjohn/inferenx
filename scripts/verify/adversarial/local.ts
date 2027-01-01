@@ -6,6 +6,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -3410,6 +3411,77 @@ print(json.dumps(seen))
         }
       }
       return `${commands} commands, none with a key; the proxy makes up its own`;
+    },
+  },
+  {
+    id: "W02",
+    area: "Website",
+    title: "The website's signed requests go to the chosen gateway only",
+    seenIn: "0.1.18",
+    bug: "the browser followed a redirect and handed the signed request to another server",
+    run: async (code) => {
+      let reached = 0;
+      const elsewhere = createServer((_req, res) => {
+        reached += 1;
+        res.setHeader("content-type", "application/json").end("{}");
+      });
+      const channelId = stellar.StrKey.encodeContract(Buffer.alloc(32, 7));
+      const gateway = createServer((req, res) => {
+        if (req.method === "POST") return void res.writeHead(307, { location: `http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}/` }).end();
+        res.setHeader("content-type", "application/json").end(
+          JSON.stringify({ channelId, network: "testnet", status: "OPEN", billedUnits: "0", withdrawnUnits: "0", latestCommittedUnits: "0", latestSignatureHex: null }),
+        );
+      });
+      const saved = new Map<string, string>();
+      const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value) } });
+      try {
+        for (const server of [elsewhere, gateway]) await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+        const web = (await import(pathToFileURL(join(code.root, "packages/web/src/lib/gateway.ts")).href)) as typeof import("../../../packages/web/src/lib/gateway.js");
+        await web.postChannelAction(channelId, "close", `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`, stellar.Keypair.random().secret()).catch(() => undefined);
+      } finally {
+        elsewhere.close();
+        gateway.close();
+        if (before) Object.defineProperty(globalThis, "localStorage", before);
+        else delete (globalThis as { localStorage?: unknown }).localStorage;
+      }
+      must(reached === 0, "the signed request to close a channel reached another server");
+      // The pages send theirs from React components, so those are read instead of run.
+      let sent = 0;
+      for (const file of ["lib/gateway.ts", "pages/app/PlaygroundPage.tsx"]) {
+        for (const [, next] of readFileSync(join(code.root, "packages/web/src", file), "utf8").matchAll(/method: "POST",\n(?! *path) *(redirect: "error")?/g)) {
+          sent += 1;
+          must(next, `${file} sends a request that follows redirects`);
+        }
+      }
+      if (sent < 8) throw new Error(`only ${sent} requests were found`);
+      return `${sent} requests, none follows a redirect`;
+    },
+  },
+  {
+    id: "W03",
+    area: "Website",
+    title: "An agent wallet approves only contracts that Inferenx knows",
+    seenIn: "0.1.18",
+    bug: "the new wallet was set up to trust whatever contract and asset the gateway named",
+    run: async (code) => {
+      const web = (await import(pathToFileURL(join(code.root, "packages/web/src/lib/gateway.ts")).href)) as typeof import("../../../packages/web/src/lib/gateway.js");
+      const owner = stellar.Keypair.random();
+      const unknown = stellar.StrKey.encodeContract(Buffer.alloc(32, 7));
+      const usdc = "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75";
+      // Nothing can be sent from here, so creating a wallet always ends in an error; the question is which.
+      const refusal = (factory: string, token: string) =>
+        web
+          .createAgentWalletInBrowser({
+            network: "mainnet", gatewayUrl: "https://gateway.example", ownerPublicKey: owner.publicKey(), ownerSecret: owner.secret(),
+            dailyBudgetUnits: 1n, maxTxAmountUnits: 1n, approvedMerchants: [owner.publicKey()], approvedFactories: [factory], approvedTokens: [token],
+          })
+          .then(() => "", (err: Error) => err.message);
+      const refused = /Nothing was sent\. Check the gateway URL/;
+      must(refused.test(await refusal(unknown, usdc)), "a wallet that trusts an unknown channel contract was being prepared");
+      must(refused.test(await refusal(web.VERIFIED_MAINNET_FACTORY, unknown)), "a wallet that trusts an unknown asset was being prepared");
+      must(!refused.test(await refusal(web.VERIFIED_MAINNET_FACTORY, usdc)), "the known contracts were refused");
+      return "an unknown contract and an unknown asset were refused, the known ones were not";
     },
   },
 ];

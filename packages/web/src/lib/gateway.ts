@@ -588,6 +588,7 @@ export async function postChannelAction(
     });
     const res = await fetch(`${baseUrl}${path}`, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         ...(await buildBrowserAuthHeaders({ method: "POST", path, channelId, commitmentSecret, body })),
@@ -625,12 +626,8 @@ export async function retryNewAccount<T>(network: string, run: () => Promise<T>,
 
 const isLocal = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(url);
 
-/** What a gateway says about itself decides where the deposit goes, so it is compared with what this site knows. */
-function assertSafeToOpen(p: { network: NetworkMode; gatewayUrl: string; factory: string; asset: string; assetCode?: string; waitLedgers: number }): void {
-  const longest = MAX_REFUND_WAITING_PERIOD_LEDGERS[p.network];
-  if (!(p.waitLedgers >= 1 && p.waitLedgers <= longest)) {
-    throw new Error("This gateway wants to lock the deposit for too long if it stops answering. Nothing was sent. Check the gateway URL in Settings.");
-  }
+/** What a gateway says about itself decides where the money goes, so it is compared with what this site knows. */
+function assertKnownContracts(p: { network: NetworkMode; gatewayUrl: string; factory: string; asset: string; assetCode?: string }): void {
   // Someone testing their own contracts runs the gateway on this computer.
   if (p.network === "testnet" && isLocal(p.gatewayUrl)) return;
   if (!TRUSTED_CHANNEL_FACTORIES[p.network].has(p.factory)) {
@@ -641,6 +638,14 @@ function assertSafeToOpen(p: { network: NetworkMode; gatewayUrl: string; factory
   if (!asset || (p.assetCode && same(p.assetCode) !== same(asset.code))) {
     throw new Error("This gateway gave a wrong address for the asset. Nothing was sent. Check the gateway URL in Settings.");
   }
+}
+
+function assertSafeToOpen(p: { network: NetworkMode; gatewayUrl: string; factory: string; asset: string; assetCode?: string; waitLedgers: number }): void {
+  const longest = MAX_REFUND_WAITING_PERIOD_LEDGERS[p.network];
+  if (!(p.waitLedgers >= 1 && p.waitLedgers <= longest)) {
+    throw new Error("This gateway wants to lock the deposit for too long if it stops answering. Nothing was sent. Check the gateway URL in Settings.");
+  }
+  assertKnownContracts(p);
 }
 
 /**
@@ -793,6 +798,7 @@ async function registerChannelInBrowser(
     try {
       const res = await fetch(`${gatewayUrl}/v1/channels/register`, {
         method: "POST",
+        redirect: "error",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
@@ -1176,6 +1182,9 @@ export async function createAgentWalletInBrowser(
   params: CreateAgentWalletBrowserParams,
 ): Promise<CreateAgentWalletBrowserResult> {
   const gatewayUrl = (params.gatewayUrl ?? getGatewayUrl(params.network)).replace(/\/+$/, "");
+  for (const factory of params.approvedFactories) {
+    for (const asset of params.approvedTokens) assertKnownContracts({ network: params.network, gatewayUrl, factory, asset });
+  }
   const rpcUrl = getChainRpcUrl(params.network);
   const fallbackRpcUrl = `${gatewayUrl}/v1/rpc`;
   const networkPassphrase = params.network === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;

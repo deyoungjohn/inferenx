@@ -307,6 +307,7 @@ export function PlaygroundPage() {
 
       let res = await fetch(`${gatewayUrl}/v1/chat/completions`, {
         method: "POST",
+        redirect: "error",
         headers,
         body: requestBody,
       });
@@ -319,6 +320,7 @@ export function PlaygroundPage() {
             const kp = Keypair.fromSecret(session.commitmentSecret);
             const regRes = await fetch(`${gatewayUrl}/v1/channels/register`, {
               method: "POST",
+              redirect: "error",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 channelId: session.channelId,
@@ -332,6 +334,7 @@ export function PlaygroundPage() {
               );
               res = await fetch(`${gatewayUrl}/v1/chat/completions`, {
                 method: "POST",
+                redirect: "error",
                 headers,
                 body: requestBody,
               });
@@ -400,6 +403,7 @@ export function PlaygroundPage() {
               `${gatewayUrl}/v1/channels/${encodeURIComponent(session.channelId)}/commit`,
               {
                 method: "POST",
+                redirect: "error",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                   cumulativeAmountUnits: requiredCumulativeUnits,
@@ -434,6 +438,7 @@ export function PlaygroundPage() {
             }
             res = await fetch(`${gatewayUrl}/v1/chat/completions`, {
               method: "POST",
+              redirect: "error",
               headers,
               body: requestBody,
             });
@@ -541,6 +546,7 @@ export function PlaygroundPage() {
                   `${gatewayUrl}/v1/channels/${encodeURIComponent(session.channelId)}/commit`,
                   {
                     method: "POST",
+                    redirect: "error",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
                       cumulativeAmountUnits: cp.requiredCumulativeUnits,
